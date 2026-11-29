@@ -113,6 +113,14 @@ fn native_claude_hook_reaches_search_detail_project_and_verified_exact_resume() 
     hook(root.path(), "claude_code", "2.1.278", &payload)?;
     let duplicate = value(&command(root.path()).args(["drain", "--json"]).output()?)?;
     assert_eq!(duplicate["data"]["inserted"], 0);
+    // Linux refuses without a display. macOS and Windows always have a terminal,
+    // and harness lookup also searches system-wide install directories such as
+    // /opt/homebrew/bin that this test cannot hide, so a host with Claude Code
+    // there would open a real resumed session. Ask the CLI's own lookup first.
+    if !cfg!(target_os = "linux") && claude_reachable(root.path())? {
+        eprintln!("skipped --execute: this host has a system-wide Claude Code install");
+        return Ok(());
+    }
     let execution = command(root.path())
         .args(["sessions", "resume", native_id, "--execute", "--json"])
         .output()?;
@@ -121,6 +129,17 @@ fn native_claude_hook_reaches_search_detail_project_and_verified_exact_resume() 
         "missing native harness/terminal must never claim success"
     );
     Ok(())
+}
+fn claude_reachable(root: &Path) -> Result<bool, Box<dyn std::error::Error>> {
+    let doctor = command(root).args(["doctor", "--json"]).output()?;
+    let doctor: Value = serde_json::from_slice(&doctor.stdout)?;
+    let check = doctor["data"]["checks"]
+        .as_array()
+        .ok_or("doctor checks")?
+        .iter()
+        .find(|check| check["id"] == "harness_claude_code")
+        .ok_or("doctor Claude Code check")?;
+    Ok(check["status"] == "pass")
 }
 #[test]
 fn native_claude_hook_drift_correlates_only_its_explicit_verified_transcript() -> TestResult {
