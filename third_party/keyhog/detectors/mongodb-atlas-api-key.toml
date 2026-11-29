@@ -1,0 +1,37 @@
+# Docs: https://www.mongodb.com/docs/atlas/configure-api-access/
+# Format: Public Key is 8+ letters; a UUID-shaped Private Key may reinforce it
+# Verify: GET /api/atlas/v2/groups with Digest auth (public:private) returns 200
+# Prefix: none (requires an Atlas public-key assignment; private key is optional evidence)
+
+[detector]
+id = "mongodb-atlas-api-key"
+name = "MongoDB Atlas API Key"
+service = "mongodb"
+severity = "critical"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+keywords = ["MONGODB_ATLAS", "mongodb_atlas", "publicKey", "privateKey", "ATLAS_PUBLIC_KEY"]
+
+[[detector.patterns]]
+regex = '''(?i)\b(?:(?:(?:MONGODB[_-]?)?ATLAS[_-]?PUBLIC[_-]?KEY)\s*=|(?-i:ATLAS)\s*=|(?:MONGODB[_\-\s]*)?ATLAS[_\-\s]+PUBLIC[_\-\s]*KEY[=:\s"']+)[\s"']*([A-Za-z]{8,})\b'''
+required_literals = ["ATLAS"]
+description = "MongoDB Atlas Public Key with context anchor"
+group = 1
+
+[[detector.companions]]
+name = "privateKey"
+regex = '''(?i)\b(?:(?:MONGODB[_-]?)?ATLAS(?:[_-]?PRIVATE[_-]?KEY)?\s*=|(?:MONGODB[_\-\s]*)?ATLAS[_\-\s]+PRIVATE[_\-\s]*KEY\s*:)\s*["']?([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\b'''
+within_lines = 3
+required = false
+
+[[detector.tests]]
+pattern_index = 0
+test_positive = "MONGODB_ATLAS_PUBLIC_KEY=eHIfkXby"
+test_negative = "atlas: GlyphAtlas"
+negative_class = "identifier"
+
+[[detector.tests]]
+pattern_index = 0
+test_positive = "ATLAS=eHIfkXby\nMONGODB_ATLAS_PRIVATE_KEY=12345678-1234-1234-1234-123456789abc"
+test_negative = "atlas_generation: GlyphAtlas"
+negative_class = "identifier"

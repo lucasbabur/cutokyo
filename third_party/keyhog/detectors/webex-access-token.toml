@@ -1,0 +1,40 @@
+# Docs: https://developer.webex.com/docs/getting-started
+# Format: Webex tokens are JWT format (base64-encoded) with ZmRk prefix pattern
+# Verify: GET /v1/people/me with Bearer token returns 200 if valid
+# Prefix: ZmRk (base64 indicator for webex token pattern)
+
+[detector]
+id = "webex-access-token"
+name = "Webex Access Token"
+service = "webex"
+severity = "critical"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+keywords = ["webex", "WEBEX", "WEBEX_ACCESS_TOKEN", "webex_access_token", "webexteamssdk", "WEBEX_TEAMS_ACCESS_TOKEN"]
+
+[[detector.patterns]]
+regex = "(?is)(?:webex|WEBEX)[_\\-\\s\\p{Z}\\p{C}]*(?:access[_\\-\\s\\p{Z}\\p{C}]*token|ACCESS[_\\-\\s\\p{Z}\\p{C}]*TOKEN|teams[_\\-\\s\\p{Z}\\p{C}]*access[_\\-\\s\\p{Z}\\p{C}]*token|TEAMS[_\\-\\s\\p{Z}\\p{C}]*ACCESS[_\\-\\s\\p{Z}\\p{C}]*TOKEN)[=:\\s\\\"'\\p{Z}\\p{C}\\-]+([A-Za-z0-9_-]{100,400})"
+required_literals = ["webex"]
+description = "Webex access token with context anchor (JWT format)"
+group = 1
+
+[[detector.patterns]]
+regex = "ZmRk[a-zA-Z0-9_-]{50,200}\\.[a-zA-Z0-9_-]*\\.[a-zA-Z0-9_-]*"
+description = "Webex JWT token pattern (base64 encoded with ZmRk header indicator)"
+
+[detector.verify]
+method = "GET"
+url = "https://webexapis.com/v1/people/me"
+allowed_domains = ["webexapis.com"]
+
+[detector.verify.auth]
+type = "bearer"
+field = "match"
+
+[detector.verify.success]
+status = 200
+policy = "status_with_error_backstop"
+
+[[detector.tests]]
+test_positive = "WEBEX     - _     _         _     _  _    _       -  _-  teams       ---- _      _  --   _      -   __     ---___- __   -   access- -   _  - - token  :\"\"'    :   =:    \"  :\"=\" :::  =\"'=\"\" :\" ''\"  \"': :' '=':'  ='    \" \" :\"  '   ':= = :'C5F3mMhup3zhyd9CX-AOJE9geQEdpztAkN0kGQSoA7oC5jsfsiKM2bp5hs_8epQPzPcGfU6oX-rkn768q4tMrDlKvCG7i5HsO5gb"
+test_negative = "WEBEX     - _     _         _     _  _    _       -  _-  teams       ---- _      _  --   _      -   __     ---___- __   -   access- -   _  - - token  :\"\"'    :   =:    \"  :\"=\" :::  =\"'=\"\" :\" ''\"  \"': :' '=':'  ='    \" \" :\"  '   ':= = :'YOUR_API_KEY_HERE_PLACEHOLDER_VALUE"

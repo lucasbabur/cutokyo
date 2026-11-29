@@ -16,8 +16,8 @@ Exact active versions are in `Cargo.lock`.
 | time | 0.3.55 | MIT OR Apache-2.0 | RFC 3339 parsing without I/O |
 | jsonschema | 0.56.0 | MIT | Draft 2020-12 fixture validation; remote resolution disabled |
 | jsonc-parser | 0.33.2 | MIT | CST edits that preserve unmanaged JSON and JSONC bytes |
-| keyhog-core | 0.5.86, git `058b28911fbe9db4b0957f13be003f5fb36eb1a4` | MIT OR Apache-2.0 | Scanner input chunks for bounded baseline redaction; raw matches remain internal, with no findings API |
-| keyhog-scanner | 0.5.86, git `058b28911fbe9db4b0957f13be003f5fb36eb1a4` | MIT OR Apache-2.0 | Maintained secret scanner with decode, entropy, ML, and multiline features |
+| keyhog-core | 0.5.86, vendored from git `058b28911fbe9db4b0957f13be003f5fb36eb1a4` | MIT OR Apache-2.0 | Scanner input chunks for bounded baseline redaction; raw matches remain internal, with no findings API |
+| keyhog-scanner | 0.5.86, vendored from git `058b28911fbe9db4b0957f13be003f5fb36eb1a4` | MIT OR Apache-2.0 | Secret scanner with decode, entropy, ML, and multiline features; upstream repository removed, see `third_party/README.md` |
 | keyring | 4.2.0 | MIT OR Apache-2.0 | OS credential-store access for analysis provider keys |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 | Atomic runtime writes and isolated architecture mutation tests |
 | uuid | 1.26.1 | Apache-2.0 OR MIT | Collision-resistant temporary and spool filenames |

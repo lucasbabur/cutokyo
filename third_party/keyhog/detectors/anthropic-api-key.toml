@@ -1,0 +1,66 @@
+# Docs: https://docs.anthropic.com/en/api/getting-started
+# Format: sk-ant-api03- followed by a variable-length URL-safe token body.
+# Verify: GET request to Anthropic messages endpoint with x-api-key header
+# Prefix: sk-ant-api03-
+
+[detector]
+id = "anthropic-api-key"
+name = "Anthropic API Key"
+service = "anthropic"
+severity = "critical"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+decode_transforms = { reverse_prefixes = ["sk-ant-"], caesar_prefixes = ["sk-ant-"] }
+keywords = ["sk-ant-", "anthropic"]
+
+# Credential shape: the `sk-ant-api03-` key form carries an 80..=120 byte body
+# after the prefix. A `sk-ant-api03-…` candidate whose body is out of that range
+# is a placeholder/truncation and is suppressed by the shape gate; differently
+# shaped `sk-ant-` tokens are not owned by this rule and pass. Per-detector
+# (DetectorSpec::credential_shape; was rules/detector-credential-shapes.toml).
+[detector.credential_shape]
+prefix = "sk-ant-api03-"
+body_min_length = 80
+body_max_length = 120
+
+[[detector.patterns]]
+# The `regex` crate has no lookahead/lookbehind, so a pure non-consuming boundary
+# anchor is not possible. The length cap `{80,120}` provides a soft boundary:
+# a key body longer than 120 chars would be caught only up to 120 chars, which
+# is still a valid-looking api03 key. The risk is negligible because the prefix
+# `sk-ant-api03-` is a vendor-specific 13-char literal with no documented
+# collisions; the verifier would fail on a truncated key. The modern sk-ant-
+# pattern below excludes api03- bodies, so both patterns together give full
+# coverage without overlap.
+regex = 'sk-ant-api03-[A-Za-z0-9_-]{80,120}'
+description = "Anthropic API key (sk-ant-api03-... legacy form, kept for forward compat)"
+group = 0
+
+[[detector.patterns]]
+# Modern Anthropic key shape: `sk-ant-<80-120 url-safe chars>` with no
+# `api03-` infix. Every recent SecretBench fixture (and the contributor
+# shape from task #95) follows this form; the api03- regex above matched
+# zero of the 40 modern sk-ant- fixtures, leaving them to fall through
+# to the generic-secret path. `sk-ant-` is a vendor-specific 7-char
+# prefix with no documented collisions.
+regex = 'sk-ant-(?:[A-Z0-9_b-z-][A-Za-z0-9_-]{79,119}|a[A-Z0-9_a-oq-z-][A-Za-z0-9_-]{78,118}|ap[A-Z0-9_a-hj-z-][A-Za-z0-9_-]{77,117}|api[A-Za-z1-9_-][A-Za-z0-9_-]{76,116}|api0[A-Za-z0-24-9_-][A-Za-z0-9_-]{75,115}|api03[A-Za-z0-9_][A-Za-z0-9_-]{74,114})'
+description = "Anthropic API key (modern sk-ant-<url-safe>...)"
+group = 0
+
+[detector.verify]
+method = "GET"
+url = "https://api.anthropic.com/v1/messages"
+allowed_domains = ["api.anthropic.com"]
+
+[detector.verify.auth]
+type = "header"
+name = "x-api-key"
+template = "{{match}}"
+
+[detector.verify.success]
+status = 200
+policy = "status_with_error_backstop"
+
+[[detector.tests]]
+test_positive = "ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-abcdefghijklmnopqrstuvwx"
+test_negative = "SOME_RANDOM_KEY=not_anthropic_related"

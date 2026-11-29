@@ -1,0 +1,33 @@
+# Docs: https://www.scaleway.com/en/docs/scaleway-sdk/python-sdk/
+# Format: Access key starting with SCW followed by 20 alphanumeric chars, Secret key is UUID format
+# Verify: GET /iam/v1/api-keys with x-auth-token header returns 200 if valid
+# Prefix: SCW (for access key)
+
+[detector]
+id = "scaleway-api-key"
+name = "Scaleway API Key"
+service = "scaleway"
+severity = "critical"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+keywords = ["SCW", "SCALEWAY_ACCESS_KEY", "scaleway"]
+
+[[detector.patterns]]
+# Anchor narrowed to SCW_SECRET_KEY / scaleway_secret_key only
+# (2026-05-29). The previous alternation included a bare `secret[_-]key`
+# arm with NO Scaleway prefix - any `secret_key=<uuid>` shape in any
+# Vault, Stripe, AWS, GCP, k8s config trip-fired Scaleway. Mirror v23:
+# 12 FPs. Every contract positive / evasion anchors on SCW_SECRET_KEY,
+# so the narrowed regex preserves recall on every contract shape.
+regex = "(?:SCW_SECRET_KEY|scaleway_secret_key)[=:\\s\"'']+([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})"
+description = "Scaleway secret key (SCW-anchored, UUID body)"
+group = 1
+
+[[detector.companions]]
+name = "scaleway_access_key"
+regex = "(?:SCW|SCALEWAY_ACCESS_KEY|scaleway.access.key)[=:\\s\"'']+(SCW[A-Z0-9]{20})"
+within_lines = 5
+
+[[detector.tests]]
+test_positive = "SCW_SECRET_KEY=6179c5db-a4be-f4b3-0d77-79da118cfc39"
+test_negative = "SCW_SECRET_KEY=YOUR_API_KEY_HERE_PLACEHOLDER_VALUE"

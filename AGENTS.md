@@ -33,7 +33,7 @@ Run what your change touches; all of it before a commit.
 
 ```bash
 python3 tools/fleet/cutokyo-gates.py selftest && python3 tools/fleet/cutokyo-gates.py all --root .
-cargo fmt --all -- --check
+cargo fmt --check             # not --all: that would also format third_party/
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 pnpm --dir ui check            # types, lint, format, unit tests, knip

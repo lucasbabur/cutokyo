@@ -1,0 +1,81 @@
+crate::tier_b_list::tier_b_vec!(
+    /// Canonical list of well-known service-credential prefixes.
+    ///
+    /// This is the single source of truth for the prefix set. Two consumers:
+    ///
+    /// 1. [`known_prefix_confidence_floor`] (this module) lifts any credential
+    ///    starting with one of these to a 0.8 confidence floor.
+    /// 2. `context::inference::{is_sequential_placeholder, is_hex_sequential_placeholder}`
+    ///    strip these prefixes before sequence-detection so a `ghp_aaaaaaaaaa`
+    ///    placeholder still triggers the all-same-char suppression on the
+    ///    BODY, not on the prefix.
+    ///
+    /// Pre-2026-05-24 state: this list was duplicated three times across
+    /// `confidence/prefixes.rs` + `context/inference.rs` × 2, and the copies
+    /// had already drifted (KNOWN_PREFIXES missed `glcbt-`, `glrt-`,
+    /// `xoxs-`, `vercel_`, `sbp_`, `0x`, `rk_test_`, `sk-`; the inference
+    /// copies missed `PRIVATE KEY`, `-----BEGIN`, `TESTKEY_`). Consolidated
+    /// here (kimi-dedup audit rows #12-13).
+    ///
+    /// `pub` (not `pub(crate)`) so `crate::testing` can `pub use` it out to the
+    /// external test crates (confidence_known_prefix_contract, decode_caesar
+    /// parity) that assert against the list; those re-exports need a `pub` source.
+    pub KNOWN_PREFIXES,
+    "known-prefixes.toml",
+    prefixes
+);
+
+/// Minimum confidence a credential carrying a well-known literal prefix is lifted
+/// to. Named (not an inline `0.8`) so this shared prefix-list floor has one owner
+/// alongside detector-owned match floors and validator confidence floors. The
+/// documentation references to the 0.8 floor resolve to this constant. Locked
+/// by the `confidence_prefix_floor_*` unit tests.
+pub(crate) const KNOWN_PREFIX_CONFIDENCE_FLOOR: f64 = 0.8;
+
+/// Return a minimum confidence floor for credentials with well-known literal prefixes.
+///
+/// Credentials carrying a placeholder word (`EXAMPLE`, `PLACEHOLDER`, `DUMMY`,
+/// `FAKE`, `SAMPLE`, `CHANGEME`) do NOT get the floor. A `ghp_EXAMPLE_…`
+/// or `sk_live_PLACEHOLDER_…` is a doc sample, not a credential - the
+/// placeholder penalty in `apply_post_ml_penalties` had already slammed
+/// these to ~0.05, but the unconditional `final_score.max(0.8)` in
+/// `scan_postprocess` then lifted them straight back. Mirror corpus
+/// 2026-05-29: 154 docs-example FPs across the GitHub PAT, AWS access
+/// key, Slack bot token, and Stripe secret key prefix families all
+/// surfaced through this exact path; this single guard kills them.
+///
+/// The same lift-back can defeat the detector-owned degenerate-repeat penalty.
+/// The caller supplies the active detector plan's absolute run threshold so a
+/// custom TOML policy cannot be replaced by a scanner-wide constant.
+#[must_use]
+pub(crate) fn known_prefix_confidence_floor(
+    credential: &str,
+    degenerate_run_min_length: usize,
+) -> Option<f64> {
+    if super::penalties::is_documentation_sample_body(credential, degenerate_run_min_length) {
+        return None;
+    }
+    if let Some(body) = known_prefix_body(credential) {
+        if crate::placeholder_words::bytes_contain_placeholder_word(body.as_bytes()) {
+            return None;
+        }
+        return Some(KNOWN_PREFIX_CONFIDENCE_FLOOR);
+    }
+    None
+}
+
+/// Strip the MOST-SPECIFIC known prefix from `credential` and return the body,
+/// or `None` if no known prefix matches.
+///
+/// When several known prefixes match (e.g. both `sk-` and `sk-proj-` match
+/// `sk-proj-…`), the LONGEST wins (equivalently, the shortest resulting body).
+/// This is deliberately independent of the order of `KNOWN_PREFIXES`: the correct
+/// body must not depend on which shadowing prefix happens to be listed first, so a
+/// future reorder or a newly-added shorter prefix cannot silently change the body
+/// that feeds sequence-detection and the confidence floor.
+pub(crate) fn known_prefix_body(credential: &str) -> Option<&str> {
+    (&*KNOWN_PREFIXES)
+        .iter()
+        .filter_map(|prefix| credential.strip_prefix(prefix.as_str()))
+        .min_by_key(|body| body.len())
+}

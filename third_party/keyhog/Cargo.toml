@@ -1,0 +1,274 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/profile",
+    "crates/scanner",
+    "crates/verifier",
+    "crates/sources",
+    "crates/cli",
+]
+default-members = ["crates/cli"]
+
+[workspace.package]
+version = "0.5.86"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+description = "GPU-accelerated secret scanner for code, Git history, cloud, containers, browser assets, and live credential verification"
+readme = "README.md"
+repository = "https://github.com/santhreal/keyhog"
+homepage = "https://santh.dev/keyhog/"
+documentation = "https://docs.rs/keyhog"
+keywords = ["secret-scanner", "security", "credentials", "gpu", "devsecops"]
+categories = ["command-line-utilities", "development-tools", "filesystem"]
+authors = ["Santh <64453045+santhreal@users.noreply.github.com>"]
+
+[workspace.dependencies]
+keyhog-core = { version = "=0.5.86", path = "crates/core" }
+keyhog-profile = { version = "=0.5.86", path = "crates/profile" }
+keyhog-scanner = { version = "=0.5.86", path = "crates/scanner", default-features = false }
+keyhog-verifier = { version = "=0.5.86", path = "crates/verifier" }
+# default-features = false so consumers opt into source backends per profile.
+# Cargo ignores a member's `default-features = false` unless the workspace entry
+# also sets it (warns "default-features is ignored ... could become a hard error"),
+# so the lean `ci` profile could not actually shed git/web/gix until this was set
+# here. The cli re-enables git/web/github/s3/docker in its full/default/portable
+# profiles; `ci` enables none (filesystem + stdin only).
+keyhog-sources = { version = "=0.5.86", path = "crates/sources", default-features = false }
+
+# Serialization
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.150"
+semver = "=1.0.28"
+serde_yaml = "=0.9.34"
+toml = "=1.1.3"
+sysinfo = { version = "=0.36.1", default-features = false, features = ["system"] }
+
+# Async
+tokio = { version = "=1.53.1", features = ["full"] }
+tokio-util = { version = "=0.7.18", features = ["codec"] }
+futures-util = "=0.3.32"
+async-trait = "=0.1.89"
+
+# Pattern matching
+aho-corasick = "=1.1.4"
+regex = "=1.13.1"
+regex-syntax = "=0.8.11"
+
+# HTTP
+reqwest = { version = "=0.12.28", features = ["json", "stream", "cookies", "multipart", "blocking"] }
+
+# Error handling
+thiserror = "=2.0.19"
+anyhow = "=1.0.103"
+
+# CLI
+clap = { version = "=4.6.1", features = ["derive"] }
+clap_complete = "=4.6.0"
+dirs = "=6.0.0"
+
+# Logging
+tracing = "=0.1.44"
+tracing-subscriber = { version = "=0.3.23", features = ["env-filter"] }
+
+# File system
+codewalk = "=0.2.5"
+ignore = "=0.4.28"
+base64 = "=0.22.1"
+bytes = "=1.11.1"
+unicode-normalization = "=0.1.25"
+tempfile = "=3.27.0"
+memmap2 = "=0.9.11"
+glob = "=0.3.3"
+fs2 = "=0.4.3"
+wait-timeout = "=0.2.1"
+windows-sys = "=0.61.2"
+tar = "=0.4.45"
+# True-decompression decoders for the always-on filesystem compressed-input
+# path (crates/sources/filesystem/extract.rs). ziftsieve only extracts DEFLATE
+# *literals* for its bloom prefilter and drops back-references, so it cannot
+# reconstruct the real decompressed bytes a scanner needs. These crates do the
+# full inflate. Brotli is used by the WebSource Content-Encoding decoder, while
+# the others also serve filesystem compressed-input extraction.
+flate2 = "=1.1.9"
+brotli = "=8.0.4"
+zstd = "=0.13.3"
+lz4_flex = "=0.11.6"
+snap = "=1.1.1"
+bzip2 = "=0.5.2"
+# `static` is not an optimization, it removes non-determinism from the shipped
+# artifact. `lzma-sys` links the system liblzma whenever `pkg_config` finds one
+# and compiles it from source otherwise, so the same commit produces a binary
+# with or without `NEEDED liblzma.so.5` depending on whether the build host had
+# liblzma-dev. The published v0.5.47 `keyhog-linux-x86_64` has no such entry
+# while a local HEAD build does. Every other bundled codec (bzip2, zstd,
+# brotli, flate2) already vendors. Measured cost of pinning it: +110,328 bytes.
+xz2 = { version = "=0.1.7", features = ["static"] }
+sevenz-rust2 = { version = "=0.20.2", default-features = false }
+
+# Git
+gix = { version = "=0.77.0", default-features = false, features = ["max-performance-safe"] }
+
+# Benchmarking
+criterion = { version = "=0.8.2", features = ["html_reports"] }
+
+# Parallelism
+rayon = "=1.12.0"
+crossbeam-channel = "=0.5.16"
+memchr = "=2.8.0"
+parking_lot = "=0.12.5"
+dashmap = "=6.2.1"
+indexmap = "=2.14.0"
+notify = "=8.0.0"
+ahash = "=0.8.12"
+mimalloc = { version = "=0.1.52", default-features = false }
+
+# Performance libraries
+simdsieve = "=0.1.2"
+# VYRE 0.7.2 owns the asynchronous resident GPU execution contract KeyHog
+# imports. Every crate is pinned to the reviewed upstream revision so installs
+# never depend on a sibling checkout or mix API generations.
+# CUDA and WGPU are peers inside keyhog-scanner's default `gpu` feature. CUDA
+# uses dynamic loading, so one Linux binary probes both at runtime without a
+# build-time toolkit or a separate CUDA artifact.
+vyre = { version = "=0.7.2", path = "../vyre/vyre-core" }
+vyre_libs = { package = "vyre-libs", version = "=0.7.2", path = "../vyre/vyre-libs" }
+vyre-driver-wgpu = { package = "vyre-driver-wgpu", version = "=0.7.2", path = "../vyre/vyre-driver-wgpu" }
+vyre-driver-cuda = { package = "vyre-driver-cuda", version = "=0.7.2", path = "../vyre/vyre-driver-cuda" }
+vyre-driver-metal = { package = "vyre-driver-metal", version = "=0.7.2", path = "../vyre/vyre-driver-metal" }
+vyre-runtime = { version = "=0.7.2", path = "../vyre/vyre-runtime" }
+wgpu = "=25.0.2"
+ash = "=0.38.0"
+pollster = "=0.4.0"
+bytemuck = { version = "=1.25.2", features = ["derive"] }
+hyperscan = "=0.3.2"
+lru = "=0.12.5"
+redb = "=2.4.0"
+naga = "=25.0.1"
+
+# Crypto and encodings
+sha2 = "=0.10.9"
+sha1 = "=0.10.6"
+blake3 = "=1.8.5"
+hmac = "=0.12.1"
+hex = "=0.4.3"
+base64-simd = "=0.8.0"
+hex-simd = "=0.8.0"
+fancy-regex = "=0.17.0"
+md5 = "=0.7.0"
+percent-encoding = "=2.3.2"
+url = "=2.5.8"
+urlencoding = "=2.1.3"
+chrono = "=0.4.44"
+
+# OOB verification (interactsh client): RSA-OAEP-SHA256 wrapped AES-256-CFB.
+# Pinned to RustCrypto stack (no openssl/native-tls dependency, pure Rust).
+rsa = { version = "=0.9.7", features = ["sha2"] }
+aes = "=0.8.4"
+cfb-mode = "=0.8.2"
+rand = "=0.8.6"
+uuid = { version = "=1.11.0", features = ["v4"] }
+
+# Archive and binary analysis
+ziftsieve = "=0.1.0"
+openpack = "=0.2.2"
+zip = "=2.4.2"
+rars = "=0.2.0"
+goblin = "=0.10.5"
+quick-xml = { version = "=0.41.0", features = ["serialize"] }
+libc = "=0.2.186"
+io-uring = "=0.7.11"
+
+# Test support
+proptest = "=1.11.0"
+proptest-derive = "=0.8.0"
+httpmock = "=0.8.3"
+rusty-fork = "=0.3.1"
+
+smallvec = "=1.15.1"
+
+# Security: zero-on-drop credentials, memory-protection helpers
+zeroize = { version = "=1.8.2", features = ["derive"] }
+
+[workspace.metadata.santh]
+status = "alpha"
+
+# Build Profiles
+# cargo build --release                          -> CLI default: portable source/verification surface
+#                                                   without Hyperscan/GPU/CUDA/Ghidra
+#                                                   build dependencies (native TLS remains)
+# `--fast` is a runtime CLI flag (not Cargo `-F fast`; the `fast` feature is unused).
+# cargo build --release -F gpu                   -> opt-in GPU routes: CUDA, Metal, and WGPU
+# cargo build --release -F simd                  -> opt-in Hyperscan/SIMD (system library required)
+# cargo build --release -F binary                -> add Ghidra decompiler + printable string extraction
+# cargo build --release -F full                  -> source/decompiler surface without accelerator/system-library features (native TLS remains)
+# cargo build --release --no-default-features    -> bare filesystem/stdin scanner surface
+# cargo build --release --no-default-features -F portable -> portable source-backend build without Hyperscan/GPU/CUDA/Ghidra build deps (native TLS remains)
+# cargo build --release --no-default-features -F ci       -> lean CI/embeddable scanner
+# cargo build --release --no-default-features -F ci-lean -> default source/verification surface without GPU dispatch
+#
+# Features are additive on the selected base:
+#   cargo build --release -F gpu                 -> portable default plus GPU routes
+#   cargo build --release --no-default-features -F full,gpu,simd -> full source/decompiler surface plus accelerator paths
+
+# ── Release profile: max-perf single-binary deploys ────────────────────
+# - opt-level = 3            full compiler optimization (loop vec, inlining)
+# - lto = "fat"              cross-crate inlining; ~10-20% throughput on hot paths
+# - codegen-units = 1        worse compile times, better runtime (consistent
+#                            with Hyperscan + ICU + serde_json being heavy)
+# - panic = "unwind"         unwinding support for isolation boundaries and catch_unwind
+# - strip = "symbols"        smaller binary on disk; backtraces unchanged at
+#                            runtime
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+strip = "symbols"
+debug = false
+incremental = false
+overflow-checks = true
+
+# ── Release-fast: CI builds where you want -O3 but not multi-minute LTO.
+# Use with `cargo build --profile release-fast`.
+[profile.release-fast]
+inherits = "release"
+lto = "thin"
+codegen-units = 16
+strip = "none"
+# Keep `debug_assert!`/`debug_assert_eq!` invariant checks ON under this
+# profile. Nearly all CI test execution (integration-tests, strict-runners,
+# e2e, property, sarif) runs under `release-fast`, which otherwise inherits
+# `release` -> debug_assertions OFF, so those checks went unexercised in CI
+# except the small dev `--lib` runs. The runtime cost is negligible vs the
+# coverage gained.
+debug-assertions = true
+
+# Test-binary profile for CI integration lanes. Same code semantics as
+# release-fast (opt-level 3, debug assertions on), without the two settings that
+# only pay off for a shipped binary: thin LTO and 16 codegen units. The sources
+# lane links 116 test binaries, so cross-crate optimization is paid 116 times and
+# recovers nothing a test can observe. `panic = "unwind"` matches what cargo
+# forces on a test harness anyway and stops the inherited `abort` from provoking
+# a second dependency build.
+[profile.ci-test]
+inherits = "release-fast"
+lto = false
+codegen-units = 256
+panic = "unwind"
+
+# ── Bench profile: same as release but with debug symbols so flamegraphs
+# attribute samples to functions. Use with `cargo bench` automatically.
+[profile.bench]
+inherits = "release"
+debug = "line-tables-only"
+strip = "none"
+
+# codewalk-0.2.5 (released 2026-05-03) ships the Windows-stable
+# fix that previously required a local patch:
+# replacing the nightly-only `volume_serial_number()` /
+# `file_index()` symlink-identity probe with a `canonicalize`-based
+# one that works on stable rustc on every platform we ship to.
+# No patch needed anymore; pin to `=0.2.5` so we don't silently pick
+# up a future regression.

@@ -1,0 +1,54 @@
+# Docs: https://docs.clickatell.com/archive/channels/sms-http-s-api-archived/using-the-http-api/
+# Format: API Key for One API (alphanumeric string) or API ID + Username + Password for HTTP API
+# Verify: POST /messages with Authorization: {{api_key}} header (One API)
+# Prefix: none (requires context anchoring)
+
+[detector]
+id = "clickatell-api-key"
+name = "Clickatell API Key"
+service = "clickatell"
+severity = "critical"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+# "api_key" removed: over-broad generic prefilter the regex does NOT need, every
+# pattern self-anchors on the service name (kept), which is present in any real
+# match and so also carries the case-sensitive keyword_nearby signal. Recall-neutral.
+keywords = ["clickatell", "CLICKATELL", "clickatell.com", "api_id"]
+
+[[detector.patterns]]
+regex = '''(?:clickatell|CLICKATELL)[_.-]?(?:api|API)?[_.-]?(?:key|KEY)?[=:\s"\' ]+([a-zA-Z0-9_-]{20,})'''
+description = "Clickatell API Key with context anchor"
+group = 1
+
+# Defect #75: the original `Authorization[=:\s"\' ]+([a-zA-Z0-9_-]{20,})`
+# was completely service-agnostic - anything in an HTTP Authorization
+# header anywhere in any source tree would match (Rails Ruby files
+# triggered it on `Authorization: 'ALLOWED_HOSTS_IN_DEVELOPMENT'`-shaped
+# config). A Clickatell token has no distinguishing shape from any
+# other bearer token in an Authorization header, so this rule has zero
+# Clickatell-specific signal. Removing it; the keyword-anchored
+# pattern above still catches the standard `CLICKATELL_API_KEY=xxx`
+# form, which is the actual high-precision detection surface.
+
+[[detector.patterns]]
+regex = '''(?:clickatell|CLICKATELL)[_.-]?(?:api|API)?[_.-]?(?:id|ID)?[=:\s"\' ]+(\d{6,8})'''
+description = "Clickatell API ID (6-8 digit number)"
+group = 1
+
+[detector.verify]
+method = "GET"
+url = "https://platform.clickatell.com/public-client/authenticate"
+allowed_domains = ["platform.clickatell.com"]
+
+[detector.verify.auth]
+type = "header"
+name = "Authorization"
+template = "{{match}}"
+
+[detector.verify.success]
+status = 200
+policy = "status_with_error_backstop"
+
+[[detector.tests]]
+test_positive = "CLICKATELL_API_KEY=Kp4Qx7Rm2Sn5Tb8Vw3Yz"
+test_negative = "CLICKATELL_API_KEY=Kp4Qx7Rm2Sn"

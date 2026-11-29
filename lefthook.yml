@@ -3,9 +3,11 @@ pre-commit:
   commands:
     rust-format-changed:
       glob: "*.rs"
+      exclude: "third_party/**"
       run: rustfmt --check --edition 2024 {staged_files}
     prettier-changed:
       glob: "*.{json,md,yaml,yml,ts,tsx,mjs}"
+      exclude: "third_party/**"
       run: ui/node_modules/.bin/prettier --check {staged_files}
     static-contract-changed:
       glob: "{Cargo.toml,crates/**,schemas/**,fixtures/**,docs/**,.github/**,tools/fleet/**}"

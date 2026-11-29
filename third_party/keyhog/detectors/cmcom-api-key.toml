@@ -1,0 +1,36 @@
+# Docs: https://developers.cm.com/messaging/docs/channels-authentication
+# Format: Product Token (UUID with hyphens) or API Key for OAuth
+# Verify: POST /v1.0/message with X-CM-PRODUCTTOKEN header
+# Prefix: none (UUID format, requires context anchoring)
+
+[detector]
+id = "cmcom-api-key"
+name = "CM.com API Credentials"
+service = "cmcom"
+severity = "critical"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+keywords = ["cm.com", "CMCOM", "cmcom", "product_token", "X-CM-PRODUCTTOKEN"]
+
+[[detector.patterns]]
+# `\b` is load-bearing: a bare `cm`/`CM` matches at the tail of any identifier
+# ending in those letters, such as `WEBCM_TOKEN=`.
+regex = '''(?:(?:^|[^A-Za-z])cm|(?:^|[^A-Za-z])CM)[_.-]?(?:com|COM)?[_.-]?(?:product|PRODUCT)?[_.-]?(?:token|TOKEN)?[=:\s"\' ]+([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})'''
+description = "CM.com Product Token (UUID format)"
+group = 1
+required_literals = ["cm"]
+
+[[detector.patterns]]
+regex = '''X-CM-PRODUCTTOKEN[=:\s"\' ]+([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})'''
+description = "CM.com Product Token in header"
+group = 1
+
+[[detector.patterns]]
+regex = '''(?:(?:^|[^A-Za-z])cm|(?:^|[^A-Za-z])CM)[_.-]?(?:com|COM)?[_.-]?(?:api|API)?[_.-]?(?:key|KEY)?[=:\s"\' ]+([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})'''
+description = "CM.com API Key (UUID format)"
+group = 1
+required_literals = ["cm"]
+
+[[detector.tests]]
+test_positive = "X-CM-PRODUCTTOKEN=7b3e5d8c-1a9f-4e2b-6c8d-3a5e9f1b7c4d"
+test_negative = "X-CM-PRODUCTTOKEN=short"

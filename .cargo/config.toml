@@ -1,0 +1,5 @@
+[env]
+# The vendored keyhog-scanner build script runs `git status` to stamp its
+# source-tree state. Inside this repository that refreshes Cutokyo's own git
+# index, which the source-snapshot guard reports as a tracked-source rewrite.
+GIT_OPTIONAL_LOCKS = "0"

@@ -1,0 +1,39 @@
+# Docs: https://docs.slack.dev/authentication/using-token-rotation/
+#       https://docs.slack.dev/reference/methods/tooling.tokens.rotate/
+# Format:
+#   - App configuration ACCESS token (rotation):  xoxe.xoxp-<digit>-<A-Z0-9 163-166>
+#                                                  (also xoxe.xoxb- for bot rotation)
+#   - App configuration REFRESH token:            xoxe-<digit>-<A-Z0-9 146>
+# Verify: POST https://slack.com/api/tooling.tokens.rotate (refresh) /
+#         the access token works as a Bearer against slack.com/api/auth.test.
+# Prefix: xoxe. / xoxe-
+
+[detector]
+id = "slack-config-token"
+name = "Slack App Configuration Token"
+service = "slack"
+severity = "critical"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+# xoxe- / xoxe. are distinctive rotation-token prefixes, but NOT in the
+# scanner's KNOWN_PREFIXES floor list, so the long A-Z0-9 body can score
+# below the global floor and be dropped. Prefix bounds FP risk; declare
+# the per-detector floor so the detector ships working out of the box.
+min_confidence = 0.5
+decode_transforms = { reverse_prefixes = ["xoxe-", "xoxe."], caesar_prefixes = ["xoxe-", "xoxe."] }
+validators = [{ type = "pattern-shape", prefixes = ["xoxe-", "xoxe."], allow_overlong = false }]
+keywords = ["xoxe-", "xoxe.xoxp-", "xoxe.xoxb-", "slack"]
+
+[[detector.patterns]]
+# gitleaks `slack-config-access-token`: xoxe.xox[bp]-<digit>-<A-Z0-9 163-166>.
+regex = 'xoxe\.xox[bp]-[0-9]-[A-Z0-9]{163,166}'
+description = "Slack app configuration access token (xoxe.xoxp-/xoxe.xoxb- prefix)"
+
+[[detector.patterns]]
+# gitleaks `slack-config-refresh-token`: xoxe-<digit>-<A-Z0-9 146>.
+regex = 'xoxe-[0-9]-[A-Z0-9]{146}'
+description = "Slack app configuration refresh token (xoxe- prefix)"
+
+[[detector.tests]]
+test_positive = "xoxe-1-HBRPOIG8F1CBFNO6B9M80O2RAK1VRJNVGFYGWWQC38HYF9SXMECOSFOGYR3XKXWNREK8PK3YR9OUDOCUZRENUN5Z3JQIP98Q1ZXOI65FDHJK1EYY37Q9AH8RVHS1K3AQ6L6GT6MJXK87AU5BHX"
+test_negative = "NOT_A_SECRET=totally_benign_example_value_123456"
