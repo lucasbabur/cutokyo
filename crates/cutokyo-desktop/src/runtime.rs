@@ -45,6 +45,12 @@ const HISTORY_IMPORTED: &str = "history-imported";
 /// How often native history is re-read for sessions created since the last import.
 const HISTORY_REFRESH: std::time::Duration = std::time::Duration::from_secs(45);
 
+/// How often hook events waiting in the spool are ingested while the window is open.
+const SPOOL_DRAIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Pause between drain batches so queries interleave with a large backlog.
+const SPOOL_DRAIN_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
+
 fn spawn_history_import(app: &tauri::AppHandle) {
     if !app.state::<DesktopService>().begin_history_import() {
         return;
@@ -536,6 +542,20 @@ pub(crate) fn run() -> Result<(), String> {
                 loop {
                     std::thread::sleep(HISTORY_REFRESH);
                     spawn_history_import(&handle);
+                }
+            });
+            // Hooks keep spooling while the window is open; ingest them in short
+            // batches so new prompts appear without a restart.
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(SPOOL_DRAIN_INTERVAL);
+                    let service = handle.state::<DesktopService>();
+                    if let Ok(inserted) = service.drain_spool(SPOOL_DRAIN_PAUSE)
+                        && inserted > 0
+                    {
+                        let _ = handle.emit(HISTORY_IMPORTED, inserted);
+                    }
                 }
             });
             Ok(())
