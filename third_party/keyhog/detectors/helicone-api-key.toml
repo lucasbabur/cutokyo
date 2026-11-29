@@ -1,0 +1,93 @@
+# Docs: https://docs.helicone.ai/helicone-headers/helicone-auth
+# Format: sk-* for read keys, pk-* for write keys, eu-* for EU region keys.
+# Bare legacy read keys require at least a 20-byte body; bare write and EU keys
+# require the observed 32-byte body. The exact 48-byte OpenAI legacy shape is
+# owned by OpenAI unless a Helicone environment key, authentication header, or
+# gateway URL proves Helicone ownership. Bare keys cannot follow an assignment;
+# quoted values require a start-of-input or structured-value boundary.
+# Verify: no public verification endpoint
+# Prefix: sk-, pk-, or eu-
+
+[detector]
+id = "helicone-api-key"
+name = "Helicone API Key"
+service = "helicone"
+severity = "high"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+keywords = ["sk-", "pk-", "eu-", "HELICONE_API_KEY", "Helicone-Auth"]
+
+# Anchor each short prefix to start-of-string or a non-identifier byte.
+# Unanchored, `sk-` / `pk-` / `eu-` match mid-identifier in C/JS/Go
+# source and inside Caesar-decoded natural-language runs (sqlite
+# GNUmakefile via /caesar fired 1 FP in dogfood 2026-05-26).
+[[detector.patterns]]
+regex = '''(?:^|[^A-Za-z0-9_="'=])(sk-(?:[a-zA-Z0-9]{20,47}\b|[a-zA-Z0-9]{49,}))'''
+description = "Helicone read API key (anchored, assignment-aware, exact OpenAI legacy length excluded)"
+group = 1
+
+[[detector.patterns]]
+regex = '''(?:^|[^A-Za-z0-9_="'=])(pk-[a-zA-Z0-9]{32,})'''
+description = "Helicone write API key (pk- prefix, anchored)"
+group = 1
+
+[[detector.patterns]]
+regex = '''(?:^|[^A-Za-z0-9_="'=])(eu-[a-zA-Z0-9]{32,})'''
+description = "Helicone EU region API key (eu- prefix, anchored)"
+group = 1
+
+[[detector.patterns]]
+regex = '''(?:^["']|[:,(\[{]\s*["'])((?:sk-(?:[a-zA-Z0-9]{20,47}\b|[a-zA-Z0-9]{49,})|eu-[a-zA-Z0-9]{32,}))'''
+required_literals = ["sk-", "eu-"]
+description = "Quoted Helicone read or EU key at a start-of-input or structured-value boundary"
+group = 1
+
+[[detector.patterns]]
+regex = '''(?i)(?:HELICONE(?:[_-]?API)?[_-]?KEY\s*(?:=|:)|HELICONE-AUTH\s*:\s*(?:BEARER\s+)?|gateway\.helicone\.ai/)\s*["']?((?:sk|pk|eu)-[a-zA-Z0-9]{20,})'''
+description = "Helicone key with provider-owned assignment, header, or gateway context"
+group = 1
+
+[[detector.tests]]
+pattern_index = 0
+test_positive = "sk-0ocqX7mxUDlWFHzlNiC0oKONoezJ9vAX"
+test_negative = "OPENAI_API_KEY=sk-9X3kQp7VbT2hYRzNcMfWj4DgEsLuHaIoBnVkPxKqRtYwM8vZ"
+negative_class = "sibling-prefix"
+
+
+[[detector.tests]]
+pattern_index = 1
+test_positive = "pk-0ocqX7mxUDlWFHzlNiC0oKONoezJ9vAX"
+test_negative = "pk-abc123def456ghi789jklmnopqrs"
+negative_class = "boundary"
+
+[[detector.tests]]
+pattern_index = 2
+test_positive = "eu-0ocqX7mxUDlWFHzlNiC0oKONoezJ9vAX"
+test_negative = "eu-abc123def456ghi789jklmnopqrs"
+negative_class = "boundary"
+
+[[detector.tests]]
+pattern_index = 3
+test_positive = '''{"api_key": "sk-0ocqX7mxUDlWFHzlNiC0oKONoezJ9vAX"}'''
+test_negative = '''OPENAI_API_KEY="sk-abc123def456ghi789jklmnopqrs"'''
+negative_class = "sibling-prefix"
+
+[[detector.tests]]
+pattern_index = 4
+test_positive = "Helicone-Auth: Bearer sk-Ab3xY7zQ9mK2wL5jH8nR4pT6"
+test_negative = "OPENAI_API_KEY=sk-abc123def456ghi789jklmnopqrstu"
+negative_class = "sibling-prefix"
+
+[[detector.tests]]
+pattern_index = 4
+test_positive = "HELICONE_API_KEY=sk-9X3kQp7VbT2hYRzNcMfWj4DgEsLuHaIoBnVkPxKqRtYwM8vZ"
+test_negative = "OPENAI_API_KEY=sk-9X3kQp7VbT2hYRzNcMfWj4DgEsLuHaIoBnVkPxKqRtYwM8vZ"
+negative_class = "sibling-prefix"
+
+[[detector.tests]]
+pattern_index = 4
+test_positive = '''helicone_api_key: "pk-Ab3xY7zQ9mK2wL5jH8nR4pT6cV1sF"'''
+
+[[detector.tests]]
+pattern_index = 4
+test_positive = '''HELICONE_API_KEY = "eu-Ab3xY7zQ9mK2wL5jH8nR4pT6cV1sF"'''

@@ -3136,7 +3136,6 @@ dependencies = [
 [[package]]
 name = "keyhog-core"
 version = "0.5.86"
-source = "git+https://github.com/santhreal/keyhog.git?rev=058b28911fbe9db4b0957f13be003f5fb36eb1a4#058b28911fbe9db4b0957f13be003f5fb36eb1a4"
 dependencies = [
  "ahash",
  "anyhow",
@@ -3170,7 +3169,6 @@ dependencies = [
 [[package]]
 name = "keyhog-profile"
 version = "0.5.86"
-source = "git+https://github.com/santhreal/keyhog.git?rev=058b28911fbe9db4b0957f13be003f5fb36eb1a4#058b28911fbe9db4b0957f13be003f5fb36eb1a4"
 dependencies = [
  "clap",
  "hex",
@@ -3186,7 +3184,6 @@ dependencies = [
 [[package]]
 name = "keyhog-scanner"
 version = "0.5.86"
-source = "git+https://github.com/santhreal/keyhog.git?rev=058b28911fbe9db4b0957f13be003f5fb36eb1a4#058b28911fbe9db4b0957f13be003f5fb36eb1a4"
 dependencies = [
  "aes 0.8.4",
  "ahash",
@@ -6414,7 +6411,6 @@ dependencies = [
 [[package]]
 name = "vyre"
 version = "0.7.2"
-source = "git+https://github.com/santhreal/vyre.git?rev=8be30afe43fb54e38965dd9e9ae46a1b39b824a2#8be30afe43fb54e38965dd9e9ae46a1b39b824a2"
 dependencies = [
  "blake3",
  "bytemuck",
@@ -6430,7 +6426,6 @@ dependencies = [
 [[package]]
 name = "vyre-driver"
 version = "0.7.2"
-source = "git+https://github.com/santhreal/vyre.git?rev=8be30afe43fb54e38965dd9e9ae46a1b39b824a2#8be30afe43fb54e38965dd9e9ae46a1b39b824a2"
 dependencies = [
  "arc-swap",
  "blake3",
@@ -6455,7 +6450,6 @@ dependencies = [
 [[package]]
 name = "vyre-foundation"
 version = "0.7.2"
-source = "git+https://github.com/santhreal/vyre.git?rev=8be30afe43fb54e38965dd9e9ae46a1b39b824a2#8be30afe43fb54e38965dd9e9ae46a1b39b824a2"
 dependencies = [
  "arrayvec",
  "blake3",
@@ -6483,7 +6477,6 @@ dependencies = [
 [[package]]
 name = "vyre-intrinsics"
 version = "0.7.2"
-source = "git+https://github.com/santhreal/vyre.git?rev=8be30afe43fb54e38965dd9e9ae46a1b39b824a2#8be30afe43fb54e38965dd9e9ae46a1b39b824a2"
 dependencies = [
  "inventory",
  "thiserror 2.0.19",
@@ -6494,7 +6487,6 @@ dependencies = [
 [[package]]
 name = "vyre-libs"
 version = "0.7.2"
-source = "git+https://github.com/santhreal/vyre.git?rev=8be30afe43fb54e38965dd9e9ae46a1b39b824a2#8be30afe43fb54e38965dd9e9ae46a1b39b824a2"
 dependencies = [
  "blake3",
  "bytemuck",
@@ -6517,7 +6509,6 @@ dependencies = [
 [[package]]
 name = "vyre-lower"
 version = "0.7.2"
-source = "git+https://github.com/santhreal/vyre.git?rev=8be30afe43fb54e38965dd9e9ae46a1b39b824a2#8be30afe43fb54e38965dd9e9ae46a1b39b824a2"
 dependencies = [
  "im",
  "rustc-hash",
@@ -6530,7 +6521,6 @@ dependencies = [
 [[package]]
 name = "vyre-macros"
 version = "0.7.2"
-source = "git+https://github.com/santhreal/vyre.git?rev=8be30afe43fb54e38965dd9e9ae46a1b39b824a2#8be30afe43fb54e38965dd9e9ae46a1b39b824a2"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6540,7 +6530,6 @@ dependencies = [
 [[package]]
 name = "vyre-primitives"
 version = "0.7.2"
-source = "git+https://github.com/santhreal/vyre.git?rev=8be30afe43fb54e38965dd9e9ae46a1b39b824a2#8be30afe43fb54e38965dd9e9ae46a1b39b824a2"
 dependencies = [
  "bytemuck",
  "inventory",
@@ -6551,7 +6540,6 @@ dependencies = [
 [[package]]
 name = "vyre-spec"
 version = "0.7.2"
-source = "git+https://github.com/santhreal/vyre.git?rev=8be30afe43fb54e38965dd9e9ae46a1b39b824a2#8be30afe43fb54e38965dd9e9ae46a1b39b824a2"
 dependencies = [
  "serde",
  "smallvec",

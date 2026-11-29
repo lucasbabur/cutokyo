@@ -1,0 +1,45 @@
+# Docs: https://docs.npmjs.com/cli/configuring-npm/npmrc#auth-related-configuration
+# Format: an `.npmrc` registry-auth line. The write-capable registry credential
+# is the token assigned to the `_authToken` slot:
+#   //registry.npmjs.org/:_authToken=npm_xxxxxxxx
+#   //npm.pkg.github.com/:_authToken=ghp_xxxxxxxx
+#   _authToken=<legacy base64 / CI token>
+# `npm-access-token` only catches the modern `npm_<36>` shape; the SLOT itself
+# carries legacy base64 tokens, GitHub-Packages PATs, GitLab tokens, and
+# CI-injected secrets that the prefix detector misses. This is the one detector
+# for the slot regardless of token vendor.
+# Verify: no safe call-time probe (a publish would mutate the registry).
+# Prefix: _authToken=
+
+[detector]
+id = "npmrc-auth-token"
+name = "npm Registry Auth Token (.npmrc)"
+service = "npm"
+severity = "high"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+validators = [
+  { type = "crc32-base62", prefixes = ["npm_"], entropy_len = 30, checksum_len = 6, reject_overlong = false, confidence_floor = 0.9 },
+  { type = "crc32-base62", prefixes = ["ghp_"], entropy_len = 30, checksum_len = 6, reject_overlong = true, confidence_floor = 0.9 },
+  { type = "pattern-shape", prefixes = ["glpat-"], allow_overlong = true },
+]
+keywords = ["_authToken"]
+# Structural slot: the `_authToken=` anchor is decisive even when the token body
+# is a low-entropy legacy value the generic model scores below the global floor.
+# Same idiom as cursor/sourcegraph (min_confidence = 0.2). Prefixed tokens
+# (npm_/ghp_/glpat-) still earn the KNOWN_PREFIXES 0.8 floor independently.
+min_confidence = 0.2
+
+# Capture ONLY the token (group 1), never the `//host/:` registry prefix. The
+# value class spans the full token alphabet (base64 incl. `=` padding, plus the
+# `._~-` used by `npm_`/`NpmToken.`/`glpat-` shapes). The `{8,}` floor and the
+# class: which excludes `$ { } < >`: reject `_authToken=${NPM_TOKEN}`
+# templates and empty/placeholder slots.
+[[detector.patterns]]
+regex = '_authToken\s*=\s*([A-Za-z0-9._+/=~-]{8,})'
+description = "Registry auth token assigned in an .npmrc _authToken slot"
+group = 1
+
+[[detector.tests]]
+test_positive = "//registry.npmjs.org/:_authToken=YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo="
+test_negative = "//registry.npmjs.org/:_authToken=${NPM_TOKEN}"

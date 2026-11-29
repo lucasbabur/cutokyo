@@ -1,0 +1,78 @@
+# Docs: https://www.twilio.com/docs/iam/credentials/api
+# Format: 32 hex characters used as auth token
+# Verify: GET /2010-04-01/Accounts with Basic auth
+# Prefix: none (requires context anchoring via TWILIO keyword)
+
+[detector]
+id = "twilio-auth-token"
+name = "Twilio Auth Token"
+service = "twilio"
+severity = "critical"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+# DET-18 floor override: vendor anchor is distinctive; the body scores below the
+# 0.40 global floor on entropy alone, dropping a real token as a false negative
+# (SecretBench mirror floor-gate analysis). FP risk bounded by the anchor.
+min_confidence = 0.15
+# Add `AC` and `AccountSid` literals so the AC pre-filter routes the
+# bare-AccountSid shape into the regex. `AC` is a 2-char literal so
+# pair it with the longer `TWILIO_ACCOUNT_SID` / `AccountSid` variants
+# to satisfy the AC keyword-length floor.
+keywords = ["twilio", "TWILIO", "TWILIO_ACCOUNT_SID", "AccountSid", "accountSid", "account_sid"]
+
+[[detector.patterns]]
+regex = "(?i)twilio[_.\\s-]*auth[_.\\s-]*token\\s*[=:]\\s*[\"']?([a-fA-F0-9]{32})[\"']?"
+description = "Twilio auth token (32 hex chars with TWILIO_AUTH_TOKEN context)"
+group = 1
+
+[[detector.patterns]]
+# Twilio AccountSid: `AC` + 32 hex chars is a Twilio-specific vendor
+# fingerprint. Fixtures that ship only the AccountSid (no auth_token
+# nearby) were previously silent because the AccountSid lived only in
+# the companion block. Routing AC[hex32] as a primary pattern surfaces
+# those findings; the `AC` prefix plus exactly-32 hex digits avoids
+# sha1-hex (40) and uuid (36) collisions.
+regex = '(?-i)\bAC[a-f0-9]{32}\b'
+description = "Twilio AccountSid (AC + 32 hex, standalone vendor fingerprint)"
+
+[[detector.patterns]]
+# `authToken: "..."` / `auth_token = "..."` shape - the Twilio Node /
+# Python / Ruby SDK quickstart shape. Re-anchored to a Twilio-fingerprinted
+# context: a `twilio` or `AC<32hex>` AccountSid literal must be CONSUMED
+# within the preceding window (the regex crate has no lookaround). The bare
+# `auth_token=<32hex>` shape on its own matched generic auth tokens from any
+# API and was the FP driver; requiring the in-window Twilio fingerprint
+# restores attribution without leaning solely on the companion gate.
+regex = "(?i)(?:twilio|AC[a-f0-9]{32})[\\sa-z0-9_.:=\"',{}()-]{0,80}?auth[_.-]?token\\s*[=:]\\s*[\"']?([a-fA-F0-9]{32})[\"']?"
+required_literals = ["token"]
+description = "Twilio authToken (32 hex) anchored to in-window twilio/AccountSid fingerprint"
+group = 1
+
+[[detector.companions]]
+name = "account_sid"
+# Anchored to a `TWILIO_ACCOUNT_SID=` / `accountSid:` declaration. AC is
+# the Twilio AccountSid namespace prefix; `AC` + 32 hex chars is a
+# vendor-specific fingerprint, NOT a generic 34-char hex shape, which is
+# what makes it safe to use as the gate for the bare-keyword auth_token
+# pattern above.
+regex = "(?i)(?:twilio[_.\\s-]*)?account[_.-]?sid\\s*[=:]\\s*[\"']?(AC[a-fA-F0-9]{32})[\"']?"
+within_lines = 5
+requirement = "required"
+
+[detector.verify]
+method = "GET"
+url = "https://api.twilio.com/2010-04-01/Accounts.json"
+allowed_domains = ["api.twilio.com"]
+
+[detector.verify.auth]
+type = "basic"
+username = "companion.account_sid"
+password = "match"
+
+[detector.verify.success]
+status = 200
+policy = "status_with_error_backstop"
+
+[[detector.tests]]
+test_positive = "TWILIO_ACCOUNT_SID=AC7b3e5d8c1a9f4e2b6c8d3a5e9f1b7c4d\nTWILIO_AUTH_TOKEN=4c9a8f6e3b7d1a2c5e8f0b9d6a3c4e1f"
+test_negative = "TWILIO_AUTH_TOKEN=4c9a8f6e3b7d1a2c5e8f0b9d6a3c4e1f"

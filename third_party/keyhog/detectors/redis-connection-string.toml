@@ -1,0 +1,47 @@
+# Docs: https://redis.io/docs/connect/clients/
+# Format: redis://user:pass@host.domain:port
+# Prefix: redis
+
+[detector]
+id = "redis-connection-string"
+name = "Redis Connection String"
+service = "redis"
+severity = "high"
+resolution_priority = 2
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+keywords = ["redis", "REDIS_URL", "requirepass", "masterauth"]
+min_confidence = 0.2
+
+[[detector.patterns]]
+# Alternation form `(?:rediss|redis)` instead of `rediss?`. The prefix
+# extractor walks char-by-char and treats `?` as a break char after
+# pushing the preceding `s`, so the previous `rediss?://` regex emitted
+# only the AC literal `rediss` and missed every plain `redis://` URL.
+# Alternation emits both `rediss` and `redis` as AC literals.
+regex = '(?:rediss|redis)://[^:]*:[^@\s]+@[a-zA-Z0-9._:-]+'
+description = "Redis connection string with credentials"
+
+[[detector.patterns]]
+# redis.conf server-side auth directives, the password is NOT in a URL, so the
+# generic `key=value` bridge never produces a candidate and the URI pattern
+# above cannot reach it. `requirepass` sets the instance password; `masterauth`
+# is the replica's password for authenticating to its primary. Both are
+# unambiguous credential contexts (you only write them to set a secret), so the
+# token after the directive is a precise anchor. The value runs to the next
+# whitespace, quote, or `#` comment; `{6,}` drops the short canonical
+# placeholders. `requirepass`/`masterauth` are added to `keywords` so the
+# prefilter triggers on a bare `requirepass <pw>` line that contains no `redis`.
+regex = '''(?:requirepass|masterauth)[ \t]+["']?([^\s"'#]{6,128})'''
+description = "Redis requirepass / masterauth config auth password"
+group = 1
+
+# Author-shipped self-test: the directive form MUST fire; a bare mention with a
+# sub-floor token MUST NOT (proving it keys on a real value, not the word).
+[[detector.tests]]
+test_positive = """
+requirepass S3cr3tRedisPassValue
+"""
+test_negative = """
+# requirepass foo sets the instance password
+"""

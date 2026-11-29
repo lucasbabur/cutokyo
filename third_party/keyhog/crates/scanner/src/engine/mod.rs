@@ -1,0 +1,694 @@
+//! Core scanning engine coordinating phase 1 trigger generation and shared phase 2 extraction.
+pub(crate) mod backend;
+pub(crate) mod batch_topology;
+mod boundary;
+pub(crate) use boundary::derive_pattern_boundary_context;
+#[cfg(test)]
+pub(crate) use boundary::scan_chunk_boundaries as scan_chunk_boundaries_for_test;
+pub use boundary::{regex_match_byte_upper_bound, MAX_BOUNDARY_SEAM_BYTES};
+mod csr;
+pub(crate) use csr::CsrU32;
+mod extract;
+pub(crate) use crate::gpu_matcher_cache as gpu_cache;
+#[cfg(all(test, feature = "gpu"))]
+pub(crate) use gpu_cache::gpu_matcher_cache_dir_from_base;
+mod gpu_forced;
+#[cfg(any(feature = "gpu", test))]
+mod gpu_forced_helpers;
+mod gpu_lazy;
+mod gpu_lazy_helpers;
+mod gpu_literal_scratch;
+#[cfg(feature = "gpu")]
+pub(crate) mod gpu_region_batch;
+#[cfg(feature = "gpu")]
+pub mod gpu_region_dispatch;
+#[cfg(feature = "gpu")]
+pub use gpu_region_dispatch::{GpuResidentExecutionPermit, GpuResidentExecutionPool};
+#[cfg(feature = "gpu")]
+mod gpu_region_dispatch_helpers;
+#[cfg(feature = "gpu")]
+pub(crate) use crate::gpu::GpuResidentLiteralSlot;
+mod gpu_stack;
+mod hot_patterns;
+pub mod phase2;
+pub(crate) mod phase2_anchor;
+#[cfg(test)]
+pub(crate) use phase2_anchor::required_prefix_literals as phase2_required_prefix_literals_for_test;
+pub(crate) use phase2_anchor::Phase2AnchorIndex;
+// Always-on re-export for crate::testing required-prefix predicate classification.
+pub(crate) use phase2_anchor::{
+    required_prefix_literals_with_cap, CONFIRMED_MAX_LITERALS_PER_PATTERN,
+};
+pub(crate) mod phase1_admission;
+mod phase2_anchor_scan;
+mod phase2_compiled;
+mod phase2_compiled_anchored;
+pub(crate) mod phase2_entropy;
+#[path = "phase2/first_bigram.rs"]
+mod phase2_first_bigram;
+pub(crate) mod phase2_generic;
+#[cfg(feature = "gpu")]
+mod phase2_gpu_dfa;
+#[cfg(feature = "gpu")]
+pub(crate) use phase2_gpu_dfa::{compile_phase2_gpu_catalog_artifact, Phase2GpuDfaCatalogCache};
+#[cfg(feature = "simd")]
+mod phase2_hs;
+#[cfg(feature = "gpu")]
+pub(crate) use crate::gpu_input_budget;
+#[cfg(feature = "simd")]
+pub(crate) use phase2_hs::compile_phase2_scope_program;
+#[cfg(all(test, feature = "simd"))]
+pub(crate) use phase2_hs::hs_prefilter_requires_host_regex as hs_prefilter_requires_host_regex_for_test;
+#[cfg(all(test, feature = "simd"))]
+pub(crate) use phase2_hs::Phase2HsEngine;
+mod phase2_prefilter;
+pub(crate) use crate::phase2_truncate;
+#[cfg(feature = "simd")]
+pub(crate) use phase2_prefilter::canonical_phase2_scope_indices;
+mod process;
+pub(crate) use crate::scan_profile as profile;
+mod recovery;
+pub use recovery::{BackendRecoveryReceipt, CoalescedScanOutcome, RecoveredInputRange};
+mod scan;
+mod vocab_absence;
+pub(crate) use scan::{vocab_path_class, vocab_previously_clean};
+mod scan_coalesced;
+#[cfg(feature = "simd")]
+pub(crate) use scan_coalesced::ReusableSimdTriggerCache;
+pub(crate) mod scan_filters;
+pub mod scan_postprocess;
+pub(crate) use scan_postprocess::{
+    build_confirmed_suffix_gate_with_hints, confirmed_anchor::ConfirmedAnchorIndex,
+};
+#[path = "scan_postprocess/confirmed_extract.rs"]
+mod scan_postprocess_confirmed_extract;
+pub(crate) use scan_postprocess_confirmed_extract::{
+    exercise_confirmed_offsets_scratch_for_test, HOT_DIRECT_OFFSETS_CEILING,
+};
+#[path = "scan_postprocess/fragments.rs"]
+mod scan_postprocess_fragments;
+#[cfg(feature = "ml")]
+#[path = "scan_postprocess/ml.rs"]
+mod scan_postprocess_ml;
+#[cfg(all(test, feature = "ml"))]
+pub(crate) use scan_postprocess_ml::finalize_pending_match_for_test;
+#[path = "scan_postprocess/companion_gate.rs"]
+mod scan_postprocess_companion_gate;
+#[path = "scan_postprocess/profile.rs"]
+mod scan_postprocess_profile;
+#[path = "scan_postprocess/suffix_gate.rs"]
+mod scan_postprocess_suffix_gate;
+pub(crate) mod trigger_bitmap;
+mod windowed;
+mod windowed_support;
+
+// The SIMD compile plan only exists under the `simd` (Hyperscan) feature; its
+// sole call site in `compiled_scanner/compile.rs` is `#[cfg(feature = "simd")]`
+// too. Gate the
+// import to match, or non-simd builds (the `portable` feature used for the
+// macOS/Windows/musl release assets) fail with E0432.
+pub(crate) use backend::PreparedChunk;
+#[cfg(feature = "simd")]
+pub(crate) use backend::{
+    build_packed_simd_compile_plan, build_simd_compile_plan, SimdPhase1CompilePlan,
+    SimdPhase1Prefilter,
+};
+#[cfg(test)]
+pub(crate) use boundary::scan_chunk_boundaries;
+#[cfg(test)]
+pub(crate) use gpu_forced_helpers::gpu_forced_unavailable_message;
+#[cfg(test)]
+pub(crate) use phase2::{phase2_gate_stats_dump, take_mark_stats};
+pub(crate) use scan_postprocess_companion_gate::{
+    companion_arms, companions_allow, companions_deny_absent,
+};
+pub(crate) use scan_postprocess_suffix_gate::suffix_gate_literals;
+pub(crate) use windowed::{reject_oversized_window_chunk, MAX_WINDOW_CHUNK_BYTES};
+pub(crate) use windowed_support::{absolute_line, absolute_offset, ceil_char_boundary};
+pub use windowed_support::{
+    floor_char_boundary, line_number_for_offset, next_window_offset, record_window_match,
+    window_chunk, window_end_offset, window_ranges,
+};
+
+use crate::compiled_scanner::{GpuBackendAcquisitionFailure, GpuBackendPeers, SelectedGpuPeer};
+use crate::types::*;
+use aho_corasick::AhoCorasick;
+use keyhog_core::{Chunk, RawMatch};
+use std::sync::Arc;
+use std::sync::OnceLock;
+
+/// Per-pattern iteration cap shared by every inner match walk. The deadline is
+/// the wall-clock defense; this bound also terminates scans without a timeout.
+/// One million iterations exceeds any valid detector's per-chunk match count
+/// while bounding false-prefix and pathological-regex storms.
+pub(crate) const MAX_INNER_LOOP_ITERS: usize = 1_000_000;
+
+/// Chunks shorter than 64 bytes bypass the bigram-bloom prefilter because they
+/// are cheap to scan and a bloom miss must not risk recall. Both the coalesced
+/// phase-1 producer and single-chunk entry use this shared threshold.
+pub(crate) const BIGRAM_BLOOM_MIN_CHUNK_BYTES: usize = 64;
+
+/// Retain at most one scan chunk of route-local candidate scratch; discard
+/// hostile outlier allocations before the worker accepts another route.
+pub(crate) const MAX_RETAINED_WORKER_SCRATCH_BYTES: usize = crate::types::MAX_SCAN_CHUNK_BYTES;
+
+#[derive(Default)]
+pub(crate) struct CandidateScratch {
+    pub(crate) candidates: Vec<(u32, u32)>,
+    pub(crate) active_eligible: Vec<usize>,
+    pub(crate) literal_ids: Vec<u32>,
+}
+
+pub(crate) fn release_candidate_scratch(values: &mut CandidateScratch) {
+    values.candidates.clear();
+    values.active_eligible.clear();
+    values.literal_ids.clear();
+    let retained_bytes = values
+        .candidates
+        .capacity()
+        .saturating_mul(std::mem::size_of::<(u32, u32)>())
+        .saturating_add(
+            values
+                .active_eligible
+                .capacity()
+                .saturating_mul(std::mem::size_of::<usize>()),
+        )
+        .saturating_add(
+            values
+                .literal_ids
+                .capacity()
+                .saturating_mul(std::mem::size_of::<u32>()),
+        );
+    if retained_bytes > MAX_RETAINED_WORKER_SCRATCH_BYTES {
+        *values = CandidateScratch::default();
+    }
+}
+
+const MAX_IDLE_CANDIDATE_SCRATCH_BUFFERS: usize = 4;
+static CANDIDATE_SCRATCH_POOL: std::sync::Mutex<Vec<CandidateScratch>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn release_idle_candidate_scratch() {
+    CANDIDATE_SCRATCH_POOL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+}
+
+pub(crate) fn with_candidate_scratch<R>(f: impl FnOnce(&mut CandidateScratch) -> R) -> R {
+    let mut values = CANDIDATE_SCRATCH_POOL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .pop()
+        .unwrap_or_default();
+    let result = f(&mut values);
+    release_candidate_scratch(&mut values);
+    if values.candidates.capacity() != 0
+        || values.active_eligible.capacity() != 0
+        || values.literal_ids.capacity() != 0
+    {
+        let mut pool = CANDIDATE_SCRATCH_POOL
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if pool.len() < MAX_IDLE_CANDIDATE_SCRATCH_BUFFERS {
+            pool.push(values);
+        }
+    }
+    result
+}
+
+#[cfg(test)]
+pub(crate) fn candidate_scratch_idle_count_for_test() -> usize {
+    CANDIDATE_SCRATCH_POOL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .len()
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/scratch_pool_retention.rs"]
+mod scratch_pool_retention;
+#[cfg(test)]
+#[path = "../../tests/unit/worker_scratch_bounds.rs"]
+mod worker_scratch_bounds;
+
+pub(crate) use phase1_admission::{Phase1Admission, Phase1AdmissionPlanIdentityError};
+pub use phase1_admission::{
+    Phase1AdmissionPlan, Phase1AdmissionSummary, Phase2KeywordTriggerSummary,
+};
+
+pub(crate) enum ScannerBackendState {
+    /// Install-time calibration retains the complete peer census until route cutover.
+    Census {
+        peers: GpuBackendPeers,
+        failures: Vec<GpuBackendAcquisitionFailure>,
+        #[cfg(feature = "gpu")]
+        resident_literal_cuda: std::sync::Mutex<GpuResidentLiteralSlot>,
+        #[cfg(feature = "gpu")]
+        resident_literal_metal: std::sync::Mutex<GpuResidentLiteralSlot>,
+        #[cfg(feature = "gpu")]
+        resident_literal_wgpu: std::sync::Mutex<GpuResidentLiteralSlot>,
+    },
+    SelectedHost(crate::hw_probe::ScanBackend),
+    SelectedGpu {
+        peer: SelectedGpuPeer,
+        #[cfg(feature = "gpu")]
+        resident_literal: std::sync::Mutex<GpuResidentLiteralSlot>,
+    },
+    Disabled,
+}
+
+impl ScannerBackendState {
+    pub(crate) fn selected_backend(&self) -> Option<crate::hw_probe::ScanBackend> {
+        match self {
+            Self::SelectedHost(backend) => Some(*backend),
+            Self::SelectedGpu { peer, .. } => Some(peer.backend()),
+            Self::Census { .. } | Self::Disabled => None,
+        }
+    }
+
+    pub(crate) fn gpu_backend(
+        &self,
+        backend: crate::hw_probe::ScanBackend,
+    ) -> Option<&Arc<dyn vyre::VyreBackend>> {
+        match self {
+            Self::Census { peers, .. } => peers.get(backend),
+            Self::SelectedGpu { peer, .. } => peer.get(backend),
+            Self::SelectedHost(_) | Self::Disabled => None,
+        }
+    }
+
+    pub(crate) fn gpu_backend_available(&self, backend: crate::hw_probe::ScanBackend) -> bool {
+        match self {
+            Self::Census { peers, .. } => match backend {
+                crate::hw_probe::ScanBackend::GpuCuda => peers.cuda_available,
+                crate::hw_probe::ScanBackend::GpuMetal => peers.metal_available,
+                crate::hw_probe::ScanBackend::GpuWgpu => peers.wgpu_available,
+                _ => false,
+            },
+            Self::SelectedGpu { peer, .. } => peer.backend() == backend && peer.available,
+            Self::SelectedHost(_) | Self::Disabled => false,
+        }
+    }
+
+    pub(crate) fn gpu_backend_acquired(&self, backend: crate::hw_probe::ScanBackend) -> bool {
+        match self {
+            Self::Census { peers, .. } => peers.initialized(backend).is_some(),
+            Self::SelectedGpu { peer, .. } => peer.initialized(backend).is_some(),
+            Self::SelectedHost(_) | Self::Disabled => false,
+        }
+    }
+
+    pub(crate) fn gpu_backend_device_identity(
+        &self,
+        backend: crate::hw_probe::ScanBackend,
+    ) -> Option<String> {
+        match self {
+            Self::Census { peers, .. } => peers
+                .initialized(backend)
+                .and_then(|peer| peer.device_identity.clone())
+                .or_else(|| match backend {
+                    crate::hw_probe::ScanBackend::GpuCuda => peers.cuda_device_identity.clone(),
+                    crate::hw_probe::ScanBackend::GpuMetal => peers.metal_device_identity.clone(),
+                    crate::hw_probe::ScanBackend::GpuWgpu => peers.wgpu_device_identity.clone(),
+                    _ => None,
+                }),
+            Self::SelectedGpu { peer, .. } if peer.backend() == backend => peer
+                .initialized(backend)
+                .and_then(|acquired| acquired.device_identity.clone())
+                .or_else(|| peer.device_identity.clone()),
+            Self::SelectedGpu { .. } | Self::SelectedHost(_) | Self::Disabled => None,
+        }
+    }
+
+    pub(crate) fn gpu_backend_runtime_identity(
+        &self,
+        backend: crate::hw_probe::ScanBackend,
+    ) -> Option<String> {
+        match self {
+            Self::Census { peers, .. } => match backend {
+                crate::hw_probe::ScanBackend::GpuCuda => peers.cuda_runtime_identity.clone(),
+                crate::hw_probe::ScanBackend::GpuMetal => peers.metal_runtime_identity.clone(),
+                crate::hw_probe::ScanBackend::GpuWgpu => peers.wgpu_runtime_identity.clone(),
+                _ => None,
+            },
+            Self::SelectedGpu { peer, .. } if peer.backend() == backend => {
+                peer.runtime_identity.clone()
+            }
+            Self::SelectedGpu { .. } | Self::SelectedHost(_) | Self::Disabled => None,
+        }
+    }
+
+    pub(crate) fn gpu_backend_is_software(&self, backend: crate::hw_probe::ScanBackend) -> bool {
+        match self {
+            Self::Census { peers, .. } => peers.initialized(backend).map_or_else(
+                || backend == crate::hw_probe::ScanBackend::GpuWgpu && peers.wgpu_is_software,
+                |peer| peer.is_software,
+            ),
+            Self::SelectedGpu { peer, .. } if peer.backend() == backend => peer
+                .initialized(backend)
+                .map_or(peer.is_software, |acquired| acquired.is_software),
+            Self::SelectedGpu { .. } | Self::SelectedHost(_) | Self::Disabled => true,
+        }
+    }
+
+    pub(crate) fn gpu_backend_initialization_error(
+        &self,
+        backend: crate::hw_probe::ScanBackend,
+    ) -> Option<&str> {
+        match self {
+            Self::Census {
+                peers, failures, ..
+            } => peers.initialization_error(backend).or_else(|| {
+                failures
+                    .iter()
+                    .find(|failure| {
+                        failure.backend
+                            == match backend {
+                                crate::hw_probe::ScanBackend::GpuCuda => "cuda",
+                                crate::hw_probe::ScanBackend::GpuMetal => "metal",
+                                crate::hw_probe::ScanBackend::GpuWgpu => "wgpu",
+                                _ => return false,
+                            }
+                    })
+                    .map(|failure| failure.diagnostic.as_str())
+            }),
+            Self::SelectedGpu { peer, .. } => peer.initialization_error(backend),
+            Self::SelectedHost(_) | Self::Disabled => None,
+        }
+    }
+
+    pub(crate) fn gpu_availability(&self) -> crate::gpu::GpuBackendAvailability {
+        match self {
+            Self::Census { peers, .. } => peers.availability(),
+            Self::SelectedGpu { peer, .. } => {
+                let available = peer.available;
+                crate::gpu::GpuBackendAvailability {
+                    cuda: peer.backend() == crate::hw_probe::ScanBackend::GpuCuda && available,
+                    metal: peer.backend() == crate::hw_probe::ScanBackend::GpuMetal && available,
+                    wgpu: peer.backend() == crate::hw_probe::ScanBackend::GpuWgpu && available,
+                }
+            }
+            Self::SelectedHost(_) | Self::Disabled => crate::gpu::GpuBackendAvailability::default(),
+        }
+    }
+
+    pub(crate) fn gpu_candidate_backends(
+        &self,
+    ) -> impl Iterator<Item = crate::hw_probe::ScanBackend> {
+        let backends = match self {
+            Self::Census { .. } => [
+                Some(crate::hw_probe::ScanBackend::GpuCuda),
+                Some(crate::hw_probe::ScanBackend::GpuMetal),
+                Some(crate::hw_probe::ScanBackend::GpuWgpu),
+            ],
+            Self::SelectedGpu { peer, .. } => [Some(peer.backend()), None, None],
+            Self::SelectedHost(_) | Self::Disabled => [None, None, None],
+        };
+        backends.into_iter().flatten()
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_backend_adapter_identity(
+        &self,
+        backend: crate::hw_probe::ScanBackend,
+    ) -> Option<(u32, u32, bool, Option<&str>)> {
+        let peer = match self {
+            Self::Census { peers, .. } => peers.initialized(backend),
+            Self::SelectedGpu { peer, .. } => peer.initialized(backend),
+            Self::SelectedHost(_) | Self::Disabled => None,
+        }?;
+        Some((
+            peer.adapter_vendor,
+            peer.adapter_device,
+            peer.is_software,
+            peer.device_identity.as_deref(),
+        ))
+    }
+
+    #[cfg(feature = "gpu")]
+    pub(crate) fn gpu_resident_timed_dispatch_supported(
+        &self,
+        backend: crate::hw_probe::ScanBackend,
+    ) -> bool {
+        match self {
+            Self::Census { peers, .. } => peers.resident_timed_dispatch_supported(backend),
+            Self::SelectedGpu { peer, .. } => peer.resident_timed_dispatch_supported(backend),
+            Self::SelectedHost(_) | Self::Disabled => false,
+        }
+    }
+}
+
+impl CompiledScanner {
+    pub(crate) fn selected_backend(&self) -> Option<crate::hw_probe::ScanBackend> {
+        self.backend_state.selected_backend()
+    }
+
+    pub(crate) fn gpu_backend(
+        &self,
+        backend: crate::hw_probe::ScanBackend,
+    ) -> Option<&Arc<dyn vyre::VyreBackend>> {
+        self.backend_state.gpu_backend(backend)
+    }
+    /// Scanner-derived decode window overlap requirement in bytes.
+    #[inline]
+    pub fn decode_window_overlap_bytes(&self) -> usize {
+        match self.pattern_boundary_context {
+            boundary::BoundaryContextBytes::Bounded(bytes) => bytes,
+            _ => crate::types::WINDOW_OVERLAP_BYTES,
+        }
+    }
+
+    /// End one caller-defined scan partition.
+    ///
+    /// This clears the only mutable state whose contents cross scan calls:
+    /// fragment reassembly, reusable phase-one evidence, and idle candidate
+    /// scratch. Immutable detector programs and backend residency belong to the
+    /// scanner lifetime, not a partition, and remain available for the next call.
+    pub fn finish_partition(&self) {
+        self.fragment_cache.clear();
+        self.reusable_phase1_evidence.lock().clear();
+        release_idle_candidate_scratch();
+    }
+
+    /// Return a reference to the scanner's resident accelerator execution pool (Row 118).
+    #[cfg(feature = "gpu")]
+    #[must_use]
+    pub fn gpu_resident_execution_pool(&self) -> &gpu_region_dispatch::GpuResidentExecutionPool {
+        &self.gpu_resident_execution_pool
+    }
+
+    /// Set an explicit capacity override for the resident accelerator execution pool (Row 118).
+    #[cfg(feature = "gpu")]
+    #[must_use]
+    pub fn with_gpu_resident_execution_pool_capacity(mut self, capacity: usize) -> Self {
+        self.gpu_resident_execution_pool =
+            gpu_region_dispatch::GpuResidentExecutionPool::new(capacity);
+        self
+    }
+}
+
+pub struct CompiledScanner {
+    /// Versioned projection of the canonical validated scan-execution hash.
+    /// Autoroute and runtime receipts consume this stored identity so every
+    /// execution-affecting detector policy change invalidates stale evidence.
+    pub(crate) detector_digest: u64,
+    /// Per-scanner memo of empty decode / confirmed / entropy / clean proofs for
+    /// repetitive windowed corpora. Kept off the process-global heap so distinct
+    /// CompiledScanner instances cannot inherit each other's proofs.
+    pub(crate) vocab_stage_absence_cache: dashmap::DashMap<
+        crate::engine::scan::VocabAbsenceKey,
+        crate::engine::scan::VocabStageAbsence,
+        ahash::RandomState,
+    >,
+    /// Cached [`Self::entropy_evidence_config_digest`]; callers mutating config in place must
+    /// clear via `with_config` or `clear_fragment_cache` so absence keys track live policy.
+    pub(crate) entropy_config_digest_cache: parking_lot::Mutex<Option<[u8; 32]>>,
+    /// Complete BLAKE3 identity for the compiled detector and decoder execution plan.
+    pub(crate) compiled_plan_digest: [u8; 32],
+    pub(crate) fragment_cache: crate::fragment_cache::FragmentCache,
+    pub(crate) reusable_phase1_evidence:
+        parking_lot::Mutex<phase1_admission::ReusablePhase1EvidenceCache>,
+    pub(crate) ac: Option<AhoCorasick>,
+    /// Exact selected route or the temporary all-peer calibration census.
+    pub(crate) backend_state: ScannerBackendState,
+    #[cfg(feature = "gpu")]
+    pub(crate) gpu_resident_execution_pool: gpu_region_dispatch::GpuResidentExecutionPool,
+    #[cfg(feature = "gpu")]
+    pub(crate) direct_gpu_resident_dispatch: parking_lot::Mutex<()>,
+    /// True only when a signed GPU execution pack authenticated the exact
+    /// quantized feature schema, model artifact, and scoring ABI.
+    pub(crate) quantized_confidence_authenticated: bool,
+    pub(crate) gpu_literals: Option<Arc<Vec<Vec<u8>>>>,
+    #[cfg(feature = "gpu")]
+    pub(crate) gpu_max_literal_len: usize,
+    pub(crate) gpu_matcher: OnceLock<Option<vyre::scan::GpuLiteralSet>>,
+    pub(crate) gpu_last_degrade_reason: std::sync::Mutex<Option<String>>,
+    pub(crate) gpu_degrade_count: std::sync::atomic::AtomicU64,
+    /// One-time backend-neutral GPU literal-program preparation measured by
+    /// the canonical autoroute sweep. The sweep reuses that immutable program
+    /// but adds this cost to every GPU one-shot observation.
+    pub(crate) autoroute_gpu_shared_cold_ns: std::sync::atomic::AtomicU64,
+    pub(crate) static_intern: Arc<crate::static_intern::StaticInterner>,
+    /// One detector-indexed runtime owner for interned identity, execution,
+    /// entropy, key material, suppression, shape, companion, weak-anchor, and
+    /// ML policy compiled from the detector TOMLs. Global matchers still span
+    /// detectors, but candidate execution reaches detector-local behavior only
+    /// through this plan.
+    pub(crate) detector_plans: crate::detector_plan::CompiledDetectorPlans,
+    /// Lazily compiled union of Tier-A and detector-owned generic assignment
+    /// keywords, shared by entropy and multiline admission. The cache is keyed
+    /// by exact lists because `config` remains publicly mutable.
+    pub(crate) assignment_keyword_matcher:
+        std::sync::Mutex<crate::assignment_keyword_matcher::AssignmentKeywordMatcherCache>,
+    /// Per-`ac_map` regex byte upper bound for GPU hit-local validation.
+    /// Host-only scanners retain `None`; GPU scanners retain one row per
+    /// confirmed pattern, where a row value of `None` means the regex is
+    /// unbounded or unparsable by the AST bounder.
+    #[cfg(feature = "gpu")]
+    pub(crate) ac_match_upper_bounds: Option<Vec<Option<usize>>>,
+    pub(crate) ac_map: Box<[CompiledPattern]>,
+    /// Confirmed pattern indices whose exact capture proves a structural password
+    /// slot, partitioned by detector for bounded generic-bridge lookup.
+    pub(crate) structural_confirmed_patterns: CsrU32,
+    pub(crate) pattern_boundary_context: boundary::BoundaryContextBytes,
+    /// Confirmed-pass suffix gate: lazily materialized AC over required suffix
+    /// literals. `ac_suffix_gate[i]` are pattern i's literal ids; a triggered
+    /// pattern whose suffix literals are all absent from the chunk cannot match.
+    pub(crate) suffix_gate_ac: Option<scan_postprocess_suffix_gate::LazyConfirmedSuffixGate>,
+    pub(crate) ac_suffix_gate: CsrU32,
+    /// Per-`ac_map` bit for confirmed regexes whose detector-owned
+    /// `simdsieve_prefixes` can already emit the same candidate directly.
+    pub(crate) hot_confirmed_by_pattern: Box<[bool]>,
+    /// Shared-anchor localization index over the confirmed `ac_map`. Eligible
+    /// triggered patterns are verified at required-prefix candidate positions
+    /// instead of each walking the whole scan window; non-eligible patterns keep
+    /// the whole-chunk path.
+    pub(crate) confirmed_anchor_index:
+        Option<scan_postprocess::confirmed_anchor::ConfirmedAnchorIndex>,
+    pub(crate) prefix_propagation: CsrU32,
+    pub(crate) phase2_patterns: Box<[(CompiledPattern, Vec<String>)]>,
+    /// Phase-2 pattern indices whose exact capture proves a structural password
+    /// slot, partitioned by detector for bounded generic-bridge lookup.
+    pub(crate) structural_phase2_patterns: CsrU32,
+    pub(crate) same_prefix_patterns: CsrU32,
+    pub(crate) phase2_keyword_to_patterns: CsrU32,
+    pub(crate) phase2_keyword_count: usize,
+    /// GPU region-presence literal rows appended after detector literals and
+    /// phase-2 keyword rows. These are the literals backing the always-active
+    /// phase-2 anchor AC; presence proves admission and positioned receipts
+    /// replace the host AC walk when the selected route needs only this segment.
+    pub(crate) phase2_always_anchor_literal_count: usize,
+    /// Confirmed shared-anchor rows appended to the fused GPU literal matcher.
+    /// Their positioned matches replace the CPU anchor-index text walk.
+    #[cfg(feature = "gpu")]
+    pub(crate) confirmed_anchor_literal_count: usize,
+    /// Generic assignment prefilter stems appended after confirmed anchors in
+    /// the fused GPU matcher. Their positions replace the CPU stem text walk.
+    #[cfg(feature = "gpu")]
+    pub(crate) generic_keyword_literal_count: usize,
+    pub(crate) phase2_always_active_indices: Box<[usize]>,
+    /// Always-active prefilter with full, anchor-residual, and
+    /// anchor-plus-plain-residual scopes. Each scope has lazy Hyperscan and
+    /// portable engines so extraction never scans a pattern already owned by
+    /// an active localizer.
+    pub(crate) phase2_always_active_prefilter: Option<phase2::Phase2AlwaysActivePrefilter>,
+    /// Shared-anchor localization index over the phase-2 set. When present,
+    /// eligible phase-2 patterns are verified anchored at candidate positions
+    /// from one shared Aho-Corasick pass instead of each walking the whole
+    /// chunk; non-eligible patterns keep the whole-chunk path. `None` when no
+    /// pattern is anchor-eligible. Recall-identical (see `phase2_anchor`).
+    pub(crate) phase2_anchor_index: Option<phase2_anchor::Phase2AnchorIndex>,
+    /// Backend-shaped GPU regex-DFA admission catalogs for prefixless
+    /// always-active phase-2 patterns. Used only by the coalesced GPU route: a
+    /// hit admits the chunk to the shared phase-2 tail, while misses/errors
+    /// continue through CPU admission so uncovered patterns cannot be silently
+    /// skipped.
+    #[cfg(feature = "gpu")]
+    pub(crate) phase2_gpu_dfa: phase2_gpu_dfa::Phase2GpuDfaCatalogCache,
+    /// Per-scanner performance route tuning (HS vs RegexSet, anchor
+    /// localization, prefilter truncation, decode focus, confirmed-suffix gate,
+    /// …). Resolved from compiled defaults plus explicit per-scanner config;
+    /// differential parity tests override one route on THIS scanner via
+    /// [`CompiledScanner::tuning`] without touching any global state. See
+    /// [`phase2::ScannerTuning`].
+    pub(crate) tuning: phase2::ScannerTuning,
+    #[cfg(feature = "simd")]
+    pub(crate) simd_candidate_available: bool,
+    #[cfg(feature = "simd")]
+    pub(crate) simd_compile_plan: std::sync::Mutex<Option<SimdPhase1CompilePlan>>,
+    #[cfg(feature = "simd")]
+    pub(crate) simd_prefilter: OnceLock<std::result::Result<SimdPhase1Prefilter, String>>,
+    #[cfg(feature = "simd")]
+    pub(crate) simd_initialization_ns: std::sync::atomic::AtomicU64,
+    /// Resolved detector-owned hot-pattern slots. Each row bundles the prefix, precise
+    /// validator AND its canonical `ac_map` delegate together, so a slot's
+    /// validation target and emission target can never be indexed apart and so
+    /// can never drift, they were two parallel `Vec`s read by the same
+    /// `pattern_idx` before, an unauditable coupling. The hot fast-path runs each
+    /// literal-prefix candidate through `slot.validator` before emitting (so it
+    /// can never surface a token the detector's own regex rejects, the length
+    /// floor alone let `ghp_…_…`/`xoxp-123-456-789-abc` through) and delegates
+    /// the survivor to `ac_map[slot.ac_map_index]` via `process_match`. A slot's
+    /// Built once by `compiled_scanner::compile_helpers::build_hot_pattern_slots`.
+    #[cfg(feature = "simdsieve")]
+    pub(crate) hot_pattern_slots: Vec<crate::simdsieve_prefilter::HotPatternSlot>,
+    /// Detector-indexed entropy identities declared by the active TOML corpus.
+    /// This keeps every active generic owner on its own identity without a
+    /// scanner-global class table or detector-ID branch. A missing entry is a
+    /// compile-time corpus error and is never replaced with a guessed label.
+    pub config: ScannerConfig,
+    pub(crate) route_classification: Arc<phase1_admission::RouteClassificationPlan>,
+    #[cfg(debug_assertions)]
+    pub(crate) phase2_keyword_scanned_bytes: std::sync::atomic::AtomicU64,
+    #[cfg(debug_assertions)]
+    pub(crate) generic_keyword_scanned_bytes: std::sync::atomic::AtomicU64,
+    #[cfg(debug_assertions)]
+    pub(crate) phase2_prefilter_scanned_bytes: std::sync::atomic::AtomicU64,
+    #[cfg(debug_assertions)]
+    pub(crate) phase1_trigger_scanned_bytes: std::sync::atomic::AtomicU64,
+    #[cfg(debug_assertions)]
+    pub(crate) normalization_scanned_bytes: std::sync::atomic::AtomicU64,
+    #[cfg(debug_assertions)]
+    pub(crate) confirmed_pattern_scanned_bytes: std::sync::atomic::AtomicU64,
+    #[cfg(debug_assertions)]
+    pub(crate) entropy_scanned_bytes: std::sync::atomic::AtomicU64,
+    #[cfg(debug_assertions)]
+    pub(crate) multiline_admission_scanned_bytes: std::sync::atomic::AtomicU64,
+    #[cfg(debug_assertions)]
+    pub(crate) line_index_scanned_bytes: std::sync::atomic::AtomicU64,
+    #[cfg(debug_assertions)]
+    pub(crate) decoder_admission_scanned_bytes: std::sync::atomic::AtomicU64,
+    #[cfg(debug_assertions)]
+    pub(crate) direct_scan_absence_skipped_bytes: std::sync::atomic::AtomicU64,
+    #[cfg(debug_assertions)]
+    pub(crate) direct_scan_absence_batches: std::sync::atomic::AtomicU64,
+    #[cfg(feature = "simd")]
+    pub(crate) reusable_simd_triggers: parking_lot::Mutex<scan_coalesced::ReusableSimdTriggerCache>,
+    #[cfg(debug_assertions)]
+    pub(crate) simd_phase2_tail_absence_skipped_bytes: std::sync::atomic::AtomicU64,
+}
+
+impl CompiledScanner {
+    /// Detector and companion regex source strings used for self-scan
+    /// suppression, without reconstructing detector schemas.
+    pub fn detector_signature_sources(&self) -> std::collections::HashSet<Arc<str>> {
+        self.ac_map
+            .iter()
+            .chain(self.phase2_patterns.iter().map(|(pattern, _)| pattern))
+            .filter(|pattern| !pattern.homoglyph_variant)
+            .map(|pattern| pattern.regex.cloned_source())
+            .chain(self.detector_plans.companion_signature_sources())
+            .collect()
+    }
+
+    /// Detector-declared confidence floors from the compiled execution plan.
+    pub fn declared_detector_min_confidence(&self) -> impl Iterator<Item = (&str, f64)> + '_ {
+        self.detector_plans.declared_min_confidence()
+    }
+}
+
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    let _ = assert_send_sync::<CompiledScanner>; // LAW10: unused-binding marker (signature/borrowck/cfg/compile-time assert); no runtime effect, not a fallback
+};

@@ -1,0 +1,35 @@
+# Docs: https://dataeuropa.gitlab.io/data-provider-manual/api-documentation/
+# Format: Bearer token for service account authentication with EU Login
+# Verify: POST to data.europa.eu/auth/middleware/login/service with client credentials
+# Prefix: none (requires context anchoring)
+
+[detector]
+id = "eu-open-data-api-key"
+name = "EU Open Data Portal API Key"
+service = "eu-open-data"
+severity = "medium"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+keywords = ["data.europa.eu", "EU_LOGIN", "EU-Login", "party_token"]
+
+[[detector.patterns]]
+regex = '''(?:(?:^|[^A-Za-z])EU|data\.europa)[_.-]?(?:CLIENT[_\-\s]*ID|client_id)[\s"''=:]+([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})'''
+required_literals = ["CLIENT"]
+description = "EU Open Data client ID for service account"
+group = 1
+
+[[detector.patterns]]
+regex = '''(?:(?:^|[^A-Za-z])EU|data\.europa)[_.-]?(?:CLIENT[_\-\s]*SECRET|client_secret)[\s"''=:]+([a-zA-Z0-9_-]{20,})'''
+required_literals = ["SECRET"]
+description = "EU Open Data client secret for service account"
+group = 1
+
+[[detector.patterns]]
+regex = '''(?:data\.europa|(?:^|[^A-Za-z])EDP)[_.-]?(?:API[_\-\s]*TOKEN|token)[\s"''=:]+([a-zA-Z0-9_-]{30,})'''
+description = "EU Open Data Portal API token"
+group = 1
+required_literals = ["token"]
+
+[[detector.tests]]
+test_positive = "party_token EU_CLIENT-ID=7b3e5d8c-1a9f-4e2b-6c8d-3a5e9f1b7c4d"
+test_negative = "EU_CLIENT_ID=short"

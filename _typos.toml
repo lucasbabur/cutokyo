@@ -2,6 +2,8 @@
 extend-exclude = [
   # Recorded evidence holds provider IDs and hashes, not prose.
   "evidence/",
+  # Vendored upstream sources stay byte-for-byte as published.
+  "third_party/",
   # Portuguese marketing copy.
   "landing-page/src/features/marketing-site/i18n.ts",
 ]

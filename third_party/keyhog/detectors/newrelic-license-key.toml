@@ -1,0 +1,49 @@
+# Docs: https://docs.newrelic.com/docs/apis/intro-apis/new-relic-api-keys/
+# Format: 40 hex characters for license key, 64 for user key
+# Verify: none (license keys are for ingestion, not API access)
+# Prefix: none (40/64 hex, requires keyword context)
+
+[detector]
+id = "newrelic-license-key"
+name = "New Relic License Key"
+service = "newrelic"
+severity = "critical"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+keywords = ["NEW_RELIC_LICENSE_KEY", "license_key", "NEWRELIC_LICENSE", "NR_LICENSE"]
+
+[[detector.patterns]]
+# `\b` is load-bearing: the alternation accepts a bare `nr`/`NR` and a bare
+# `license`, either of which matches at the tail of an unrelated identifier.
+regex = '''(?:NEW_RELIC|new_relic|NEWRELIC|newrelic|(?:^|[^A-Za-z])NR|(?:^|[^A-Za-z])nr|license)[_\-\s]*(?:LICENSE|license)?[_\-\s]*(?:KEY|key)?[=:\s"']+([a-f0-9]{40})'''
+description = "New Relic license key (40 hex) with context anchor"
+group = 1
+required_literals = ["license", "new_relic", "newrelic", "nr"]
+
+[[detector.patterns]]
+regex = '''(?:NEW_RELIC|new_relic|NEWRELIC|newrelic)[_\-\s]*(?:USER|user)?[_\-\s]*(?:KEY|key|API|api)?[=:\s"']+([a-f0-9]{64})'''
+description = "New Relic user API key (64 hex) with context anchor"
+group = 1
+
+[detector.verify]
+method = "POST"
+url = "https://log-api.newrelic.com/log/v1"
+allowed_domains = ["log-api.newrelic.com"]
+body = "[{\"message\":\"keyhog verification\"}]"
+
+[detector.verify.auth]
+type = "header"
+name = "X-License-Key"
+template = "{{match}}"
+
+[[detector.verify.headers]]
+name = "Content-Type"
+value = "application/json"
+
+[detector.verify.success]
+status = 202
+policy = "status_authoritative"
+
+[[detector.tests]]
+test_positive = "NEW_RELIC_LICENSE_KEY=5d8c1a9f4e2b6c8d3a5e9f1b7c4d7b3ea9e2f5b8"
+test_negative = "NEW_RELIC_LICENSE_KEY=short"

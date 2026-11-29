@@ -1,0 +1,41 @@
+# Docs: https://developer.hashicorp.com/terraform/enterprise/api-docs
+# Format: Same as Terraform Cloud - {id}.atlasv1.{secret} or team/organization tokens
+# Verify: GET /api/v2/account/details with Bearer token
+# Prefix: .atlasv1. (infix)
+
+[detector]
+id = "terraform-enterprise-token"
+name = "Terraform Enterprise API Token"
+service = "terraform-enterprise"
+severity = "critical"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+keywords = [".atlasv1.", "TFE_TOKEN", "tfe_token", "TERRAFORM_ENTERPRISE_TOKEN", "terraform_enterprise_token"]
+
+[[detector.patterns]]
+regex = "[a-zA-Z0-9]{14}\\.atlasv1\\.[a-zA-Z0-9]{67,}"
+required_literals = [".atlasv1."]
+description = "Terraform Enterprise API token (atlasv1 infix format)"
+
+[[detector.patterns]]
+regex = "(?:TFE_TOKEN|tfe_token|TERRAFORM_ENTERPRISE_TOKEN|terraform_enterprise_token)[=:\\s\"'']+([a-zA-Z0-9]{14}\\.atlasv1\\.[a-zA-Z0-9]{67,})"
+description = "Terraform Enterprise token in environment variable"
+group = 1
+
+[detector.verify]
+method = "GET"
+url = "https://app.terraform.io/api/v2/account/details"
+allowed_domains = ["app.terraform.io"]
+
+[detector.verify.auth]
+type = "header"
+name = "Authorization"
+template = "Bearer {{match}}"
+
+[detector.verify.success]
+status = 200
+policy = "status_with_error_backstop"
+
+[[detector.tests]]
+test_positive = "gI0K0lFi9sRt6a.atlasv1.pjqKbeILsS9prSy4rJKA1mJkK4NG3iIsHrn4dAeHHYYvyPyGSVh8TcjSx4sgN3ONTyqGEUhq40bJJtI6OFNkZRN"
+test_negative = "YOUR_API_KEY_HERE_PLACEHOLDER_VALUE"

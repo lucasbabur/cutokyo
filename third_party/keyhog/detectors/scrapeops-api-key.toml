@@ -1,0 +1,41 @@
+# Docs: https://scrapeops.io/docs/web-scraping-proxy-api-aggregator/getting-started/api-basics/
+# Format: 32-character alphanumeric string with no unique prefix
+# Verify: GET /v1/?api_key=...&url=... returns 200 if valid
+# Prefix: none (requires context anchoring)
+
+[detector]
+id = "scrapeops-api-key"
+name = "ScrapeOps API Key"
+service = "scrapeops"
+severity = "high"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+keywords = ["scrapeops", "SCRAPEOPS", "scrape_ops", "SCRAPEOPS_API_KEY"]
+
+[[detector.patterns]]
+regex = "(?:scrapeops|SCRAPEOPS)[=:\\s\"'']+([a-zA-Z0-9]{32})"
+description = "ScrapeOps API key with context anchor"
+group = 1
+
+[[detector.patterns]]
+regex = '''(?:api[_\-\s]*key|apikey)[=:\s"'']+([a-zA-Z0-9]{32}).{0,50}(?:scrapeops)'''
+description = "ScrapeOps API key with api_key prefix and scrapeops context"
+group = 1
+
+[detector.verify]
+method = "GET"
+url = "https://proxy.scrapeops.io/v1/"
+allowed_domains = ["proxy.scrapeops.io"]
+
+[detector.verify.auth]
+type = "query"
+param = "api_key"
+field = "match"
+
+[detector.verify.success]
+status = 200
+policy = "status_with_error_backstop"
+
+[[detector.tests]]
+test_positive = "scrapeops=42lzch6Jg83lGwx5zyvvoA4A5ClC9pjf"
+test_negative = "scrapeops=YOUR_API_KEY_HERE_PLACEHOLDER_VALUE"

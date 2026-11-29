@@ -1,0 +1,24 @@
+# Docs: https://docs.gitlab.com/runner/register/ (runner registration token)
+# Format: fixed `GR1348941` prefix (GitLab runner-registration-token, "RRT")
+#   followed by a base58-ish body. The prefix is unique and self-anchoring, so
+#   no keyword context is needed (like `gho_`/`glpat-`).
+# Verify: none (self-hosted/gitlab.com instance varies (never send to a fake verifier)).
+# Prefix: GR1348941
+
+[detector]
+id = "gitlab-runner-registration-token"
+name = "GitLab Runner Registration Token"
+service = "gitlab"
+severity = "high"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+keywords = ["GR1348941"]
+
+[[detector.patterns]]
+regex = '''GR1348941[0-9A-Za-z_-]{20,}'''
+description = "GitLab runner registration token (GR1348941 prefix)"
+group = 0
+
+[[detector.tests]]
+test_positive = "RUNNER_REGISTRATION_TOKEN=GR1348941aB3xY7kL9mN2pQ5rS8tU1vW"
+test_negative = "RUNNER_REGISTRATION_TOKEN=GR1348941short"

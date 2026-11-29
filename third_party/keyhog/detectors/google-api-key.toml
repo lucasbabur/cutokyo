@@ -1,0 +1,74 @@
+# Docs: https://developers.google.com/maps/documentation/javascript/get-api-key
+# Format: AIza + 35 alphanumeric characters (Base64-like)
+# Verify: GET request to Google APIs with key parameter
+# Prefix: AIza
+
+[detector]
+id = "google-api-key"
+name = "Google/YouTube API Key"
+service = "google"
+severity = "critical"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+decode_transforms = { reverse_prefixes = ["AIza"], caesar_prefixes = ["AIza"] }
+# DET-18 floor override: vendor anchor is distinctive; the body scores below the
+# 0.40 global floor on entropy alone, dropping a real token as a false negative
+# (SecretBench mirror floor-gate analysis). FP risk bounded by the anchor.
+min_confidence = 0.12
+keywords = ["AIza", "AIzaSy", "BLOGGER", "DRIVE_API_KEY", "GOOGLE_ADDRESS_VALIDATION", "GOOGLE_API_KEY", "GOOGLE_DRIVE", "GOOGLE_TRANSLATE_API_KEY", "PLACES_API_KEY", "YOUTUBE", "YOUTUBE_API_KEY", "addressvalidation.googleapis.com", "blogger", "cloudfunctions", "firebase", "google", "google_api_key", "googleapis", "googleapis.com/youtube", "places", "translation.googleapis.com", "youtube"]
+
+[[detector.patterns]]
+regex = 'AIza[0-9A-Za-z_-]{35}'
+description = "Google API Key (YouTube, Maps, etc.)"
+
+[[detector.patterns]]
+regex = "https://[a-z0-9-]+-[a-z0-9]+-uc\\.a\\.run\\.app.*[?&]key=(AIza[0-9A-Za-z_-]{35})"
+description = "Google Cloud Functions URL with API key in query string"
+group = 1
+
+[[detector.patterns]]
+regex = "(?:CLOUDFUNCTIONS|cloudfunctions|CLOUD_FUNCTIONS|cloud_functions)[_\\-\\s]*(?:API|api)?[_\\-\\s]*(?:KEY|key)[=:\\s\"'\\']+(AIza[0-9A-Za-z_-]{35})"
+description = "Google Cloud Functions API key with context anchor"
+group = 1
+
+[[detector.patterns]]
+regex = "(?:GOOGLE_TRANSLATE_API_KEY|GOOGLE_CLOUD_TRANSLATION_API_KEY|GOOGLE_API_KEY)[=:\\s\"'']+(AIza[0-9A-Za-z_-]{35})"
+description = "Google Cloud Translation API key with context anchor"
+group = 1
+
+[[detector.patterns]]
+regex = "translation\\.googleapis\\.com.*key[=:](AIza[0-9A-Za-z_-]{35})"
+description = "Google Cloud Translation API key in URL"
+group = 1
+
+[[detector.patterns]]
+regex = '''(?:DRIVE|GOOGLE_DRIVE)[._-]?API[._-]?KEY[=:\s"']+(AIza[0-9A-Za-z_-]{35})'''
+description = "Google Drive API key with context anchor"
+group = 1
+
+[[detector.patterns]]
+regex = 'AIzaSy[A-Za-z0-9_-]{33}'
+description = "Google Places API key (AIzaSy prefix)"
+
+[[detector.patterns]]
+regex = '''(?:youtube|YOUTUBE)[_\-\s]*(?:api_key|API_KEY|key)[=:\s"'']+(AIza[0-9A-Za-z_-]{35})'''
+description = "YouTube API key with context anchor"
+group = 1
+
+[detector.verify]
+method = "GET"
+url = "https://www.googleapis.com/drive/v3/about?fields=user&key={{match}}"
+allowed_domains = ["www.googleapis.com"]
+
+[detector.verify.auth]
+type = "query"
+param = "key"
+field = "match"
+
+[detector.verify.success]
+status = 200
+policy = "status_with_error_backstop"
+
+[[detector.tests]]
+test_positive = "AIza9X3kQp7VbT2hYRzNcMfWj4DgEsLuHaIoBnV"
+test_negative = "AIza"

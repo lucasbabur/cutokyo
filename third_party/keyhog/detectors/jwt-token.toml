@@ -1,0 +1,53 @@
+# Docs: https://jwt.io/introduction
+# Format: base64url-encoded header.payload.signature (3 dot-separated segments)
+# Verify: none (structural token; issuer and verification key are tenant-specific)
+# Prefix: eyJ (base64url of '{"')
+#
+# Header-field-order coverage (KH recall lane, CredData-measured):
+#   The prior pattern anchored on the literal `eyJhbGci`: base64url of the
+#   EXACT 8 bytes `{"alg":`. That requires `alg` to be the FIRST header field.
+#   A spec-valid JWT whose JSON header serializes `typ` or `jwk` first begins
+#   `eyJ0eXAi` (`{"typ":`) / `eyJqd2si` (`{"jwk":`) and was MISSED. On the full
+#   CredData tree (value-overlap scored) that header-order miss class is 52
+#   labeled positives the `eyJhbGci` anchor never generated a candidate for.
+#   Anchoring on the structural JWT shape instead: `eyJ`-headed base64url
+#   header `.` `eyJ`-headed base64url payload `.` base64url signature, recovers
+#   them. The signature retains the pre-existing 10-character recall floor;
+#   source-role evidence, not a global token-length increase, owns truncated
+#   documentation and fixture adjudication. The broadened form measures +54 TP
+#   for +2 NEW FP over the old anchor (jwt_non_alg_first candidate, precision
+#   0.964), because both the header and payload segments starting `eyJ` form a
+#   strong two-point structural anchor. The `eyJ` literal is >=
+#   MIN_LITERAL_PREFIX_CHARS (3), so it remains a first-class AC-literal /
+#   Hyperscan trigger (no fallback-only regression).
+
+[detector]
+id = "jwt-token"
+name = "JSON Web Token"
+service = "jwt"
+severity = "high"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+decode_transforms = { reverse_prefixes = ["eyJ"], caesar_prefixes = ["eyJ"] }
+validators = [{ type = "jwt", prefixes = ["eyJ"], reject_alg_none = false, confidence_floor = 0.95 }]
+# `eyJ` is the base64url of `{"`: the first two bytes of EVERY JWT header's
+# JSON object, regardless of which claim serializes first, so it triggers on
+# any header field order. The prior `eyJhbGci` keyword only fired when `alg`
+# came first; the bare-`eyJ` shape, the alternate spellings, and the
+# semantic anchors (bearer/authorization/jwt) keep the prefilter recall-safe.
+keywords = ["eyJ", "bearer", "authorization", "jwt"]
+
+[[detector.patterns]]
+regex = "eyJ[a-zA-Z0-9_-]{8,256}\\.eyJ[a-zA-Z0-9_-]{10,1000}\\.[a-zA-Z0-9_-]{10,512}"
+description = "JWT structural shape: eyJ-headed base64url header.payload.signature (eyJ = base64url of {\")"
+
+[[detector.tests]]
+pattern_index = 0
+test_positive = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI5OTk5OTk5OTk5IiwidGVuYW50Ijoia2V5aG9nLWUyZSIsImlhdCI6MTc0ODA3MjAwMH0.K3xqLnZWP4UlH9oZcQK7nBmJrEzVfYp2N1RsAtX5Y8w"
+test_negative = "eyJhbGciOiJIUzUxMiJ9.eyJ0eXAiOiJDIiwiZXhwIjo5OTk5OTk5OTk5fQ.short_sig"
+negative_class = "boundary"
+
+[[detector.tests]]
+pattern_index = 0
+test_negative = "eyJhbGciOiJub25lIn0.eyJ0eXAiOiJDIiwiZXhwIjowfQ.tiny"
+negative_class = "boundary"

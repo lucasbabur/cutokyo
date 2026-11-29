@@ -1,0 +1,44 @@
+# Docs: https://docs.cohere.com/docs/authentication
+# Format: API key starting with 'co_' followed by 30+ alphanumeric/underscore/hyphen chars;
+#         legacy 40+ char alphanumeric keys also supported with context anchor
+# Verify: POST /v1/tokenize with Authorization header
+# Prefix: co_
+
+[detector]
+id = "cohere-api-key"
+name = "Cohere API Key"
+service = "cohere"
+severity = "critical"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+keywords = ["co_", "cohere", "COHERE_API_KEY", "cohere_api_key"]
+
+[[detector.patterns]]
+# (?-i): co_ is lowercase (canonical positive co_K3p7QxR4mN9sBv2Ta5...).
+# Underscores stay in the body because Cohere's documented format permits
+# them; the lowercase snake_case identifier FPs (co_Dingo_Alt_Default_...)
+# are handled by the engine's named-detector pure-identifier gate, not here.
+regex = '(?-i)co_[a-zA-Z0-9_-]{30,}'
+description = "Cohere API key (co_)"
+
+[[detector.patterns]]
+regex = "(?:COHERE_API_KEY|cohere_api_key)[=:\\s\"']+([a-zA-Z0-9]{40,})"
+description = "Cohere legacy API key with context anchor"
+group = 1
+
+[detector.verify]
+method = "POST"
+url = "https://api.cohere.com/v1/tokenize"
+allowed_domains = ["api.cohere.com"]
+
+[detector.verify.auth]
+type = "bearer"
+field = "match"
+
+[detector.verify.success]
+status = 200
+policy = "status_with_error_backstop"
+
+[[detector.tests]]
+test_positive = "co_K3p7QxR4mN9sBv2Ta5Yc8Wh3Lj6Dz1FgU"
+test_negative = "co_short"

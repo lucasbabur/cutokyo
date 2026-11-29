@@ -1,0 +1,49 @@
+# Docs: https://documentation.bamboohr.com/docs/getting-started
+# Format: 160-bit hexadecimal API key (40 hex characters)
+# Verify: GET /employees/directory with API key in Authorization header returns 200
+# Prefix: none (requires context anchoring)
+
+[detector]
+id = "bamboohr-api-key"
+name = "BambooHR API Key"
+service = "bamboohr"
+severity = "critical"
+ml = { match_mode = "lift", entropy_mode = "disabled", weight = 1.0, context_radius_lines = 5 }
+match_confidence = { literal_prefix_weight = 0.35, context_anchor_weight = 0.20, entropy_weight = 0.20, high_entropy_partial_weight = 0.12, moderate_entropy_threshold = 3.0, moderate_entropy_weight = 0.05, low_entropy_penalty_floor = 2.0, low_entropy_min_match_length = 10, low_entropy_penalty_multiplier = 0.60, keyword_nearby_weight = 0.10, sensitive_file_weight = 0.10, companion_weight = 0.05, very_high_entropy_margin = 1.2999999999999998, named_anchor_floor = 0.55, assignment_context_multiplier = 1.0, string_literal_context_multiplier = 0.9, unknown_context_multiplier = 0.8, documentation_context_multiplier = 0.3, comment_context_multiplier = 0.4, test_context_multiplier = 0.3, encrypted_context_multiplier = 0.05, soft_context_suppression_threshold = 0.5, encrypted_context_suppression_threshold = 0.8, post_match = { placeholder_multiplier = 0.05, minimum_byte_diversity = 0.1, low_diversity_multiplier = 0.1, maximum_repeat_ratio = 0.8, degenerate_run_min_length = 10, degenerate_repeat_multiplier = 0.1, fixture_path_multiplier = 0.5, ml_context_reapply_below = 0.95 } }
+min_confidence = 0.2
+keywords = ["BAMBOOHR_API_KEY", "bamboo_hr", "bamboohr"]
+# Weak-anchor: the vendor prefix does not tightly bound the captured value (it
+# collides with a generic hex/base64 run), so scanner suppression keeps the
+# generic shape/entropy gates ENGAGED through this detector-owned flag.
+weak_anchor = true
+entropy_high = 4.5
+entropy_floor = [{ max_len = 24, floor = 3.0 }, { max_len = 40, floor = 2.8 }, { floor = 3.5 }]
+canonical_hex_key_material = [{ lengths = [32, 40, 48, 64] }]
+
+[[detector.patterns]]
+regex = "(?:BAMBOOHR_API_KEY|BAMBOO_API_KEY|bamboohr_api_key|bamboo_api_key)[=:\\s\"'']+([a-f0-9]{40})"
+description = "BambooHR API key with context anchor (40 hex characters)"
+group = 1
+
+[[detector.patterns]]
+regex = "(?:bamboohr\\.com/api/gateway\\.php)[^\"'']*Authorization[^\"'']*Basic[\\s]+([a-zA-Z0-9+/=]{20,})"
+description = "BambooHR basic auth header in URL or config"
+group = 1
+
+[detector.verify]
+method = "GET"
+url = "https://api.bamboohr.com/api/gateway.php/test/v1/employees/directory"
+allowed_domains = ["api.bamboohr.com"]
+
+[detector.verify.auth]
+type = "basic"
+username = "match"
+password = "x"
+
+[detector.verify.success]
+status = 200
+policy = "status_with_error_backstop"
+
+[[detector.tests]]
+test_positive = "BAMBOOHR_API_KEY=7b3e5d8c1a9f4e2b6c8d3a5e9f1b7c4d8e6a2b9f"
+test_negative = "BAMBOOHR_API_KEY=short"
