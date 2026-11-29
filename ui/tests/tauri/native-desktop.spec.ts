@@ -324,9 +324,11 @@ describe("Cutokyo native Tauri application", () => {
       assert.ok(root);
       await $("h1=Set up Cutokyo").waitForDisplayed();
       const browse = await $("button=Skip for now");
-      assert.equal(await browse.isEnabled(), false);
+      // Without the storage acknowledgement, Skip explains itself and stays put.
+      await browse.click();
+      await $("p*=to continue").waitForDisplayed();
+      assert.equal(await $("h1=Set up Cutokyo").isDisplayed(), true);
       await $("//label[contains(., 'stored unencrypted')]/input").click();
-      await browse.waitForEnabled();
       await browse.click();
       await $("h1=Overview").waitForDisplayed();
       const state = JSON.parse(
@@ -432,7 +434,9 @@ describe("Cutokyo native Tauri application", () => {
       await $("h1=Set up Cutokyo").waitForDisplayed();
       // Selecting an agent without the storage acknowledgement cannot install.
       await $('input[aria-label="Capture Claude Code"]').click();
-      assert.equal(await $("button=Install selected").isEnabled(), false);
+      await $("button=Install selected").click();
+      await $("p*=to continue").waitForDisplayed();
+      assert.equal(await $('[role="dialog"]').isExisting(), false);
       await $('input[aria-label="Capture Claude Code"]').click();
       await $("//label[contains(., 'stored unencrypted')]/input").click();
       const original = '{\n  "user-only"  : "KEEP PACKAGE BYTE LAYOUT"\n}\n';

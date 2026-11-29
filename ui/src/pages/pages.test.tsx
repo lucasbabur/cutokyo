@@ -528,11 +528,19 @@ describe("desktop route components", () => {
       <OnboardingPage mode="onboarding" onComplete={() => undefined} />,
     );
     const skip = await screen.findByRole("button", { name: "Skip for now" });
-    expect((skip as HTMLButtonElement).disabled).toBe(true);
-    await user.click(
-      screen.getByRole("checkbox", { name: /stored unencrypted/ }),
+    const acknowledgement = screen.getByRole("checkbox", {
+      name: /stored unencrypted/,
+    });
+    // An unacknowledged click says why it did nothing instead of looking dead.
+    await user.click(skip);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "History is stored unencrypted on this device",
     );
-    expect((skip as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(acknowledgement);
+    expect(acknowledgement.getAttribute("aria-invalid")).toBe("true");
+    expect((await client.getBootstrap()).onboardingComplete).toBe(false);
+    await user.click(acknowledgement);
+    expect(screen.queryByRole("alert")).toBeNull();
     await user.click(skip);
     await waitFor(async () => {
       expect((await client.getBootstrap()).onboardingComplete).toBe(true);
