@@ -19,7 +19,12 @@ if SPEC is None or SPEC.loader is None:
 NATIVE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(NATIVE)
 
+# The runner refuses every platform but Linux: it extracts .deb packages and
+# tracks terminals through pidfds.
+LINUX_ONLY = unittest.skipUnless(sys.platform == "linux", "native package journey requires Linux")
 
+
+@LINUX_ONLY
 class NativePackageHarness(unittest.TestCase):
     def test_concurrent_roots_ports_and_runtime_home_are_isolated(self):
         with tempfile.TemporaryDirectory(prefix="cutokyo-native-test-wdio-") as first, \
@@ -468,6 +473,7 @@ class NativePackageHarness(unittest.TestCase):
         subprocess.run(["pnpm", "check:production-fixtures"], cwd=ui, check=True)
 
 
+@LINUX_ONLY
 class NativeResumeTerminalTeardown(unittest.TestCase):
     """Mock only OS/compositor boundaries; never launch or signal a real terminal."""
 
