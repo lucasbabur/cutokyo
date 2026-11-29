@@ -408,4 +408,26 @@ mod tests {
         assert!(error.message.contains("no TTY"));
         Ok(())
     }
+
+    #[test]
+    fn missing_harness_refuses_before_any_terminal_opens() -> Result<()> {
+        let root = tempfile::tempdir().map_err(|_| unavailable("temporary root"))?;
+        let receiver = root.path().join("cutokyo");
+        std::fs::write(&receiver, "").map_err(|_| unavailable("receiver stand-in"))?;
+        let command = InteractiveCommand {
+            executable: root.path().join("missing/claude"),
+            arguments: vec!["--resume".into(), "native:id-exact".into()],
+            working_directory: None,
+        };
+        let error = launch(root.path(), &receiver, command)
+            .err()
+            .ok_or_else(|| unavailable("missing harness launched a terminal"))?;
+        assert_eq!(error.code, ErrorCode::CapabilityUnavailable);
+        assert!(error.message.contains("native harness was not found"));
+        let entries = std::fs::read_dir(root.path())
+            .map_err(|_| unavailable("read root"))?
+            .count();
+        assert_eq!(entries, 1, "no launch state may be written");
+        Ok(())
+    }
 }
