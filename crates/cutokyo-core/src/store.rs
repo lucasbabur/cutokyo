@@ -4909,7 +4909,60 @@ fn session_messages(connection: &Connection, session_id: &SessionId) -> Result<V
             attribution,
         })
     })
-    .collect()
+    .collect::<Result<Vec<_>>>()
+    .map(merge_cross_channel_messages)
+}
+
+/// Seconds between a hook's copy of a message and the transcript's copy that still
+/// count as one message. A Stop hook fires when the turn ends, after the reply.
+const CROSS_CHANNEL_MESSAGE_WINDOW_SECONDS: i64 = 600;
+
+/// Claude Code reports each prompt and reply twice: once through a hook and once in
+/// the transcript, under different message IDs. Each hook message pairs with the
+/// nearest transcript message of the same role and text, and the transcript copy
+/// stays because it carries the native ID and exact time. Its attribution gains the
+/// hook's observations, so no evidence link is lost. Messages from one channel never
+/// merge, so a prompt the user really sent twice still appears twice.
+fn merge_cross_channel_messages(mut messages: Vec<Message>) -> Vec<Message> {
+    let mut merged = vec![false; messages.len()];
+    let mut claimed = vec![false; messages.len()];
+    for hook in 0..messages.len() {
+        if messages[hook].attribution.source.channel != CaptureChannel::HookOrPlugin {
+            continue;
+        }
+        let Some(text) = messages[hook].text.as_deref().map(str::trim) else {
+            continue;
+        };
+        let at = messages[hook].created_at.unix_timestamp();
+        let partner = (0..messages.len())
+            .filter(|&other| {
+                let candidate = &messages[other];
+                !claimed[other]
+                    && candidate.attribution.source.channel == CaptureChannel::LocalState
+                    && candidate.role == messages[hook].role
+                    && candidate.text.as_deref().map(str::trim) == Some(text)
+                    && (candidate.created_at.unix_timestamp() - at).abs()
+                        <= CROSS_CHANNEL_MESSAGE_WINDOW_SECONDS
+            })
+            .min_by_key(|&other| (messages[other].created_at.unix_timestamp() - at).abs());
+        let Some(partner) = partner else {
+            continue;
+        };
+        claimed[partner] = true;
+        merged[hook] = true;
+        let evidence = std::mem::take(&mut messages[hook].attribution.observation_ids);
+        let kept = &mut messages[partner].attribution.observation_ids;
+        for id in evidence {
+            if !kept.contains(&id) {
+                kept.push(id);
+            }
+        }
+    }
+    messages
+        .into_iter()
+        .zip(merged)
+        .filter_map(|(message, merged)| (!merged).then_some(message))
+        .collect()
 }
 
 fn session_tool_calls(connection: &Connection, session_id: &SessionId) -> Result<Vec<ToolCall>> {
@@ -6407,6 +6460,68 @@ mod tests {
             },
             payload,
         })
+    }
+
+    fn message(
+        id: &str,
+        channel: CaptureChannel,
+        text: &str,
+        at: &str,
+    ) -> cutokyo_domain::Result<Message> {
+        let raw = observation(
+            &format!("obs:{id}"),
+            "session:merge",
+            channel,
+            json!({}),
+            at,
+        )?;
+        Ok(Message {
+            message_id: MessageId::parse(format!("message:{id}"))?,
+            session_id: SessionId::parse("session:merge")?,
+            turn_id: None,
+            native_message_id: None,
+            role: MessageRole::User,
+            text: Some(text.to_owned()),
+            created_at: Timestamp::parse(at)?,
+            attribution: Attribution {
+                observation_ids: vec![raw.observation_id],
+                source: raw.source,
+            },
+        })
+    }
+
+    #[test]
+    fn cross_channel_message_copies_merge_but_repeated_prompts_stay()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let hook = CaptureChannel::HookOrPlugin;
+        let transcript = CaptureChannel::LocalState;
+        let merged = merge_cross_channel_messages(vec![
+            // The user really sent "continue" twice; the transcript has both.
+            message("t1", transcript, "continue", "2026-11-29T16:00:00Z")?,
+            message("t2", transcript, "continue", "2026-11-29T16:00:30Z")?,
+            // Each hook copy pairs with its nearest transcript copy.
+            message("h2", hook, "continue ", "2026-11-29T16:00:31Z")?,
+            message("h1", hook, "continue", "2026-11-29T16:00:01Z")?,
+            // A hook with no transcript partner, and one outside the window, stay.
+            message("h3", hook, "only the hook saw this", "2026-11-29T16:01:00Z")?,
+            message("h4", hook, "continue", "2026-11-29T17:00:00Z")?,
+        ]);
+        let ids: Vec<_> = merged.iter().map(|m| m.message_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["message:t1", "message:t2", "message:h3", "message:h4"]
+        );
+        let evidence = |index: usize| -> Vec<&str> {
+            merged[index]
+                .attribution
+                .observation_ids
+                .iter()
+                .map(ObservationId::as_str)
+                .collect()
+        };
+        assert_eq!(evidence(0), ["obs:t1", "obs:h1"]);
+        assert_eq!(evidence(1), ["obs:t2", "obs:h2"]);
+        Ok(())
     }
 
     #[test]
