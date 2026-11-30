@@ -112,6 +112,18 @@ export function OnboardingPage({
   );
   const [queue, setQueue] = useState<readonly Harness[]>([]);
   const [acknowledged, setAcknowledged] = useState(false);
+  const [needsAcknowledgement, setNeedsAcknowledgement] = useState(false);
+  const acknowledgement = useRef<HTMLInputElement>(null);
+  // Disabled buttons look enabled in the desktop webview, so an unacknowledged
+  // click explains itself instead of doing nothing.
+  const afterAcknowledgement = (action: () => void) => () => {
+    if (!acknowledged) {
+      setNeedsAcknowledgement(true);
+      acknowledgement.current?.focus();
+      return;
+    }
+    action();
+  };
   const [submitting, setSubmitting] = useState(false);
   const mutationPending = useRef(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -316,40 +328,47 @@ export function OnboardingPage({
           {allReady ? (
             <Button
               variant="primary"
-              disabled={!acknowledged || submitting}
-              onClick={() => void complete("install")}
+              disabled={submitting}
+              onClick={afterAcknowledgement(() => void complete("install"))}
             >
               {submitting ? "Working…" : "Continue"}
             </Button>
           ) : (
             <Button
               variant="primary"
-              disabled={
-                selectedList.length === 0 || !acknowledged || submitting
-              }
-              onClick={startInstall}
+              disabled={selectedList.length === 0 || submitting}
+              onClick={afterAcknowledgement(startInstall)}
             >
               Install selected
             </Button>
           )}
           {selectedList.length > 0 ? null : (
             <Button
-              disabled={!acknowledged || submitting}
-              onClick={() => void complete("browse")}
+              disabled={submitting}
+              onClick={afterAcknowledgement(() => void complete("browse"))}
             >
               Skip for now
             </Button>
           )}
           <label className="check-row">
             <input
+              ref={acknowledgement}
               type="checkbox"
               checked={acknowledged}
+              aria-invalid={needsAcknowledgement && !acknowledged}
               onChange={(event) => setAcknowledged(event.currentTarget.checked)}
             />
             <span>History is stored unencrypted on this device.</span>
           </label>
         </div>
       )}
+      {/* Below the buttons, so appearing or clearing never moves them under the pointer. */}
+      {needsAcknowledgement && !acknowledged ? (
+        <p className="form-error" role="alert">
+          Tick &ldquo;History is stored unencrypted on this device&rdquo; to
+          continue.
+        </p>
+      ) : null}
 
       {preview === null ? null : (
         <Modal
