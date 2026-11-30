@@ -267,3 +267,88 @@ fn capture_setup_cli_dryrun_install_and_uninstall_use_real_isolated_native_files
     assert!(!target.exists());
     Ok(())
 }
+#[test]
+fn hook_and_transcript_copies_of_one_message_show_once() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let native_id = "22222222-1234-4234-8234-123456789abc";
+    let project = root.path().join("project");
+    fs::create_dir_all(&project)?;
+    let transcript = root
+        .path()
+        .join(format!("home/.claude/projects/-project/{native_id}.jsonl"));
+    fs::create_dir_all(transcript.parent().ok_or("transcript parent")?)?;
+    // Shapes recorded from Claude Code 2.1.332: transcript user entries carry the
+    // hook's prompt ID as `promptId`; assistant entries have their own UUIDs.
+    let prompt = "The codeword is MANGO-1. Reply with it.";
+    let reply = "MANGO-1";
+    // Hooks are stamped when they arrive, so the transcript is written "now" too.
+    let rfc3339 = &time::format_description::well_known::Rfc3339;
+    let now = time::OffsetDateTime::now_utc();
+    let asked = now.format(rfc3339)?;
+    let answered = (now + time::Duration::seconds(5)).format(rfc3339)?;
+    let lines = [
+        json!({"type":"user","uuid":"user-uuid-1","promptId":"prompt-1","timestamp":asked,
+            "cwd":project,"sessionId":native_id,"version":"2.1.332",
+            "message":{"role":"user","content":prompt}}),
+        json!({"type":"assistant","uuid":"assistant-uuid-1","timestamp":answered,
+            "cwd":project,"sessionId":native_id,"version":"2.1.332",
+            "message":{"id":"msg_1","model":"claude-opus-5-5","role":"assistant",
+                "content":[{"type":"text","text":reply}],
+                "usage":{"input_tokens":10,"output_tokens":2}}}),
+    ];
+    fs::write(
+        &transcript,
+        lines.map(|line| line.to_string() + "\n").concat(),
+    )?;
+    // Final transcript lines import only once the file has been idle for a while.
+    fs::File::options()
+        .write(true)
+        .open(&transcript)?
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600))?;
+    let common = json!({"session_id":native_id, "cwd":project, "transcript_path":transcript});
+    let mut submit = common.clone();
+    submit["hook_event_name"] = json!("UserPromptSubmit");
+    submit["prompt"] = json!(prompt);
+    submit["prompt_id"] = json!("prompt-1");
+    hook(root.path(), "claude_code", "2.1.332", &submit)?;
+    let mut stop = common;
+    stop["hook_event_name"] = json!("Stop");
+    stop["stop_hook_active"] = json!(false);
+    stop["last_assistant_message"] = json!(reply);
+    hook(root.path(), "claude_code", "2.1.332", &stop)?;
+    value(&command(root.path()).args(["drain", "--json"]).output()?)?;
+    value(
+        &command(root.path())
+            .args(["history", "import", "--harness", "claude_code", "--json"])
+            .output()?,
+    )?;
+
+    let app = cutokyo_core::app::Application::new();
+    let paths = app.runtime_paths(
+        Some(root.path().join("config/config.toml")),
+        Some(root.path().join("data")),
+    )?;
+    let detail = app
+        .open_read_only(&paths.database_file)?
+        .session_detail(native_id)?
+        .ok_or("session detail")?;
+    for text in [prompt, reply] {
+        let copies: Vec<_> = detail
+            .messages
+            .iter()
+            .filter(|message| message.text.as_deref() == Some(text))
+            .collect();
+        assert_eq!(copies.len(), 1, "{text:?} must appear once: {copies:#?}");
+        let channels: std::collections::BTreeSet<_> = copies[0]
+            .attribution
+            .observation_ids
+            .iter()
+            .map(|id| id.as_str().split(':').nth(2).unwrap_or("").to_owned())
+            .collect();
+        assert!(
+            channels.contains("hook") && channels.len() > 1,
+            "{text:?} keeps hook and transcript observations as evidence: {channels:?}"
+        );
+    }
+    Ok(())
+}
