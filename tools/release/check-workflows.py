@@ -44,7 +44,7 @@ def validate(ci: dict, release: dict) -> None:
     matrix = tauri["strategy"]["matrix"]["include"]
     require({row["updater-platform"]: row.get("target") for row in matrix} == expected,
             "Tauri updater architecture must match explicit build targets")
-    require(next(row for row in matrix if row["updater-platform"] == "darwin-aarch64")["os"] == "macos-14",
+    require(next(row for row in matrix if row["updater-platform"] == "darwin-aarch64")["os"] == "macos-15",
             "Darwin ARM artifacts need an ARM runner")
     builds = [step for step in tauri["steps"] if "tauri build" in step.get("run", "")
               or step.get("uses", "").startswith("tauri-apps/tauri-action@")]
