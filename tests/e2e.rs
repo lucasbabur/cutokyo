@@ -4163,6 +4163,16 @@ fn prove_host_tauri_linux_package(
         run_git(checkout, &["rev-parse", "HEAD"])?.stdout
     );
     let target = artifacts.join("target");
+    checked_output(
+        run_bounded(
+            Command::new(python_executable())
+                .arg(production_root.join("tools/release/stage-cli-sidecar.py"))
+                .env("CARGO_TARGET_DIR", &target),
+            Duration::from_mins(30),
+            "stage the bundled cutokyo CLI",
+        )?,
+        "stage the bundled cutokyo CLI",
+    )?;
     let arguments = command_args(&[
         "pnpm",
         "exec",
@@ -4173,6 +4183,8 @@ fn prove_host_tauri_linux_package(
         "desktop-runtime",
         "--bundles",
         "deb",
+        "--config",
+        "crates/cutokyo-desktop/tauri.cli.conf.json",
     ]);
     checked_output(
         source_guard_command(

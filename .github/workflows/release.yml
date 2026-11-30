@@ -255,10 +255,7 @@ jobs:
           Remove-Item $path -Force
           "thumbprint=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
       - name: Build the cutokyo CLI that ships beside the desktop app
-        shell: bash
-        run: |
-          cargo build --release --locked -p cutokyo-cli --target "${{ matrix.target }}"
-          python -c 'import os, shutil, sys; t, x = sys.argv[1], sys.argv[2]; d = "crates/cutokyo-desktop/binaries"; os.makedirs(d, exist_ok=True); shutil.copy2(os.path.join(os.environ["CARGO_TARGET_DIR"], t, "release", "cutokyo" + x), os.path.join(d, f"cutokyo-{t}{x}"))' "${{ matrix.target }}" "${{ runner.os == 'Windows' && '.exe' || '' }}"
+        run: python tools/release/stage-cli-sidecar.py --target "${{ matrix.target }}"
       - name: Build unsigned dry-run Tauri package without source rewrites
         if: needs.release-contract.outputs.publish != 'true'
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # reviewed runner/build implementation
