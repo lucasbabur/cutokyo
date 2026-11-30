@@ -254,6 +254,11 @@ jobs:
           $certificate = Import-PfxCertificate -FilePath $path -CertStoreLocation Cert:\CurrentUser\My -Password $password
           Remove-Item $path -Force
           "thumbprint=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
+      - name: Build the cutokyo CLI that ships beside the desktop app
+        shell: bash
+        run: |
+          cargo build --release --locked -p cutokyo-cli --target "${{ matrix.target }}"
+          python -c 'import os, shutil, sys; t, x = sys.argv[1], sys.argv[2]; d = "crates/cutokyo-desktop/binaries"; os.makedirs(d, exist_ok=True); shutil.copy2(os.path.join(os.environ["CARGO_TARGET_DIR"], t, "release", "cutokyo" + x), os.path.join(d, f"cutokyo-{t}{x}"))' "${{ matrix.target }}" "${{ runner.os == 'Windows' && '.exe' || '' }}"
       - name: Build unsigned dry-run Tauri package without source rewrites
         if: needs.release-contract.outputs.publish != 'true'
         uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # reviewed runner/build implementation
@@ -262,7 +267,7 @@ jobs:
           # This pinned runner splits tauriScript on spaces. Keep its argv relative,
           # with evidence outside the checkout, so Windows paths need no shell parsing.
           tauriScript: python tools/scripts/source-snapshot.py --root . --manifest ../tauri-dry-run-source.json -- pnpm exec tauri
-          args: --ci --target "${{ matrix.target }}" --features desktop-runtime
+          args: --ci --target "${{ matrix.target }}" --features desktop-runtime --config crates/cutokyo-desktop/tauri.cli.conf.json
           includeDebug: false
           includeRelease: true
           includeUpdaterJson: false
@@ -281,7 +286,7 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: python tools/scripts/source-snapshot.py --root "${{ github.workspace }}" --manifest "${{ runner.temp }}/tauri-signed-source.json" -- pnpm exec tauri build --ci --target "${{ matrix.target }}" --features desktop-runtime --bundles "${{ matrix.release-bundles }}" --config "${{ runner.temp }}/tauri.release.json"
+        run: python tools/scripts/source-snapshot.py --root "${{ github.workspace }}" --manifest "${{ runner.temp }}/tauri-signed-source.json" -- pnpm exec tauri build --ci --target "${{ matrix.target }}" --features desktop-runtime --bundles "${{ matrix.release-bundles }}" --config crates/cutokyo-desktop/tauri.cli.conf.json --config "${{ runner.temp }}/tauri.release.json"
       - name: Prepare signed Windows updater configuration
         if: runner.os == 'Windows' && needs.release-contract.outputs.publish == 'true'
         env:
@@ -293,7 +298,7 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: python tools/scripts/source-snapshot.py --root "${{ github.workspace }}" --manifest "${{ runner.temp }}/tauri-signed-source.json" -- pnpm exec tauri build --ci --target "${{ matrix.target }}" --features desktop-runtime --bundles "${{ matrix.release-bundles }}" --config "${{ runner.temp }}/tauri.windows.release.json"
+        run: python tools/scripts/source-snapshot.py --root "${{ github.workspace }}" --manifest "${{ runner.temp }}/tauri-signed-source.json" -- pnpm exec tauri build --ci --target "${{ matrix.target }}" --features desktop-runtime --bundles "${{ matrix.release-bundles }}" --config crates/cutokyo-desktop/tauri.cli.conf.json --config "${{ runner.temp }}/tauri.windows.release.json"
       - name: Remove temporary Apple signing material
         if: ${{ always() && runner.os == 'macOS' && needs.release-contract.outputs.publish == 'true' }}
         shell: bash
