@@ -114,7 +114,7 @@ jobs:
         include:
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
           - os: macos-15-intel
             target: x86_64-apple-darwin
@@ -194,7 +194,7 @@ jobs:
             target: x86_64-unknown-linux-gnu
             updater-platform: linux-x86_64
             release-bundles: deb,appimage
-          - os: macos-14
+          - os: macos-15
             target: aarch64-apple-darwin
             updater-platform: darwin-aarch64
             release-bundles: dmg
