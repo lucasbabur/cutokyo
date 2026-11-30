@@ -1057,13 +1057,25 @@ impl LocalCore {
     /// Returns a spool or store error at the durable boundary where processing can
     /// safely resume on the next drain.
     pub fn drain(&self) -> Result<DrainReport> {
+        self.drain_batch(usize::MAX)
+    }
+
+    /// Drains at most `max_entries` of the oldest pending events, so a long-running
+    /// frontend can interleave queries between short batches. `status` reports
+    /// what is still pending afterwards.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`LocalCore::drain`].
+    pub fn drain_batch(&self, max_entries: usize) -> Result<DrainReport> {
         // Reconcile the crash window where a raw file was renamed into quarantine
         // but its cursor transaction had not yet committed.
         for entry in self.spool.quarantined_entries()? {
             self.store
                 .record_quarantine(&entry.entry_key, &entry.category, entry.bytes, None)?;
         }
-        let pending = self.spool.pending_entries()?;
+        let mut pending = self.spool.pending_entries()?;
+        pending.truncate(max_entries);
         let attempted = u64::try_from(pending.len()).unwrap_or(u64::MAX);
         let mut inserted = 0_u64;
         let mut duplicates = 0_u64;

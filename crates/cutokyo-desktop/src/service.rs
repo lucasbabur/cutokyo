@@ -29,6 +29,9 @@ use crate::health_binding::{health_binding_value, health_status, timestamp_from_
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const STATE_FILE: &str = "desktop-state.json";
+/// Spool entries ingested per batch while the desktop runs; small enough that a
+/// batch finishes quickly even for multi-kilobyte transcript entries.
+const SPOOL_DRAIN_BATCH: usize = 100;
 const DIAGNOSTIC_DIRECTORY: &str = "diagnostics";
 const PROXY_UNAVAILABLE: &str = "The local proxy runtime is unavailable. Native capture configuration is unaffected; live capture remains unknown until evidence arrives. No proxy was started.";
 
@@ -349,6 +352,8 @@ pub(crate) struct DesktopService {
     mutable: Mutex<MutableState>,
     resume_executor: Arc<dyn ResumeExecutor>,
     history_import: Mutex<HistoryImportProgress>,
+    /// Serializes spool drains so the timer and a health retry never race on one file.
+    spool_drain: Mutex<()>,
     /// Why Cutokyo search could not be registered in some agent, if it could not.
     search_mcp_notice: Mutex<Option<String>>,
     #[cfg(any(test, feature = "native-e2e"))]
@@ -456,6 +461,7 @@ impl DesktopService {
             #[cfg(any(test, feature = "native-e2e"))]
             inventory_test_roots: Mutex::new(None),
             history_import: Mutex::new(HistoryImportProgress::default()),
+            spool_drain: Mutex::new(()),
             search_mcp_notice: Mutex::new(None),
             core: Mutex::new(core),
             mutable: Mutex::new(MutableState {
@@ -597,6 +603,38 @@ impl DesktopService {
         if let Ok(mut progress) = self.history_import.lock() {
             progress.running = false;
             progress.error = outcome.err();
+        }
+    }
+
+    /// Ingests one bounded batch of spooled hook events. The core lock is held only
+    /// to clone the writer handle, so queries keep answering while the batch runs.
+    /// Returns the observations inserted and the entries still pending.
+    pub(crate) fn drain_spool_batch(&self) -> Result<(u64, u64), String> {
+        let owner = match &*self.core()? {
+            DesktopCore::Owner(core) => Arc::clone(core),
+            DesktopCore::ReadOnly(_) | DesktopCore::Unavailable(_) => return Ok((0, 0)),
+        };
+        let _drain = self
+            .spool_drain
+            .lock()
+            .map_err(|_| "The spool drain lock is poisoned.".to_owned())?;
+        let report = owner
+            .drain_batch(SPOOL_DRAIN_BATCH)
+            .map_err(contract_error)?;
+        Ok((report.inserted, report.status.pending_entries))
+    }
+
+    /// Drains every pending spool entry in bounded batches, pausing between them.
+    /// Returns how many observations were inserted.
+    pub(crate) fn drain_spool(&self, pause: std::time::Duration) -> Result<u64, String> {
+        let mut inserted = 0_u64;
+        loop {
+            let (added, remaining) = self.drain_spool_batch()?;
+            inserted = inserted.saturating_add(added);
+            if remaining == 0 {
+                return Ok(inserted);
+            }
+            std::thread::sleep(pause);
         }
     }
 
@@ -1387,12 +1425,13 @@ impl DesktopService {
                 }
             }
         }
+        if dimension_id == "spool_drain" && matches!(&*self.core()?, DesktopCore::Owner(_)) {
+            self.drain_spool(std::time::Duration::ZERO)?;
+            return self.health();
+        }
         {
             let core = self.core()?;
             match (&*core, dimension_id) {
-                (DesktopCore::Owner(local), "spool_drain") => {
-                    local.drain().map_err(contract_error)?;
-                }
                 (DesktopCore::Owner(local), "integrity") => {
                     local.integrity_check().map_err(contract_error)?;
                 }
@@ -2631,6 +2670,43 @@ mod tests {
         assert!(date_filter_start("today", Some("invalid"), tokyo_now).is_err());
         assert!(date_filter_start("today", Some("2026-10-01T15:00:00Z"), tokyo_now).is_err());
         assert!(date_filter_start("today", Some("2026-10-04T15:00:00Z"), tokyo_now).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn spool_drains_in_bounded_batches_with_queries_between_them() -> Result<(), String> {
+        let directory = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let service = DesktopService::open(test_paths(directory.path())?)?;
+        let total = SPOOL_DRAIN_BATCH * 2 + 5;
+        for index in 0..total {
+            let mut event = synthetic_native_observation()?;
+            event.observation_id =
+                cutokyo_domain::ObservationId::parse(format!("obs:spool-batch:{index:04}"))
+                    .map_err(contract_error)?;
+            event.source.native.event_id = Some(format!("event:spool-batch:{index:04}"));
+            event.payload["message_id"] = json!(format!("message:spool-batch:{index:04}"));
+            match &*service.core()? {
+                DesktopCore::Owner(core) => {
+                    core.capture(&event).map_err(contract_error)?;
+                }
+                _ => return Err("spool batch test requires the writer".to_owned()),
+            }
+        }
+        let batch = u64::try_from(SPOOL_DRAIN_BATCH).map_err(|error| error.to_string())?;
+        let total = u64::try_from(total).map_err(|error| error.to_string())?;
+
+        let (inserted, remaining) = service.drain_spool_batch()?;
+        assert_eq!(
+            inserted, batch,
+            "one batch ingests at most SPOOL_DRAIN_BATCH"
+        );
+        assert_eq!(remaining, total - batch);
+        // The core lock is released between batches, so a query answers mid-backlog.
+        service.search_sessions(&SessionFilters::default())?;
+
+        let inserted = service.drain_spool(std::time::Duration::ZERO)?;
+        assert_eq!(inserted, total - batch);
+        assert_eq!(service.drain_spool_batch()?, (0, 0));
         Ok(())
     }
 
