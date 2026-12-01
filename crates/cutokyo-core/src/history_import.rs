@@ -28,16 +28,17 @@ use cutokyo_domain::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::LocalCore;
+use super::{Application, LocalCore};
 use crate::{
     adapters::history::{
         self, Discovery, ScanContext, ScanCursor, ScanOutput, ScanStatus, SourceFile, claude,
         codex, opencode as opencode_history,
     },
+    config::RuntimePaths,
     redaction::RedactionBoundary,
     store::{
         HistoryImportPolicy, HistorySourceState, HistorySourceStatus, HistorySourceSummary,
-        OpenCodeDatabase,
+        LockOwner, OpenCodeDatabase,
     },
 };
 
@@ -46,6 +47,72 @@ const BATCH_OBSERVATIONS: usize = 200;
 /// Bytes of one transcript consumed per scan call.
 const SCAN_BYTES: u64 = 4 * 1024 * 1024;
 const DEFAULT_SLICE_BYTES: u64 = 96 * 1024 * 1024;
+
+/// Hook events drained per refresh pass, so one pass stays short.
+const REFRESH_DRAIN_ENTRIES: usize = 500;
+/// Age after which `doctor` warns that native history has not been re-read.
+pub const HISTORY_STALE_AFTER: Duration = Duration::from_hours(24);
+
+/// Outcome of one [`Application::refresh_history`] pass.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HistoryRefresh {
+    /// Pending hook events were drained and one bounded import slice ran.
+    Ran {
+        /// Whether every native source was reached; `false` means call again.
+        complete: bool,
+        /// Observations newly stored by the drain and the import.
+        inserted: u64,
+    },
+    /// Another core (usually an open desktop window) owns writes and keeps history
+    /// current itself.
+    WriterBusy,
+}
+
+impl Application {
+    /// Takes the single-writer lock for one bounded pass, drains pending hook events,
+    /// imports native history changed since the last run, and releases the lock.
+    ///
+    /// Long-running read-only surfaces such as `cutokyo mcp serve` call this
+    /// periodically so history stays current when no desktop window owns the store.
+    /// The lock is held for at most about `budget`, so a desktop opening meanwhile
+    /// can claim ownership between passes.
+    ///
+    /// # Errors
+    ///
+    /// Propagates spool, local-disk, migration, integrity and import errors. A writer
+    /// lock owned by another core is not an error: it returns
+    /// [`HistoryRefresh::WriterBusy`].
+    pub fn refresh_history(
+        &self,
+        paths: &RuntimePaths,
+        roots: &HistoryRoots,
+        budget: Duration,
+    ) -> Result<HistoryRefresh> {
+        let owner = LockOwner::current("history-refresh", None)?;
+        let core = match self.open_local(&paths.database_file, &paths.spool_dir, owner) {
+            Ok(core) => core,
+            Err(error) if error.code == ErrorCode::WriterAlreadyOwned => {
+                return Ok(HistoryRefresh::WriterBusy);
+            }
+            Err(error) => return Err(error),
+        };
+        let drained = core.drain_batch(REFRESH_DRAIN_ENTRIES)?;
+        let options = HistoryImportOptions {
+            max_duration: Some(budget),
+            ..HistoryImportOptions::unbounded(Vec::new())
+        };
+        let report = core.import_native_history(roots, &options)?;
+        let imported: u64 = report
+            .harnesses
+            .iter()
+            .map(|harness| harness.observations_inserted)
+            .sum();
+        Ok(HistoryRefresh::Ran {
+            complete: report.complete,
+            inserted: drained.inserted + imported,
+        })
+    }
+}
 
 /// Directories holding each harness's own history, never inside Cutokyo's data.
 #[derive(Clone, Debug)]

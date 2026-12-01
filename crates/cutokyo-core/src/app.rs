@@ -59,8 +59,8 @@ mod history_import;
 #[path = "history_import_tests.rs"]
 mod history_import_tests;
 pub use history_import::{
-    HarnessImportReport, HistoryImportOptions, HistoryImportReport, HistoryImportStatus,
-    HistoryRoots,
+    HISTORY_STALE_AFTER, HarnessImportReport, HistoryImportOptions, HistoryImportReport,
+    HistoryImportStatus, HistoryRefresh, HistoryRoots,
 };
 #[path = "resume.rs"]
 mod resume;
@@ -1688,6 +1688,10 @@ fn check_database(app: &Application, paths: &RuntimePaths, findings: &mut Doctor
             check_database_integrity(&queries, findings);
             check_database_health(&queries, findings);
             check_row_counts(&queries, findings);
+            findings.checks.push(history_freshness_check(
+                &queries,
+                time::OffsetDateTime::now_utc().unix_timestamp(),
+            ));
         }
         Err(error) => {
             for id in [
@@ -1704,6 +1708,53 @@ fn check_database(app: &Application, paths: &RuntimePaths, findings: &mut Doctor
                 ));
             }
         }
+    }
+}
+
+const HISTORY_REFRESH_HINT: &str =
+    "keep `cutokyo mcp serve` or the desktop app running, or run `cutokyo history import`";
+
+/// Warns when native history has not been re-read recently: search, usage and
+/// metrics then silently miss every session since the last import.
+fn history_freshness_check(queries: &QueryUseCases, now_unix: i64) -> DoctorCheck {
+    let last = match queries.history_import_status() {
+        Ok(status) => status.last_run,
+        Err(error) => {
+            return doctor_warn(
+                "history_freshness",
+                &format!(
+                    "native history import state is unreadable ({:?})",
+                    error.code
+                ),
+                HISTORY_REFRESH_HINT,
+            );
+        }
+    };
+    let Some(report) = last else {
+        return doctor_warn(
+            "history_freshness",
+            "native history has never been imported",
+            HISTORY_REFRESH_HINT,
+        );
+    };
+    let finished = Timestamp::parse(report.finished_at.as_str())
+        .map_or(i64::MIN, |timestamp| timestamp.unix_timestamp());
+    let age_seconds = now_unix.saturating_sub(finished);
+    let stale_after = i64::try_from(HISTORY_STALE_AFTER.as_secs()).unwrap_or(i64::MAX);
+    if age_seconds > stale_after {
+        doctor_warn(
+            "history_freshness",
+            &format!(
+                "native history was last imported {} hours ago; newer sessions are missing",
+                age_seconds / 3600
+            ),
+            HISTORY_REFRESH_HINT,
+        )
+    } else {
+        doctor_pass(
+            "history_freshness",
+            "native history was imported within the last day",
+        )
     }
 }
 
