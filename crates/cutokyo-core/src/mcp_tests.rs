@@ -86,6 +86,7 @@ impl CutokyoReadPort for FakeReadPort {
             days: input.days.unwrap_or(7),
             current: json!({"harnesses": []}),
             previous: None,
+            history_imported_at: None,
         })
     }
 
@@ -158,6 +159,20 @@ fn mcp_agent_metrics_real_read_port_bounds_windows() -> TestResult {
     assert_eq!(week.days, 7);
     assert_eq!(week.current["harnesses"], json!([]));
     assert!(week.previous.is_some());
+    assert_eq!(week.history_imported_at, None, "nothing imported yet");
+    core.import_native_history(
+        &crate::app::HistoryRoots {
+            claude: root.path().join("claude"),
+            codex: root.path().join("codex"),
+            opencode: root.path().join("opencode"),
+        },
+        &crate::app::HistoryImportOptions::unbounded(Vec::new()),
+    )?;
+    let after = CutokyoReadPort::setup_metrics(&queries, &SetupMetricsInput::default())?;
+    assert!(
+        after.history_imported_at.is_some(),
+        "metrics say when history was last read"
+    );
     let all = CutokyoReadPort::setup_metrics(
         &queries,
         &SetupMetricsInput {
