@@ -17,8 +17,9 @@ use cutokyo_core::{
     config::{RuntimePaths, SettingsOverrides},
 };
 use cutokyo_domain::{
-    Attribution, CaptureChannel, Confidence, Coverage, CoverageState, Harness, MessageRole,
-    RunState, SessionId, Settings, SettingsPatch, SourceProvenance, Timestamp,
+    Attribution, CaptureChannel, Confidence, ContractError, Coverage, CoverageState, ErrorCode,
+    Harness, MessageRole, RunState, SessionId, Settings, SettingsPatch, SourceProvenance,
+    Timestamp,
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
@@ -33,6 +34,32 @@ const STATE_FILE: &str = "desktop-state.json";
 /// batch finishes quickly even for multi-kilobyte transcript entries.
 const SPOOL_DRAIN_BATCH: usize = 100;
 const DIAGNOSTIC_DIRECTORY: &str = "diagnostics";
+/// Longest a starting window waits for the writer lock. A running `cutokyo mcp serve`
+/// refreshes history in passes of about five seconds and releases the lock between
+/// them; without the wait, a window opened mid-pass would stay read-only for its
+/// whole life and never import.
+const WRITER_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(7);
+
+fn open_local_waiting_for_refresh(
+    application: Application,
+    database_path: &Path,
+    spool_path: &Path,
+    owner: &LockOwner,
+) -> Result<LocalCore, ContractError> {
+    let deadline = std::time::Instant::now() + WRITER_LOCK_WAIT;
+    loop {
+        match application.open_local(database_path, spool_path, owner.clone()) {
+            Err(error)
+                if error.code == ErrorCode::WriterAlreadyOwned
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
 const PROXY_UNAVAILABLE: &str = "The local proxy runtime is unavailable. Native capture configuration is unaffected; live capture remains unknown until evidence arrives. No proxy was started.";
 
 #[derive(Clone, Debug, Deserialize)]
@@ -423,7 +450,12 @@ impl DesktopService {
         let (persisted, state_notice) = read_persisted_state(&state_path)?;
         let application = Application::new();
         let owner = LockOwner::current("desktop", None).map_err(contract_error)?;
-        let (core, core_notice) = match application.open_local(&database_path, &spool_path, owner) {
+        let (core, core_notice) = match open_local_waiting_for_refresh(
+            application,
+            &database_path,
+            &spool_path,
+            &owner,
+        ) {
             Ok(core) => {
                 let notice = core.drain().err().map(|error| {
                     format!(
