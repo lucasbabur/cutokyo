@@ -132,3 +132,25 @@ fn failed_import_surfaces_a_notice_and_releases_the_slot() -> TestResult {
     assert_eq!(service.bootstrap()?["startupNotice"], Value::Null);
     Ok(())
 }
+
+#[test]
+fn window_opened_during_a_refresh_pass_becomes_the_owner() -> TestResult {
+    let world = tempfile::tempdir()?;
+    let paths = test_paths(world.path())?;
+    // Stand-in for one `cutokyo mcp serve` refresh pass holding the writer lock.
+    let pass = Application::new().open_local(
+        &paths.database_file,
+        &paths.spool_dir,
+        LockOwner::current("history-refresh", None)?,
+    )?;
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        drop(pass);
+    });
+    let window = DesktopService::open(paths)?;
+    release.join().map_err(|_| "refresh thread panicked")?;
+    assert_eq!(window.bootstrap()?["writerMode"], "owner");
+    assert!(window.begin_history_import());
+    window.finish_history_import(Ok(()));
+    Ok(())
+}

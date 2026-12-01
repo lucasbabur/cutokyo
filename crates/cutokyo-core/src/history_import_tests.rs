@@ -1265,3 +1265,97 @@ fn native_ids_survive_redaction_as_distinct_identities() -> TestResult {
     assert_eq!(tools, 4);
     Ok(())
 }
+
+// --- Background refresh (`cutokyo mcp serve`) ---------------------------------------
+
+fn runtime_paths(dir: &Path) -> Result<crate::config::RuntimePaths, Box<dyn Error>> {
+    Ok(crate::config::RuntimePaths::discover(
+        Some(dir.join("config/config.toml")),
+        Some(dir.join("data")),
+    )?)
+}
+
+#[test]
+fn refresh_imports_new_history_without_a_desktop_and_releases_the_lock() -> TestResult {
+    let world = world()?;
+    write_claude(&world, &claude_lines(&world))?;
+    let World {
+        dir, roots, core, ..
+    } = world;
+    drop(core);
+    let paths = runtime_paths(dir.path())?;
+    let budget = std::time::Duration::from_secs(30);
+
+    let first = Application::new().refresh_history(&paths, &roots, budget)?;
+    let super::HistoryRefresh::Ran { complete, inserted } = first else {
+        return Err(format!("expected a refresh pass, got {first:?}").into());
+    };
+    assert!(complete, "a small fixture finishes in one pass");
+    assert!(inserted > 0, "the transcript was imported");
+
+    // The lock is released after each pass: a desktop can open as the owner, and a
+    // second pass reads nothing new.
+    let again = Application::new().refresh_history(&paths, &roots, budget)?;
+    assert_eq!(
+        again,
+        super::HistoryRefresh::Ran {
+            complete: true,
+            inserted: 0
+        }
+    );
+    let owner = Application::new().open_local(
+        &paths.database_file,
+        &paths.spool_dir,
+        crate::store::LockOwner::current("desktop-test", None)?,
+    )?;
+    let found = owner.import_native_history(&roots, &HistoryImportOptions::unbounded(vec![]))?;
+    assert_eq!(totals(&found), (0, 0));
+    Ok(())
+}
+
+#[test]
+fn refresh_yields_to_a_core_that_owns_writes() -> TestResult {
+    let world = world()?;
+    write_claude(&world, &claude_lines(&world))?;
+    let paths = runtime_paths(world.dir.path())?;
+
+    let outcome = Application::new().refresh_history(
+        &paths,
+        &world.roots,
+        std::time::Duration::from_secs(30),
+    )?;
+
+    assert_eq!(outcome, super::HistoryRefresh::WriterBusy);
+    assert!(
+        all(&world)?.is_empty(),
+        "nothing was written behind the owner's back"
+    );
+    Ok(())
+}
+
+#[test]
+fn doctor_warns_when_history_was_never_or_long_ago_imported() -> TestResult {
+    let world = world()?;
+    let database = world.dir.path().join("data/cutokyo.db");
+    let queries = Application::new().open_read_only(&database)?;
+    let never = super::history_freshness_check(&queries, 0);
+    assert_eq!(never.status, super::DoctorCheckStatus::Warn);
+    assert!(never.message.contains("never been imported"));
+
+    write_claude(&world, &claude_lines(&world))?;
+    run(&world, &[Harness::ClaudeCode])?;
+    let report = queries
+        .history_import_status()?
+        .last_run
+        .ok_or("import report")?;
+    let finished = cutokyo_domain::Timestamp::parse(report.finished_at.as_str())?.unix_timestamp();
+
+    let fresh = super::history_freshness_check(&queries, finished + 60);
+    assert_eq!(fresh.status, super::DoctorCheckStatus::Pass);
+
+    let two_days = 2 * 24 * 60 * 60;
+    let stale = super::history_freshness_check(&queries, finished + two_days);
+    assert_eq!(stale.status, super::DoctorCheckStatus::Warn);
+    assert!(stale.message.contains("48 hours ago"), "{}", stale.message);
+    Ok(())
+}

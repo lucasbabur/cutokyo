@@ -12,13 +12,13 @@ use std::{
     path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use clap::{Args, CommandFactory as _, Parser, Subcommand, error::ErrorKind};
 use cutokyo_core::app::{
-    Application, DoctorOutcome, HistoryImportOptions, HistoryRoots, LockOwner, RetentionOverride,
-    RuntimePaths, SessionSearch, SettingsOverrides,
+    Application, DoctorOutcome, HistoryImportOptions, HistoryRefresh, HistoryRoots, LockOwner,
+    RetentionOverride, RuntimePaths, SessionSearch, SettingsOverrides,
 };
 use cutokyo_domain::{
     CaptureChannel, Confidence, ContractError, Coverage, CoverageState, ErrorCode, Harness,
@@ -27,7 +27,7 @@ use cutokyo_domain::{
 };
 use serde::Serialize;
 use serde_json::{Value, json};
-use tracing::{error, info, info_span};
+use tracing::{error, info, info_span, warn};
 
 const JSON_SCHEMA_VERSION: &str = "1.0.0";
 const STDIN_MAX_BYTES: u64 = 8 * 1024 * 1024;
@@ -1303,6 +1303,7 @@ fn serve_mcp(
         serve_mcp_probe_once()?;
     } else {
         let queries = app.open_read_only(&paths.database_file)?;
+        spawn_history_refresher(*app, paths.clone());
         cutokyo_core::mcp::serve_stdio(Arc::new(queries))?;
     }
     Ok(CommandSuccess {
@@ -1311,6 +1312,58 @@ fn serve_mcp(
         exit: 0,
         render: false,
     })
+}
+
+/// How often a running search MCP re-reads native history and drains hook events.
+const HISTORY_REFRESH_INTERVAL: Duration = Duration::from_mins(5);
+/// Longest the refresher holds the writer lock in one pass.
+const HISTORY_REFRESH_SLICE: Duration = Duration::from_secs(5);
+/// Gap between passes of a large backlog, so a desktop can claim the writer lock.
+const HISTORY_REFRESH_PAUSE: Duration = Duration::from_secs(1);
+
+/// Keeps local history current while the read-only MCP runs. Without this, history
+/// only advanced while a desktop window was open, and every agent query silently
+/// read a stale store. The MCP itself never writes: each pass briefly takes the
+/// writer lock as an ordinary CLI core and yields it to any other owner.
+fn spawn_history_refresher(app: Application, paths: RuntimePaths) {
+    std::thread::spawn(move || {
+        loop {
+            refresh_history_until_current(app, &paths);
+            std::thread::sleep(HISTORY_REFRESH_INTERVAL);
+        }
+    });
+}
+
+fn refresh_history_until_current(app: Application, paths: &RuntimePaths) {
+    let roots = match HistoryRoots::discover() {
+        Ok(roots) => roots,
+        Err(error) => {
+            warn!(code = ?error.code, "history refresh could not locate harness history");
+            return;
+        }
+    };
+    let mut inserted_total = 0_u64;
+    loop {
+        match app.refresh_history(paths, &roots, HISTORY_REFRESH_SLICE) {
+            Ok(HistoryRefresh::Ran { complete, inserted }) => {
+                inserted_total = inserted_total.saturating_add(inserted);
+                if complete {
+                    info!(
+                        inserted = inserted_total,
+                        status = "complete",
+                        "history refresh completed"
+                    );
+                    return;
+                }
+                std::thread::sleep(HISTORY_REFRESH_PAUSE);
+            }
+            Ok(HistoryRefresh::WriterBusy) => return,
+            Err(error) => {
+                warn!(code = ?error.code, "history refresh failed");
+                return;
+            }
+        }
+    }
 }
 
 fn serve_mcp_probe_once() -> Result<(), ContractError> {

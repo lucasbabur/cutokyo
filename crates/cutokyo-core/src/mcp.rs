@@ -149,6 +149,9 @@ pub struct SetupMetricsOutput {
     pub current: Value,
     /// The same metrics for the window before; null for all history.
     pub previous: Option<Value>,
+    /// When native history was last re-read (RFC 3339); null if never. Sessions
+    /// newer than this are missing from every count above.
+    pub history_imported_at: Option<String>,
 }
 
 /// Filters for the inline programs agents wrote into shell commands.
@@ -499,6 +502,9 @@ impl CutokyoReadPort for QueryUseCases {
             ));
         }
         let harness = input.harness.as_deref().map(parse_harness).transpose()?;
+        let history_imported_at = QueryUseCases::history_import_status(self)?
+            .last_run
+            .map(|report| report.finished_at);
         let to_value = |metrics| {
             serde_json::to_value(metrics).map_err(|error| {
                 ContractError::new(
@@ -520,6 +526,7 @@ impl CutokyoReadPort for QueryUseCases {
                 days,
                 current: to_value(current)?,
                 previous: None,
+                history_imported_at,
             });
         }
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
@@ -545,6 +552,7 @@ impl CutokyoReadPort for QueryUseCases {
             days,
             current: to_value(current)?,
             previous: Some(to_value(previous)?),
+            history_imported_at,
         })
     }
 
@@ -1035,7 +1043,7 @@ impl CutokyoMcpServer {
 
     #[tool(
         name = "cutokyo_agent_metrics",
-        description = "Measure how well the local agent setup works over the last N days (default 7, 0 for all history) and the N days before, optionally for one harness: tool error rate inputs, interrupts and corrections per human message, context compactions, cache reads within total input, median seconds the agent keeps working after each human message, shell programs failing three or more times, MCP server call and failure counts, token use per project, and skills invoked. Facts a forked Claude session copied from its parent count once. True agent failures are failedToolCalls minus blockedToolCalls (refused by a rule, hook, the person or worktree isolation). outputErrorCalls counts shell calls that exited zero but printed an error phrase; a hand audit found many are probes or printed logs, so it is a lead to inspect, not part of the failure rate. `warmup`, per harness and per project, splits those failures between each session's first ten calls and the rest, and between a program's first run in a session and later runs; a project failing far more while warming up lacks context the agent keeps rediscovering. Interrupts and compactions are null for harnesses that do not record them.",
+        description = "Measure how well the local agent setup works over the last N days (default 7, 0 for all history) and the N days before, optionally for one harness: tool error rate inputs, interrupts and corrections per human message, context compactions, cache reads within total input, median seconds the agent keeps working after each human message, shell programs failing three or more times, MCP server call and failure counts, token use per project, and skills invoked. Facts a forked Claude session copied from its parent count once. True agent failures are failedToolCalls minus blockedToolCalls (refused by a rule, hook, the person or worktree isolation). outputErrorCalls counts shell calls that exited zero but printed an error phrase; a hand audit found many are probes or printed logs, so it is a lead to inspect, not part of the failure rate. `warmup`, per harness and per project, splits those failures between each session's first ten calls and the rest, and between a program's first run in a session and later runs; a project failing far more while warming up lacks context the agent keeps rediscovering. Interrupts and compactions are null for harnesses that do not record them. `history_imported_at` says when native history was last re-read; sessions after it are missing.",
         annotations(
             title = "Measure the agent setup",
             read_only_hint = true,
