@@ -93,7 +93,11 @@ def main() -> int:
         "test \"$(cargo tauri --version)\" = 'tauri-cli 2.11.4'; "
         "test \"$(node --version)\" = 'v22.22.3'; "
         "test \"$(pnpm --version)\" = '11.25.0'; "
-        "cargo tauri build --ci --features desktop-runtime --bundles deb",
+        "cargo build --release --locked --offline -p cutokyo-cli; "
+        "mkdir -p crates/cutokyo-desktop/binaries; "
+        "cp /target/release/cutokyo \"crates/cutokyo-desktop/binaries/cutokyo-$(rustc -vV | sed -n 's/^host: //p')\"; "
+        "cargo tauri build --ci --features desktop-runtime --bundles deb "
+        "--config crates/cutokyo-desktop/tauri.cli.conf.json",
     ]
     (directory / "build-inputs.json").write_text(json.dumps({
         "revision": revision, "tree": output(["git", "-C", str(root), "rev-parse", "HEAD^{tree}"]),
@@ -129,10 +133,12 @@ def main() -> int:
         package = packages[0]
         with tempfile.TemporaryDirectory(prefix="package-inspection-", dir=directory) as unpacked:
             subprocess.run(["dpkg-deb", "--extract", str(package), unpacked], check=True)
-            binaries = list((Path(unpacked) / "usr/bin").iterdir())
-            if len(binaries) != 1 or not binaries[0].is_file():
-                raise RuntimeError("production package does not contain one native executable")
-            binary_sha256 = digest(binaries[0])
+            binaries = {path.name: path for path in (Path(unpacked) / "usr/bin").iterdir()}
+            if set(binaries) != {"cutokyo-desktop", "cutokyo"} or not all(
+                path.is_file() for path in binaries.values()
+            ):
+                raise RuntimeError("production package does not contain the desktop app and the cutokyo CLI")
+            binary_sha256 = digest(binaries["cutokyo-desktop"])
         receipt = {
             "revision": revision, "profile": "release", "package": package.name,
             "sha256": digest(package), "binary_sha256": binary_sha256,

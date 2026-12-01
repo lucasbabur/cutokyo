@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import NoReturn
 
 PACKAGE_NAME = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
+DESKTOP_BINARY = "cutokyo-desktop"
+CLI_BINARY = "cutokyo"
 
 
 def fail(message: str) -> NoReturn:
@@ -60,13 +62,9 @@ def package_name(package: Path) -> str:
 
 def installed_binary(name: str) -> Path:
     listed = run(["dpkg-query", "--listfiles", name]).stdout.splitlines()
-    candidates = [
-        Path(line)
-        for line in listed
-        if line.startswith("/usr/bin/") and Path(line).is_file()
-    ]
+    candidates = [Path(line) for line in listed if line == f"/usr/bin/{DESKTOP_BINARY}" and Path(line).is_file()]
     if len(candidates) != 1:
-        fail(f"expected one installed /usr/bin executable, found {len(candidates)}")
+        fail(f"expected one installed /usr/bin/{DESKTOP_BINARY}, found {len(candidates)}")
     binary = candidates[0].resolve()
     if binary.parent != Path("/usr/bin") or not binary.is_file():
         fail("installed executable did not resolve to a regular /usr/bin file")
@@ -102,10 +100,12 @@ def main() -> int:
     package_digest = hashlib.sha256(package.read_bytes()).hexdigest()
     with tempfile.TemporaryDirectory(prefix="cutokyo-package-inspect-") as unpacked:
         run(["dpkg-deb", "--extract", os.fspath(package), unpacked])
-        binaries = list((Path(unpacked) / "usr/bin").iterdir())
-        if len(binaries) != 1 or binaries[0].is_symlink() or not binaries[0].is_file():
-            fail("Debian package must contain exactly one regular native executable")
-        executable_digest = hashlib.sha256(binaries[0].read_bytes()).hexdigest()
+        binaries = {path.name: path for path in (Path(unpacked) / "usr/bin").iterdir()}
+        if set(binaries) != {DESKTOP_BINARY, CLI_BINARY} or any(
+            path.is_symlink() or not path.is_file() for path in binaries.values()
+        ):
+            fail(f"Debian package must contain exactly the regular {DESKTOP_BINARY} and {CLI_BINARY} executables")
+        executable_digest = hashlib.sha256(binaries[DESKTOP_BINARY].read_bytes()).hexdigest()
     installed = False
     try:
         installed = True  # A failed dpkg install can still leave unpacked files.
@@ -135,6 +135,10 @@ def main() -> int:
                 fail("installed desktop executable did not prove process liveness")
             if live_payload.get("app_version") != expected_version:
                 fail("installed desktop executable reported the wrong version")
+            cli = binary.with_name(CLI_BINARY)
+            cli_version = run([os.fspath(cli), "version"], env=environment, cwd=root).stdout.strip()
+            if cli_version != f"{CLI_BINARY} {expected_version}":
+                fail(f"bundled CLI reported {cli_version!r}, expected version {expected_version}")
 
             readiness = run(
                 [os.fspath(binary), "--cutokyo-probe-readiness"],
@@ -162,13 +166,14 @@ def main() -> int:
 
         remove_package(name)
         installed = False
-        if binary.exists():
-            fail("desktop executable remained after package uninstall")
+        if binary.exists() or binary.with_name(CLI_BINARY).exists():
+            fail("an executable remained after package uninstall")
         remove_package(name)
         print(
             json.dumps(
                 {
                     "binary": binary.name,
+                    "cli_binary": CLI_BINARY,
                     "gui_activated": False,
                     "liveness_exit": 0,
                     "process_liveness": True,
