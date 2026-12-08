@@ -17,12 +17,12 @@ use serde_json::{Map, Value};
 use super::{
     Discovery, Draft, Factory, Finish, MAX_TEXT_CHARS, MAX_TOOL_CHARS, ScanContext, ScanCursor,
     ScanOutput, SourceFile, cap_text, cap_tool_input, content_text, finish_scan, meta_object,
-    mtime_seconds, parse_timestamp, portable, project_fields, read_chunk, remember_pending,
-    take_pending, version_in_families,
+    mtime_seconds, open_turn, parse_timestamp, portable, project_fields, read_chunk,
+    remember_pending, sha256_hex, take_pending, turn_fields, version_in_families,
 };
 
 /// Parser identity stored on every observation produced here.
-pub const PARSER_VERSION: &str = "history-import-claude-v3";
+pub const PARSER_VERSION: &str = "history-import-claude-v4";
 /// Claude Code `major.minor` families whose transcripts were observed locally.
 pub const OBSERVED_FAMILIES: [&str; 1] = ["2.1"];
 /// A message is final once its file has been idle this long; until then the newest
@@ -191,8 +191,14 @@ impl Reader<'_> {
         event_id: &str,
         at: &Timestamp,
         offset: u64,
-        extra: Map<String, Value>,
+        mut extra: Map<String, Value>,
     ) -> Result<()> {
+        if matches!(
+            kind,
+            "claude.history.message" | "claude.history.tool_call" | "claude.history.tool_result"
+        ) {
+            turn_fields(&self.meta, "claude", self.key, None, &mut extra);
+        }
         let payload = self.base(extra);
         let observation = self.factory.observation(
             self.key,
@@ -270,8 +276,12 @@ impl Reader<'_> {
 
     fn absorb(&mut self, value: &Value, offset: u64) -> Result<()> {
         let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
-        if self.usage_only && kind != "assistant" {
-            return Ok(());
+        if self.usage_only {
+            // Every line, not only usage, bounds the subagent's run.
+            self.note_context(value);
+            if kind != "assistant" {
+                return Ok(());
+            }
         }
         match kind {
             "ai-title" => {
@@ -296,12 +306,20 @@ impl Reader<'_> {
             return Ok(());
         };
         self.note_context(value);
+        let at = parse_timestamp(value.get("timestamp").and_then(Value::as_str))
+            .unwrap_or_else(|| self.captured_at.clone());
+        // Each prompt Claude answers carries one `promptId` on all of its user records
+        // (the prompt and its tool results); the replies in between belong to it.
+        if role == "user"
+            && !self.usage_only
+            && let Some(prompt) = value.get("promptId").and_then(Value::as_str)
+        {
+            open_turn(&mut self.meta, &portable(prompt), &at);
+        }
         if value.get("isMeta").and_then(Value::as_bool) == Some(true) {
             return Ok(());
         }
         let uuid = value.get("uuid").and_then(Value::as_str).unwrap_or("");
-        let at = parse_timestamp(value.get("timestamp").and_then(Value::as_str))
-            .unwrap_or_else(|| self.captured_at.clone());
         let id_part = if uuid.is_empty() {
             format!("offset-{offset}")
         } else {
@@ -519,6 +537,71 @@ impl Reader<'_> {
         )
     }
 
+    /// One subagent run, from its transcript's first and last records and the
+    /// `<agent>.meta.json` Claude writes beside it. Emitted whenever the transcript grew;
+    /// the end is recorded only once the file has settled. Claude records no outcome.
+    fn agent_record(&mut self, path: &Path, settled: bool, new_lines: bool) -> Result<()> {
+        let Some(started) = text_of(&self.meta, "started_at").map(str::to_owned) else {
+            return Ok(());
+        };
+        if !new_lines && !settled {
+            return Ok(());
+        }
+        let Some(native) = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(|stem| stem.strip_prefix("agent-").unwrap_or(stem).to_owned())
+        else {
+            return Ok(());
+        };
+        if !self.meta.contains_key("agent_type") {
+            let agent_type = fs::read(path.with_extension("meta.json"))
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .and_then(|meta| {
+                    meta.get("agentType")
+                        .and_then(Value::as_str)
+                        .map(|name| cap_text(name, 200).0)
+                });
+            self.meta.insert(
+                "agent_type".into(),
+                agent_type.map_or(Value::Null, Value::from),
+            );
+        }
+        let ended = settled
+            .then(|| text_of(&self.meta, "last_ts").map(str::to_owned))
+            .flatten();
+        if !new_lines && text_of(&self.meta, "agent_emitted_end") == ended.as_deref() {
+            return Ok(());
+        }
+        let mut extra = Map::new();
+        // The hook capture names a run `agent:sha256:<hex of agentId>`; matching it lets
+        // live and imported evidence describe one run.
+        extra.insert(
+            "agent_run_id".into(),
+            format!("agent:sha256:{}", sha256_hex(native.as_bytes())).into(),
+        );
+        if let Some(agent_type) = text_of(&self.meta, "agent_type") {
+            extra.insert("agent_name".into(), agent_type.into());
+        }
+        extra.insert("agent_started_at".into(), started.clone().into());
+        extra.insert("agent_state".into(), "unknown".into());
+        if let Some(ended) = &ended {
+            extra.insert("agent_ended_at".into(), ended.clone().into());
+        }
+        let at = parse_timestamp(Some(&started)).unwrap_or_else(|| self.captured_at.clone());
+        let event = format!(
+            "agent:{}:{}",
+            portable(&native),
+            ended.as_deref().unwrap_or("")
+        );
+        self.push("claude.history.agent_run", &event, &at, 0, extra)?;
+        if let Some(ended) = ended {
+            self.meta.insert("agent_emitted_end".into(), ended.into());
+        }
+        Ok(())
+    }
+
     /// Session-level facts, emitted only when something changed since the last scan.
     fn session_record(&mut self, finished: bool, new_activity: bool) -> Result<()> {
         if finished
@@ -646,7 +729,9 @@ pub fn scan(source: &SourceFile, cursor: &ScanCursor, ctx: &ScanContext) -> Resu
     let finished = chunk.reached_end && !chunk.truncated_tail;
     let settled = ctx.captured_at.unix_timestamp() - source.mtime >= SETTLE_SECONDS;
     reader.flush_usage(finished && settled)?;
-    if !reader.usage_only {
+    if reader.usage_only {
+        reader.agent_record(&source.path, finished && settled, !chunk.lines.is_empty())?;
+    } else {
         let new_activity = !reader.out.is_empty();
         reader.session_record(finished, new_activity)?;
     }

@@ -601,6 +601,57 @@ pub(crate) fn take_pending(meta: &mut Map<String, Value>, id: &str) -> Option<(S
     ))
 }
 
+/// Makes `native` the session's current turn, numbering it after the previous one. The
+/// start is kept from the turn's first record, so every record of a turn names the same
+/// start and re-reads stay idempotent. Returns false when `native` is already current.
+pub(crate) fn open_turn(meta: &mut Map<String, Value>, native: &str, started: &Timestamp) -> bool {
+    let current = meta.get("turn");
+    if current
+        .and_then(|turn| turn.get("id"))
+        .and_then(Value::as_str)
+        == Some(native)
+    {
+        return false;
+    }
+    let sequence = current
+        .and_then(|turn| turn.get("sequence"))
+        .and_then(Value::as_u64)
+        .map_or(0, |previous| previous + 1);
+    meta.insert(
+        "turn".into(),
+        json!({ "id": native, "started": started.as_str(), "sequence": sequence }),
+    );
+    true
+}
+
+/// Adds the current turn to a payload when `native` names it; `None` means the record
+/// itself carries no turn and belongs to the current one.
+pub(crate) fn turn_fields(
+    meta: &Map<String, Value>,
+    prefix: &str,
+    key: &str,
+    native: Option<&str>,
+    payload: &mut Map<String, Value>,
+) {
+    let Some(turn) = meta.get("turn") else {
+        return;
+    };
+    let (Some(id), Some(started), Some(sequence)) = (
+        turn.get("id").and_then(Value::as_str),
+        turn.get("started").and_then(Value::as_str),
+        turn.get("sequence").and_then(Value::as_u64),
+    ) else {
+        return;
+    };
+    if native.is_some_and(|native| native != id) {
+        return;
+    }
+    payload.insert("turn_id".into(), format!("turn:{prefix}:{key}:{id}").into());
+    payload.insert("native_turn_id".into(), id.into());
+    payload.insert("turn_started_at".into(), started.into());
+    payload.insert("turn_sequence".into(), sequence.into());
+}
+
 /// Final bookkeeping common to every JSONL scan.
 pub(crate) struct Finish<'a> {
     pub chunk: &'a Chunk,

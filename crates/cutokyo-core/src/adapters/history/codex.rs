@@ -17,12 +17,12 @@ use serde_json::{Map, Value};
 use super::{
     Discovery, Draft, Factory, Finish, Line, MAX_TEXT_CHARS, MAX_TOOL_CHARS, MAX_UNSUPPORTED_LINES,
     ScanContext, ScanCursor, ScanOutput, SourceFile, cap_json, cap_text, cap_tool_input,
-    content_text, finish_scan, meta_object, mtime_seconds, parse_timestamp, portable,
-    project_fields, read_chunk, sha256_hex, version_in_families,
+    content_text, finish_scan, meta_object, mtime_seconds, open_turn, parse_timestamp, portable,
+    project_fields, read_chunk, sha256_hex, turn_fields, version_in_families,
 };
 
 /// Parser identity stored on every observation produced here.
-pub const PARSER_VERSION: &str = "history-import-codex-v3";
+pub const PARSER_VERSION: &str = "history-import-codex-v4";
 /// Codex CLI `major.minor` families whose rollouts were observed locally.
 pub const OBSERVED_FAMILIES: [&str; 7] = [
     "0.153", "0.155", "0.156", "0.157", "0.158", "0.159", "0.160",
@@ -215,11 +215,45 @@ impl Reader<'_> {
                 }
                 Ok(())
             }
+            ("event_msg", Some("task_started")) => self.turn(payload, &at, offset, false),
+            ("event_msg", Some("task_complete")) => self.turn(payload, &at, offset, true),
             ("event_msg", Some("item_completed")) => self.item(payload, offset),
             ("event_msg", Some("token_count")) => self.tokens(payload, &at, offset),
             ("response_item", Some("message")) => self.response_message(payload, &at, offset),
             _ => Ok(()),
         }
+    }
+
+    /// A turn opens at `task_started` and closes at `task_complete`; both name it and
+    /// carry its start in unix seconds.
+    fn turn(&mut self, payload: &Value, at: &Timestamp, offset: u64, complete: bool) -> Result<()> {
+        let Some(native) = payload.get("turn_id").and_then(Value::as_str) else {
+            return Ok(());
+        };
+        let native = portable(native);
+        let seconds = |name: &str| {
+            ms_to_stamp(
+                payload
+                    .get(name)
+                    .and_then(Value::as_i64)
+                    .and_then(|value| value.checked_mul(1000)),
+            )
+        };
+        let started = seconds("started_at").unwrap_or_else(|| at.clone());
+        open_turn(&mut self.meta, &native, &started);
+        let mut record = self.base();
+        turn_fields(&self.meta, "codex", self.key, Some(&native), &mut record);
+        if complete {
+            let ended = seconds("completed_at").unwrap_or_else(|| at.clone());
+            record.insert("turn_ended_at".into(), ended.as_str().into());
+        }
+        self.push(
+            "codex.history.turn",
+            &format!("turn:{native}:{}", if complete { "end" } else { "start" }),
+            at,
+            offset,
+            record,
+        )
     }
 
     fn message(&mut self, parts: &Parts<'_>) -> Result<()> {
@@ -251,6 +285,15 @@ impl Reader<'_> {
             recent.push(Value::String(id.clone()));
         }
         let mut payload = self.base();
+        if !parts.turn.is_empty() {
+            turn_fields(
+                &self.meta,
+                "codex",
+                self.key,
+                Some(&portable(parts.turn)),
+                &mut payload,
+            );
+        }
         payload.insert("role".into(), parts.role.into());
         payload.insert("text".into(), text.into());
         payload.insert("message_id".into(), id.clone().into());
@@ -343,7 +386,8 @@ impl Reader<'_> {
                 })
             }
             kind @ ("CommandExecution" | "McpToolCall" | "FileChange") => {
-                self.tool(kind, item, started.as_ref().unwrap_or(&at), &at, offset)
+                let span = (started.as_ref().unwrap_or(&at), &at);
+                self.tool(kind, item, turn, span, offset)
             }
             _ => Ok(()),
         }
@@ -353,8 +397,8 @@ impl Reader<'_> {
         &mut self,
         kind: &str,
         item: &Value,
-        started: &Timestamp,
-        ended: &Timestamp,
+        turn: &str,
+        (started, ended): (&Timestamp, &Timestamp),
         offset: u64,
     ) -> Result<()> {
         let (name, input, output) = match kind {
@@ -399,6 +443,15 @@ impl Reader<'_> {
         };
         let failed = item.get("status").and_then(Value::as_str) == Some("failed");
         let mut payload = self.base();
+        if !turn.is_empty() {
+            turn_fields(
+                &self.meta,
+                "codex",
+                self.key,
+                Some(&portable(turn)),
+                &mut payload,
+            );
+        }
         payload.insert("tool_name".into(), cap_text(&name, 200).0.into());
         payload.insert(
             "tool_call_id".into(),
