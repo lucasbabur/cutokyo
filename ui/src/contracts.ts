@@ -207,6 +207,8 @@ export interface ToolCallSamplesResponse {
 export interface HarnessMetrics {
   readonly harness: Harness;
   readonly sessions: number;
+  /** Sessions with at most one user message and no tool calls (headless one-shots). */
+  readonly oneShotSessions: number;
   readonly finishedToolCalls: number;
   readonly failedToolCalls: number;
   /** Failed calls a rule, hook, the person or worktree isolation refused. */
@@ -244,6 +246,24 @@ interface WarmupCurve {
   readonly laterUseFailures: number;
 }
 
+interface FailureKind {
+  readonly kind: string;
+  readonly failures: number;
+  readonly toolName: string;
+  /** Start of the first failure's output, secrets redacted. */
+  readonly example: string | null;
+}
+
+interface SessionUsage {
+  readonly sessionId: string;
+  readonly harness: Harness;
+  readonly title: string | null;
+  readonly project: string | null;
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+  readonly finishedToolCalls: number;
+}
+
 interface McpServerMetrics {
   readonly server: string;
   readonly calls: number;
@@ -262,6 +282,8 @@ interface ProjectUsage {
 export interface SetupMetrics {
   readonly harnesses: readonly HarnessMetrics[];
   readonly repeatFailures: readonly RepeatFailure[];
+  readonly failureKinds: readonly FailureKind[];
+  readonly heaviestSessions: readonly SessionUsage[];
   readonly mcpServers: readonly McpServerMetrics[];
   readonly projects: readonly ProjectUsage[];
   readonly skillsUsed: Readonly<Record<string, number>>;
