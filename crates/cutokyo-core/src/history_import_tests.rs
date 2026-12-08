@@ -899,6 +899,200 @@ fn claude_subagent_usage_counts_toward_its_parent_session_only() -> TestResult {
     Ok(())
 }
 
+const P1: &str = "22222222-aaaa-4bbb-8ccc-000000000001";
+const P2: &str = "22222222-aaaa-4bbb-8ccc-000000000002";
+
+fn prompted(mut line: Value, prompt: &str) -> Value {
+    line["promptId"] = json!(prompt);
+    line
+}
+
+type TurnRow = (Option<String>, i64, String, Option<String>);
+
+fn turn_rows(world: &World) -> Result<Vec<TurnRow>, Box<dyn Error>> {
+    let connection = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
+    let mut statement = connection.prepare(
+        "SELECT native_turn_id, sequence, started_at, ended_at FROM turns ORDER BY sequence",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+type AgentRunRow = (
+    String,
+    String,
+    Option<String>,
+    String,
+    Option<String>,
+    String,
+);
+
+fn agent_run_rows(world: &World) -> Result<Vec<AgentRunRow>, Box<dyn Error>> {
+    let connection = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
+    let mut statement = connection.prepare(
+        "SELECT agent_run_id, session_id, agent_name, started_at, ended_at, state FROM agent_runs",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// `(role or tool name, native turn)`.
+type TurnLink = (String, Option<String>);
+
+/// The turn of every message and tool call, oldest first.
+fn turn_links(world: &World) -> Result<Vec<TurnLink>, Box<dyn Error>> {
+    let connection = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
+    let mut statement = connection.prepare(
+        "SELECT kind, t.native_turn_id FROM (
+             SELECT role AS kind, turn_id, created_at_epoch AS at FROM messages
+             UNION ALL SELECT tool_name, turn_id, started_at_epoch FROM tool_calls
+         ) x LEFT JOIN turns t USING (turn_id) ORDER BY at, kind",
+    )?;
+    let rows = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+#[test]
+fn claude_prompts_become_turns_and_subagent_transcripts_become_agent_runs() -> TestResult {
+    let world = world()?;
+    let cwd = world.project.clone();
+    let parent = write_claude(
+        &world,
+        &[
+            prompted(
+                claude_user(&cwd, "u1", "2026-10-01T10:00:00Z", "first ask"),
+                P1,
+            ),
+            claude_assistant(&cwd, "a1", "2026-10-01T10:00:05Z", "on it", Some("toolu_1")),
+            prompted(
+                claude_result(&cwd, "r1", "2026-10-01T10:00:06Z", "toolu_1"),
+                P1,
+            ),
+            prompted(
+                claude_user(&cwd, "u2", "2026-10-01T10:05:00Z", "second ask"),
+                P2,
+            ),
+            claude_assistant(&cwd, "a2", "2026-10-01T10:05:03Z", "done", None),
+        ],
+    )?;
+    let agents = parent.with_extension("").join("subagents");
+    fs::create_dir_all(&agents)?;
+    let transcript = agents.join("agent-a1b2.jsonl");
+    fs::write(
+        &transcript,
+        jsonl(&[
+            prompted(
+                claude_user(&cwd, "s1", "2026-10-01T10:00:07Z", "subtask"),
+                P1,
+            ),
+            claude_assistant(&cwd, "s2", "2026-10-01T10:00:30Z", "subtask done", None),
+        ]),
+    )?;
+    fs::write(
+        agents.join("agent-a1b2.meta.json"),
+        json!({"agentType":"Explore","toolUseId":"toolu_1"}).to_string(),
+    )?;
+    settle(&transcript)?;
+
+    run(&world, &[Harness::ClaudeCode])?;
+    let turns = turn_rows(&world)?;
+    assert_eq!(
+        turns,
+        vec![
+            (Some(P1.into()), 0, "2026-10-01T10:00:00Z".into(), None),
+            (Some(P2.into()), 1, "2026-10-01T10:05:00Z".into(), None),
+        ],
+        "a subagent's copy of the parent's promptId opens no turn"
+    );
+    let links = turn_links(&world)?;
+    assert_eq!(
+        links,
+        vec![
+            ("user".into(), Some(P1.into())),
+            ("Bash".into(), Some(P1.into())),
+            ("assistant".into(), Some(P1.into())),
+            ("user".into(), Some(P2.into())),
+            ("assistant".into(), Some(P2.into())),
+        ]
+    );
+
+    let expected_id = format!(
+        "agent:sha256:{}",
+        crate::adapters::history::sha256_hex(b"a1b2")
+    );
+    assert_eq!(
+        agent_run_rows(&world)?,
+        vec![(
+            expected_id,
+            CLAUDE_ID.to_owned(),
+            Some("Explore".to_owned()),
+            "2026-10-01T10:00:07Z".to_owned(),
+            Some("2026-10-01T10:00:30Z".to_owned()),
+            "unknown".to_owned(),
+        )],
+        "Claude records no outcome for a subagent, so none is claimed"
+    );
+
+    run(&world, &[Harness::ClaudeCode])?;
+    assert_eq!(turn_rows(&world)?.len(), 2, "a re-import changes nothing");
+    assert_eq!(agent_run_rows(&world)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn codex_tasks_become_turns_with_their_messages_and_calls() -> TestResult {
+    let world = world()?;
+    let mut lines = codex_lines(&world, "0.153.0");
+    lines.insert(
+        2,
+        json!({"timestamp":"2026-10-01T10:00:01.500Z","ordinal":1,"type":"event_msg","payload":{
+            "type":"task_started","turn_id":"turn-1","started_at":1_790_000_000_i64}}),
+    );
+    lines.push(
+        json!({"timestamp":"2026-10-01T10:00:06.000Z","ordinal":8,"type":"event_msg","payload":{
+        "type":"task_complete","turn_id":"turn-1","started_at":1_790_000_000_i64,
+        "completed_at":1_790_000_009_i64,"last_agent_message":"The synthetic build uses cargo."}}),
+    );
+    write_codex(&world, &lines)?;
+
+    run(&world, &[Harness::Codex])?;
+    assert_eq!(
+        turn_rows(&world)?,
+        vec![(
+            Some(crate::adapters::history::portable("turn-1")),
+            0,
+            "2026-09-21T14:13:20Z".into(),
+            Some("2026-09-21T14:13:29Z".into()),
+        )]
+    );
+    let turn_of_each = turn_links(&world)?;
+    assert!(!turn_of_each.is_empty());
+    assert!(
+        turn_of_each
+            .iter()
+            .all(|(_, turn)| *turn == Some(crate::adapters::history::portable("turn-1"))),
+        "every message and call names its turn: {turn_of_each:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn codex_without_a_session_meta_header_is_unsupported_with_capped_raw_evidence() -> TestResult {
     let world = world()?;
