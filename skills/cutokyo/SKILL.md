@@ -20,7 +20,11 @@ Pick the branch:
   `days` (default 7) with the period before; null means the harness does not record
   that fact, not zero. Agent mistakes are `failedToolCalls - blockedToolCalls`;
   `outputErrorCalls` (exit 0 with an error phrase) is a lead to inspect, often a probe. A project whose `warmup` failure rate is far above its settled
-  rate is missing context the agent rediscovers each session.
+  rate is missing context the agent rediscovers each session. `failureKinds` names
+  each failure cause (`invalid_arguments`, `disk_full`, `missing_module`…) with a redacted
+  example. `heaviestSessions` lists the top token users; input tokens per finished
+  call far above the rest means a long-lived lead re-reading its whole context.
+  Subtract `oneShotSessions` (headless one-shots) before comparing per-session rates.
 - **Scripts agents keep rewriting** (python/node heredocs, `-c`/`-e` one-offs):
   `cutokyo_inline_programs`. Start with its `libraries` grouping, then read the
   bodies of the leads before proposing a reusable tool.

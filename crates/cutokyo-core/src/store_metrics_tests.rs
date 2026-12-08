@@ -445,6 +445,7 @@ fn window_metrics_match_the_synthetic_world() -> TestResult {
             HarnessMetrics {
                 harness: Harness::ClaudeCode,
                 sessions: 1,
+                one_shot_sessions: 0,
                 finished_tool_calls: 8,
                 failed_tool_calls: 5,
                 blocked_tool_calls: 0,
@@ -461,6 +462,7 @@ fn window_metrics_match_the_synthetic_world() -> TestResult {
             HarnessMetrics {
                 harness: Harness::Codex,
                 sessions: 2,
+                one_shot_sessions: 0,
                 finished_tool_calls: 3,
                 failed_tool_calls: 1,
                 blocked_tool_calls: 0,
@@ -520,6 +522,139 @@ fn window_metrics_match_the_synthetic_world() -> TestResult {
         metrics.skills_used,
         BTreeMap::from([("unslop".to_owned(), 1)])
     );
+    Ok(())
+}
+
+#[test]
+fn window_failure_kinds_and_heaviest_sessions_match_the_synthetic_world() -> TestResult {
+    let (_root, store) = world()?;
+    let metrics = store.reader().setup_metrics(&october()?)?;
+    // No failure printed output, so all six (five Claude, one Codex) are `other`.
+    assert_eq!(
+        metrics.failure_kinds,
+        vec![FailureKind {
+            kind: "other".to_owned(),
+            failures: 6,
+            tool_name: "Bash".to_owned(),
+            example: None,
+        }]
+    );
+    assert_eq!(
+        metrics.heaviest_sessions,
+        vec![SessionUsage {
+            session_id: "session:a".to_owned(),
+            harness: Harness::ClaudeCode,
+            title: Some("a".to_owned()),
+            project: Some("alpha".to_owned()),
+            input_tokens: 1100,
+            output_tokens: 60,
+            finished_tool_calls: 8,
+        }]
+    );
+    Ok(())
+}
+
+#[test]
+fn one_shot_sessions_have_one_user_message_and_no_calls() -> TestResult {
+    let (_root, store) = world()?;
+    message(
+        &store,
+        "o1",
+        Harness::Codex,
+        "session:o",
+        "user",
+        "title this meeting",
+        "2026-10-13T09:00:00Z",
+    )?;
+    message(
+        &store,
+        "o2",
+        Harness::Codex,
+        "session:o",
+        "assistant",
+        "Weekly sync",
+        "2026-10-13T09:00:05Z",
+    )?;
+    let metrics = store.reader().setup_metrics(&october()?)?;
+    let one_shot = metrics
+        .harnesses
+        .iter()
+        .map(|row| (row.harness, row.one_shot_sessions))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        one_shot,
+        vec![(Harness::ClaudeCode, 0), (Harness::Codex, 1)]
+    );
+    Ok(())
+}
+
+#[test]
+fn failure_kinds_take_the_most_specific_cause_and_redact_examples() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store = WriterStore::open(
+        root.path().join("history.db"),
+        LockOwner::current("metrics", None)?,
+    )?;
+    let secret = ["ghp_R7mK2pQ9x", "B4nL6vT8wY1sH3jD5gF0c3c2qPK"].concat();
+    let failures = [
+        ("k1", "Exit code 137"),
+        (
+            "k2",
+            "Traceback (most recent call last):\nModuleNotFoundError: No module named 'pandas'",
+        ),
+        (
+            "k3",
+            "Traceback (most recent call last):\nTimeoutError: timed out",
+        ),
+        ("k4", "Traceback (most recent call last):\nValueError: bad"),
+        ("k5", "Disk quota used up: EDQUOT on /tmp"),
+        (
+            "k7",
+            "MCP error -32602: Input validation error: Invalid arguments for tool computer",
+        ),
+        (
+            "k6",
+            &format!("Exit code 1\nGH_TOKEN={secret} fatal: could not read Username"),
+        ),
+    ];
+    for (index, (native, output)) in failures.iter().enumerate() {
+        native_tool(
+            &store,
+            "k",
+            native,
+            "failed",
+            "python3 job.py",
+            output,
+            &format!("2026-10-20T10:00:{index:02}Z"),
+            "gamma",
+        )?;
+    }
+    let metrics = store.reader().setup_metrics(&october()?)?;
+    let kinds = metrics
+        .failure_kinds
+        .iter()
+        .map(|row| (row.kind.as_str(), row.failures))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kinds,
+        vec![
+            ("disk_full", 1),
+            ("invalid_arguments", 1),
+            ("killed", 1),
+            ("missing_module", 1),
+            ("other", 1),
+            ("timeout", 1),
+            ("traceback", 1),
+        ]
+    );
+    let other = metrics
+        .failure_kinds
+        .iter()
+        .find(|row| row.kind == "other")
+        .and_then(|row| row.example.clone())
+        .unwrap_or_default();
+    assert!(other.contains("[REDACTED_SECRET]"), "{other}");
+    assert!(!other.contains(&secret));
     Ok(())
 }
 
@@ -688,6 +823,7 @@ fn forked_copies_refusals_and_output_errors_are_counted_apart() -> TestResult {
         vec![HarnessMetrics {
             harness: Harness::ClaudeCode,
             sessions: 2,
+            one_shot_sessions: 0,
             finished_tool_calls: 3,
             failed_tool_calls: 2,
             blocked_tool_calls: 1,
@@ -700,6 +836,16 @@ fn forked_copies_refusals_and_output_errors_are_counted_apart() -> TestResult {
             cache_input_tokens: Some(100),
             cache_read_tokens: Some(50),
             median_autonomy_seconds: Some(20),
+        }]
+    );
+    // The refusal is not a failure kind; the forked copy is counted once.
+    assert_eq!(
+        metrics.failure_kinds,
+        vec![FailureKind {
+            kind: "missing_file".to_owned(),
+            failures: 1,
+            tool_name: "Bash".to_owned(),
+            example: Some("ls: cannot access 'nope': No such file or directory".to_owned()),
         }]
     );
     assert_eq!(

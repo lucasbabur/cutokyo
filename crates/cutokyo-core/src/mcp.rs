@@ -141,11 +141,13 @@ pub struct SetupMetricsInput {
 pub struct SetupMetricsOutput {
     /// Window length in days; zero means all history.
     pub days: u32,
-    /// Metrics for the window: per-harness `harnesses` (sessions, finishedToolCalls,
-    /// failedToolCalls, humanMessages, interrupts, corrections, compactions,
-    /// cacheInputTokens, cacheReadTokens, medianAutonomySeconds; null means the
-    /// harness does not record it), `repeatFailures`, `mcpServers`, `projects` and
-    /// `skillsUsed`.
+    /// Metrics for the window: per-harness `harnesses` (sessions, oneShotSessions,
+    /// finishedToolCalls, failedToolCalls, humanMessages, interrupts, corrections,
+    /// compactions, cacheInputTokens, cacheReadTokens, medianAutonomySeconds; null
+    /// means the harness does not record it), `repeatFailures`, `failureKinds`
+    /// (agent failures by cause with a redacted example), `heaviestSessions` (top
+    /// sessions by tokens with their finished tool calls), `mcpServers`, `projects`
+    /// and `skillsUsed`.
     pub current: Value,
     /// The same metrics for the window before; null for all history.
     pub previous: Option<Value>,

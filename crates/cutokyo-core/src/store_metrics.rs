@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+use crate::redaction::{RedactionBoundary, Redactor};
+
 use super::{
     ContractError, ErrorCode, Harness, ReadStore, Result, Timestamp, open_read_connection,
     sqlite_error,
@@ -26,6 +28,72 @@ const MESSAGE_PREFIX_CHARS: u32 = 120;
 const COMMAND_PREFIX_CHARS: u32 = 1_000;
 /// Finished calls at the start of each session that count as its warm-up.
 const WARMUP_CALLS: usize = 10;
+/// Most sessions returned by token use.
+const MAX_HEAVIEST_SESSIONS: usize = 5;
+/// Characters of a failure's output kept as its kind's example.
+const FAILURE_EXAMPLE_CHARS: usize = 160;
+/// Characters of a failure's output read and redacted before the example is cut, so a
+/// secret that crosses the cut is still seen whole.
+const FAILURE_OUTPUT_CHARS: u32 = 4_000;
+/// Failure kinds and the output phrases that name them, checked in order so the
+/// most specific cause wins (a timed-out Python run is a timeout, not a traceback).
+const FAILURE_KINDS: [(&str, &[&str]); 11] = [
+    (
+        "invalid_arguments",
+        &[
+            "Input validation error",
+            "InputValidationError",
+            "invalid_request",
+        ],
+    ),
+    (
+        "disk_full",
+        &["EDQUOT", "Disk quota", "No space left on device"],
+    ),
+    (
+        "killed",
+        &["Exit code 137", "Exit code 143", "Exit code 144"],
+    ),
+    ("timeout", &["timed out", "Timed out"]),
+    (
+        "missing_module",
+        &[
+            "ModuleNotFoundError",
+            "No module named",
+            "Cannot find module",
+        ],
+    ),
+    ("missing_command", &["command not found", "Exit code 127"]),
+    (
+        "missing_file",
+        &[
+            "No such file or directory",
+            "File does not exist",
+            "cannot access",
+            "ENOENT",
+        ],
+    ),
+    (
+        "stale_edit",
+        &[
+            "String to replace not found",
+            "modified since read",
+            "has not been read yet",
+        ],
+    ),
+    ("permission", &["Permission denied", "EACCES"]),
+    (
+        "network",
+        &[
+            "Connection refused",
+            "Could not resolve host",
+            "Connection reset",
+        ],
+    ),
+    ("traceback", &["Traceback (most recent call last)"]),
+];
+/// Kind of a failure no phrase matched.
+const OTHER_FAILURE: &str = "other";
 
 /// Native names of shell-execution tools.
 const SHELL_TOOLS: [&str; 3] = ["Bash", "shell", "bash"];
@@ -83,6 +151,10 @@ const FORKING_HARNESS: &str = "claude_code";
 /// character. Matching the encoded text skips a JSON parse per check, and is exact
 /// because no blocked prefix or error phrase holds a character JSON escapes.
 const OUTPUT_SQL: &str = "coalesce(t.output_json, '')";
+/// A tool call's output as text: the decoded string, or the raw JSON otherwise.
+const OUTPUT_TEXT_SQL: &str =
+    "CASE WHEN json_valid(t.output_json) AND json_type(t.output_json) = 'text'
+    THEN json_extract(t.output_json, '$') ELSE coalesce(t.output_json, '') END";
 /// The command a shell tool call ran.
 pub(super) const COMMAND_SQL: &str = "CASE json_type(t.input_json, '$.command')
     WHEN 'array' THEN json_extract(t.input_json, '$.command[#-1]')
@@ -136,6 +208,9 @@ pub struct HarnessMetrics {
     pub output_error_calls: u64,
     /// Agent failures early in sessions and on first use of a program.
     pub warmup: WarmupCurve,
+    /// Sessions with at most one user message and no tool calls, usually headless
+    /// one-shot runs; they dilute every per-session average.
+    pub one_shot_sessions: u64,
     /// Messages the person wrote.
     pub human_messages: u64,
     /// Interrupted turns, when the harness records them.
@@ -217,6 +292,43 @@ pub struct ProjectUsage {
     pub warmup: WarmupCurve,
 }
 
+/// Agent failures sharing one cause.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FailureKind {
+    /// Cause: `invalid_arguments`, `disk_full`, `killed`, `timeout`, `missing_module`, `missing_command`,
+    /// `missing_file`, `stale_edit`, `permission`, `network`, `traceback` or `other`.
+    pub kind: String,
+    /// Agent failures (refusals excluded).
+    pub failures: u64,
+    /// Native tool name of the first such failure.
+    pub tool_name: String,
+    /// Start of that failure's output with secrets redacted; null when the redactor
+    /// is unavailable.
+    pub example: Option<String>,
+}
+
+/// Token use of one session.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SessionUsage {
+    /// Cutokyo session identifier.
+    pub session_id: String,
+    /// Harness.
+    pub harness: Harness,
+    /// Session title, when known.
+    pub title: Option<String>,
+    /// Project name or path, when known.
+    pub project: Option<String>,
+    /// Total input tokens, cache reads included.
+    pub input_tokens: u64,
+    /// Output tokens.
+    pub output_tokens: u64,
+    /// Tool calls that finished in the window; input per call shows how much context
+    /// each step re-read.
+    pub finished_tool_calls: u64,
+}
+
 /// Every stored setup metric for one window.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -225,6 +337,10 @@ pub struct SetupMetrics {
     pub harnesses: Vec<HarnessMetrics>,
     /// Programs failing at least three times, most failures first.
     pub repeat_failures: Vec<RepeatFailure>,
+    /// Agent failures by cause, most failures first.
+    pub failure_kinds: Vec<FailureKind>,
+    /// Sessions with the most tokens, largest first.
+    pub heaviest_sessions: Vec<SessionUsage>,
     /// MCP servers with calls, most calls first.
     pub mcp_servers: Vec<McpServerMetrics>,
     /// Projects by total tokens, largest first.
@@ -262,6 +378,7 @@ impl Bounds {
 #[derive(Default)]
 struct HarnessAccumulator {
     sessions: u64,
+    one_shot_sessions: u64,
     finished_tool_calls: u64,
     failed_tool_calls: u64,
     blocked_tool_calls: u64,
@@ -456,6 +573,23 @@ fn output_error_sql() -> String {
     )
 }
 
+/// The kind of a failed call, from the first [`FAILURE_KINDS`] phrase its output holds.
+fn failure_kind_sql() -> String {
+    let arms = FAILURE_KINDS
+        .iter()
+        .map(|(kind, phrases)| {
+            let test = phrases
+                .iter()
+                .map(|phrase| format!("instr({OUTPUT_SQL}, '{phrase}') > 0"))
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            format!("WHEN {test} THEN '{kind}'")
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("CASE {arms} ELSE '{OTHER_FAILURE}' END")
+}
+
 impl WarmupCurve {
     fn record(&mut self, early: bool, first_use: Option<bool>, failure: bool) {
         let failure = u64::from(failure);
@@ -504,7 +638,17 @@ impl ReadStore {
         read_sessions(&transaction, &bounds, &mut harnesses)?;
         let calls = read_calls(&transaction, &bounds, &mut harnesses)?;
         read_messages(&transaction, &bounds, &mut harnesses)?;
-        let mut projects = read_usage(&transaction, &bounds, &mut harnesses)?;
+        let UsageRanking {
+            mut projects,
+            sessions: mut heaviest_sessions,
+        } = read_usage(&transaction, &bounds, &mut harnesses)?;
+        for session in &mut heaviest_sessions {
+            session.finished_tool_calls = calls
+                .session_calls
+                .get(&session.session_id)
+                .copied()
+                .unwrap_or(0);
+        }
         for (id, project) in &mut projects {
             if let Some(curve) = calls.projects.get(id) {
                 project.warmup = curve.clone();
@@ -513,6 +657,8 @@ impl ReadStore {
         let projects = projects.into_iter().map(|(_, project)| project).collect();
         let metrics = SetupMetrics {
             repeat_failures: repeat_failures(calls.failing_programs),
+            failure_kinds: failure_kinds(calls.failure_kinds),
+            heaviest_sessions,
             mcp_servers: mcp_servers(calls.servers),
             projects,
             skills_used: calls.skills,
@@ -524,6 +670,7 @@ impl ReadStore {
                     Ok(HarnessMetrics {
                         harness,
                         sessions: acc.sessions,
+                        one_shot_sessions: acc.one_shot_sessions,
                         finished_tool_calls: acc.finished_tool_calls,
                         failed_tool_calls: acc.failed_tool_calls,
                         blocked_tool_calls: acc.blocked_tool_calls,
@@ -553,20 +700,30 @@ fn read_sessions(
 ) -> Result<()> {
     let mut statement = transaction
         .prepare(
-            "SELECT s.harness, count(*) FROM sessions s
+            "SELECT s.harness, count(*),
+                    sum(NOT EXISTS (SELECT 1 FROM tool_calls t WHERE t.session_id = s.session_id)
+                        AND (SELECT count(*) FROM messages m
+                             WHERE m.session_id = s.session_id AND m.role = 'user') <= 1)
+             FROM sessions s
              WHERE s.started_at_epoch >= ?1 AND s.started_at_epoch < ?2 AND (?3 IS NULL OR s.harness = ?3)
              GROUP BY s.harness",
         )
         .map_err(|error| sqlite_error("prepare metrics sessions", &error))?;
     let rows = statement
         .query_map(bounds.params(), |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
         })
         .map_err(|error| sqlite_error("query metrics sessions", &error))?;
     for row in rows {
-        let (harness, sessions) =
+        let (harness, sessions, one_shot) =
             row.map_err(|error| sqlite_error("read metrics sessions", &error))?;
-        harnesses.entry(harness).or_default().sessions = count(sessions);
+        let entry = harnesses.entry(harness).or_default();
+        entry.sessions = count(sessions);
+        entry.one_shot_sessions = count(one_shot);
     }
     Ok(())
 }
@@ -582,6 +739,10 @@ struct CallTally {
     servers: BTreeMap<String, (u64, u64)>,
     /// Calls per skill.
     skills: BTreeMap<String, u64>,
+    /// Agent failures per kind, with the tool and output of the first one.
+    failure_kinds: BTreeMap<String, (u64, String, String)>,
+    /// Finished calls per session.
+    session_calls: HashMap<String, u64>,
 }
 
 /// Walks every call in session order: outcome counts and the warm-up curve per
@@ -595,7 +756,9 @@ fn read_calls(
         .prepare(&format!(
             "SELECT s.harness, s.session_id, s.project_id, t.native_tool_call_id, t.tool_name,
                     t.skill_name, t.state, {blocked}, {output_error},
-                    CASE WHEN t.tool_name IN ({shell}) THEN substr({COMMAND_SQL}, 1, {COMMAND_PREFIX_CHARS}) END
+                    CASE WHEN t.tool_name IN ({shell}) THEN substr({COMMAND_SQL}, 1, {COMMAND_PREFIX_CHARS}) END,
+                    CASE WHEN t.state = 'failed' THEN {kind} END,
+                    CASE WHEN t.state = 'failed' THEN substr({OUTPUT_TEXT_SQL}, 1, {FAILURE_OUTPUT_CHARS}) END
              FROM sessions s CROSS JOIN tool_calls t
              WHERE t.session_id = s.session_id AND t.started_at_epoch >= ?1 AND t.started_at_epoch < ?2
                AND (?3 IS NULL OR s.harness = ?3)
@@ -603,6 +766,7 @@ fn read_calls(
             blocked = blocked_sql(),
             output_error = output_error_sql(),
             shell = shell_tools_sql(),
+            kind = failure_kind_sql(),
         ))
         .map_err(|error| sqlite_error("prepare metrics calls", &error))?;
     let mut rows = statement
@@ -630,6 +794,8 @@ fn read_calls(
         let blocked = row.get::<_, bool>(7).map_err(field)?;
         let output_error = row.get::<_, bool>(8).map_err(field)?;
         let command = row.get::<_, Option<String>>(9).map_err(field)?;
+        let kind = row.get::<_, Option<String>>(10).map_err(field)?;
+        let output = row.get::<_, Option<String>>(11).map_err(field)?;
         let failed = state == "failed";
         if let Some(skill) = skill {
             *tally.skills.entry(skill).or_default() += 1;
@@ -657,10 +823,18 @@ fn read_calls(
                 .failing_programs
                 .entry(program)
                 .or_default()
-                .entry(tool)
+                .entry(tool.clone())
                 .or_default() += 1;
         }
         let failure = failed && !blocked;
+        if failure && let Some(kind) = kind {
+            tally
+                .failure_kinds
+                .entry(kind)
+                .or_insert_with(|| (0, tool.clone(), output.unwrap_or_default()))
+                .0 += 1;
+        }
+        *tally.session_calls.entry(session.clone()).or_default() += 1;
         let early = position < WARMUP_CALLS;
         position += 1;
         let entry = harnesses.entry(harness).or_default();
@@ -768,6 +942,16 @@ fn read_messages(
 
 /// Requests of one session: total input and cache reads, by native usage key.
 type SessionRequests = BTreeMap<String, (Option<u64>, Option<u64>)>;
+/// Token use per project, with each project's sessions.
+type ProjectTally = BTreeMap<Option<String>, (ProjectUsage, BTreeSet<String>)>;
+
+/// The largest projects and sessions by tokens, from one pass over token use.
+struct UsageRanking {
+    /// Largest projects, keyed by project identity.
+    projects: Vec<(Option<String>, ProjectUsage)>,
+    /// Largest sessions.
+    sessions: Vec<SessionUsage>,
+}
 
 /// One pass over token use: cache reads within total input per harness, and the
 /// largest projects by tokens, keyed by project identity.
@@ -775,11 +959,11 @@ fn read_usage(
     transaction: &Tx<'_>,
     bounds: &Bounds,
     harnesses: &mut BTreeMap<String, HarnessAccumulator>,
-) -> Result<Vec<(Option<String>, ProjectUsage)>> {
+) -> Result<UsageRanking> {
     let mut statement = transaction
         .prepare(
             "SELECT s.harness, s.session_id, s.project_id, coalesce(p.name, p.path, s.project_id),
-                    v.native_usage_key, v.metric, v.value
+                    v.native_usage_key, v.metric, v.value, s.title
              FROM sessions s CROSS JOIN usage_values v
              LEFT JOIN projects p ON p.project_id = s.project_id
              WHERE v.session_id = s.session_id
@@ -792,9 +976,10 @@ fn read_usage(
         .query(bounds.params())
         .map_err(|error| sqlite_error("query metrics usage", &error))?;
     let mut forks = Forks::default();
-    let mut projects = BTreeMap::<Option<String>, (ProjectUsage, BTreeSet<String>)>::new();
+    let mut projects = ProjectTally::new();
     let mut session = (String::new(), String::new());
     let mut requests = SessionRequests::new();
+    let mut session_usage = BTreeMap::<String, SessionUsage>::new();
     // `input_tokens` is total input; cache reads are its breakdown, so only requests
     // that reported both enter the ratio.
     let mut flush = |harness: &str, requests: &mut SessionRequests| {
@@ -843,15 +1028,26 @@ fn read_usage(
                 )
             });
         project.project = row.get(3).map_err(field)?;
-        sessions.insert(session_id);
+        sessions.insert(session_id.clone());
+        let usage = session_entry(
+            &mut session_usage,
+            session_id,
+            &harness,
+            row.get(7).map_err(field)?,
+            project.project.clone(),
+        )?;
         let request = requests.entry(key).or_default();
         match metric.as_str() {
             "input_tokens" => {
                 project.input_tokens += value;
+                usage.input_tokens += value;
                 request.0 = Some(value);
             }
             "cache_read_tokens" => request.1 = Some(value),
-            "output_tokens" => project.output_tokens += value,
+            "output_tokens" => {
+                project.output_tokens += value;
+                usage.output_tokens += value;
+            }
             "provider_cost_micros" => {
                 *project.provider_cost_micros.get_or_insert(0) += value;
             }
@@ -859,6 +1055,36 @@ fn read_usage(
         }
     }
     flush(&session.0, &mut requests);
+    Ok(UsageRanking {
+        projects: largest_projects(projects),
+        sessions: heaviest_sessions(session_usage),
+    })
+}
+
+/// The usage row of one session, created on its first request.
+fn session_entry<'a>(
+    sessions: &'a mut BTreeMap<String, SessionUsage>,
+    session_id: String,
+    harness: &str,
+    title: Option<String>,
+    project: Option<String>,
+) -> Result<&'a mut SessionUsage> {
+    Ok(match sessions.entry(session_id.clone()) {
+        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::btree_map::Entry::Vacant(entry) => entry.insert(SessionUsage {
+            session_id,
+            harness: decode_harness(harness)?,
+            title,
+            project,
+            input_tokens: 0,
+            output_tokens: 0,
+            finished_tool_calls: 0,
+        }),
+    })
+}
+
+/// Projects by total tokens, largest first.
+fn largest_projects(projects: ProjectTally) -> Vec<(Option<String>, ProjectUsage)> {
     let mut projects = projects
         .into_iter()
         .map(|(id, (mut project, sessions))| {
@@ -872,7 +1098,49 @@ fn read_usage(
             .then_with(|| a.project.cmp(&b.project))
     });
     projects.truncate(MAX_PROJECTS);
-    Ok(projects)
+    projects
+}
+
+/// Sessions by total tokens, largest first.
+fn heaviest_sessions(sessions: BTreeMap<String, SessionUsage>) -> Vec<SessionUsage> {
+    let mut sessions = sessions.into_values().collect::<Vec<_>>();
+    sessions.sort_by(|a, b| {
+        (b.input_tokens + b.output_tokens)
+            .cmp(&(a.input_tokens + a.output_tokens))
+            .then_with(|| a.session_id.cmp(&b.session_id))
+    });
+    sessions.truncate(MAX_HEAVIEST_SESSIONS);
+    sessions
+}
+
+/// Failure kinds, most failures first, each example redacted before it leaves the store.
+fn failure_kinds(kinds: BTreeMap<String, (u64, String, String)>) -> Vec<FailureKind> {
+    let redactor = Redactor::new().ok();
+    let mut kinds = kinds
+        .into_iter()
+        .map(|(kind, (failures, tool_name, output))| FailureKind {
+            kind,
+            failures,
+            tool_name,
+            example: redactor
+                .as_ref()
+                .filter(|_| !output.is_empty())
+                .and_then(|redactor| {
+                    redactor
+                        .redact_text(RedactionBoundary::ToolOutput, &output)
+                        .ok()
+                        .map(|redacted| {
+                            redacted.value.chars().take(FAILURE_EXAMPLE_CHARS).collect()
+                        })
+                }),
+        })
+        .collect::<Vec<_>>();
+    kinds.sort_by(|a, b| {
+        b.failures
+            .cmp(&a.failures)
+            .then_with(|| a.kind.cmp(&b.kind))
+    });
+    kinds
 }
 
 /// Programs that failed at least the threshold, most failures first.

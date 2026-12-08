@@ -664,6 +664,7 @@ export const fixtureSetupMetrics: {
         cacheInputTokens: 1_429_713_743,
         cacheReadTokens: 1_417_949_157,
         medianAutonomySeconds: 28,
+        oneShotSessions: 0,
       },
       {
         harness: "codex",
@@ -680,6 +681,26 @@ export const fixtureSetupMetrics: {
         cacheInputTokens: 31_200_000,
         cacheReadTokens: 29_900_000,
         medianAutonomySeconds: 194,
+        oneShotSessions: 0,
+      },
+    ],
+    failureKinds: [
+      {
+        kind: "missing_file",
+        failures: 9,
+        toolName: "Bash",
+        example: "ls: cannot access 'build': No such file or directory",
+      },
+    ],
+    heaviestSessions: [
+      {
+        sessionId: "session:fixture-heavy",
+        harness: "claude_code",
+        title: "Overnight fleet run",
+        project: "cutokyo-community",
+        inputTokens: 438_814_786,
+        outputTokens: 986_261,
+        finishedToolCalls: 53,
       },
     ],
     repeatFailures: [
@@ -737,6 +758,7 @@ export const fixtureSetupMetrics: {
         cacheInputTokens: 1_600_000_000,
         cacheReadTokens: 1_520_000_000,
         medianAutonomySeconds: 22,
+        oneShotSessions: 0,
       },
       {
         harness: "codex",
@@ -753,9 +775,12 @@ export const fixtureSetupMetrics: {
         cacheInputTokens: 20_000_000,
         cacheReadTokens: 18_500_000,
         medianAutonomySeconds: 150,
+        oneShotSessions: 0,
       },
     ],
     repeatFailures: [],
+    failureKinds: [],
+    heaviestSessions: [],
     mcpServers: [],
     projects: [],
     skillsUsed: {},

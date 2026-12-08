@@ -6387,8 +6387,8 @@ pub use tool_calls::{
 #[path = "store_metrics.rs"]
 mod metrics;
 pub use metrics::{
-    HarnessMetrics, McpServerMetrics, MetricsWindow, ProjectUsage, RepeatFailure, SetupMetrics,
-    WarmupCurve, command_program, mcp_server, unused_names,
+    FailureKind, HarnessMetrics, McpServerMetrics, MetricsWindow, ProjectUsage, RepeatFailure,
+    SessionUsage, SetupMetrics, WarmupCurve, command_program, mcp_server, unused_names,
 };
 
 #[path = "store_inline_programs.rs"]
