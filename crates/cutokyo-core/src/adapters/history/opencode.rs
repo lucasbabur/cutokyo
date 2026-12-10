@@ -1,6 +1,6 @@
 //! `OpenCode` history from its own SQLite database (`opencode.db`).
 //!
-//! Built from a locally observed 1.18.28 database. Sessions, messages and parts are
+//! Built from locally observed 1.18.28 and 1.19.6 databases. Sessions, messages and parts are
 //! plain tables whose `data` column holds JSON. The event-sourced `session_message`
 //! table is empty in every observed database and is not read; its row count is
 //! reported as a coverage gap instead. Only text and tool parts and `step-finish`
@@ -21,7 +21,7 @@ use super::{
 /// Parser identity stored on every observation produced here.
 pub const PARSER_VERSION: &str = "history-import-opencode-v4";
 /// `OpenCode` `major.minor` families whose database was observed locally.
-pub const OBSERVED_FAMILIES: [&str; 1] = ["1.18"];
+pub const OBSERVED_FAMILIES: [&str; 2] = ["1.18", "1.19"];
 /// Parts consumed by one scan, bounding transaction size.
 pub const PART_BATCH: usize = 400;
 
@@ -385,7 +385,7 @@ fn coverage_of(full: bool, batch: &Batch<'_>) -> Coverage {
     ];
     if !full {
         gaps.push(
-            "OpenCode version is outside the observed 1.18 family; only message text was projected"
+            "OpenCode version is outside the observed 1.18-1.19 families; only message text was projected"
                 .to_owned(),
         );
     }

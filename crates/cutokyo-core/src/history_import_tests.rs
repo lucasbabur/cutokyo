@@ -1590,7 +1590,8 @@ fn doctor_warns_when_history_was_never_or_long_ago_imported() -> TestResult {
 #[test]
 fn opencode_shell_commands_that_exit_non_zero_are_failed_calls() -> TestResult {
     let world = world()?;
-    let db = opencode_db(&world, "1.18.28", false)?;
+    // 1.19 writes the same message and part rows as 1.18, so tool calls are projected.
+    let db = opencode_db(&world, "1.19.6", false)?;
     opencode_add(&db, "msg_u", "prt_u", "user", "run it", 1_790_000_001_000)?;
     db.execute(
         "INSERT INTO message(id, session_id, time_created, time_updated, data) VALUES ('msg_a',?1,1790000002000,1790000002000,?2)",

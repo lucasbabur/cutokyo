@@ -56,7 +56,7 @@ const MIGRATION_3: &str = include_str!("../migrations/0003_session_search.sql");
 const MIGRATION_4: &str = include_str!("../migrations/0004_native_history_import.sql");
 const MIGRATION_5: &str = include_str!("../migrations/0005_history_import_usage_rule.sql");
 const MIGRATION_6: &str = include_str!("../migrations/0006_rescan_subagent_threads.sql");
-const MIGRATION_7: &str = include_str!("../migrations/0007_rescan_codex_replies.sql");
+const MIGRATION_7: &str = include_str!("../migrations/0007_rescan_history.sql");
 const HEALTH_DIMENSIONS: [&str; 11] = [
     "health_persistence",
     "quarantine",
