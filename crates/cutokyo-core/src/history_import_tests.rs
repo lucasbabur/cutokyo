@@ -1094,6 +1094,39 @@ fn codex_tasks_become_turns_with_their_messages_and_calls() -> TestResult {
 }
 
 #[test]
+fn codex_assistant_replies_in_the_current_rollout_format_are_messages() -> TestResult {
+    let world = world()?;
+    let mut lines = codex_lines(&world, "0.172.0");
+    // Codex 0.172 tags assistant response items `unknown` and spells the block `Text`.
+    lines[6] = codex_item(
+        6,
+        "2026-10-01T10:00:04.000Z",
+        &json!({"type":"AgentMessage","id":"item-2","phase":"final_answer","content":[{"type":"Text","text":"The synthetic build uses cargo."}]}),
+    );
+    lines.push(json!({"timestamp":"2026-10-01T10:00:04.100Z","ordinal":8,"type":"response_item","payload":{"type":"message","id":"item-2","role":"assistant",
+        "content":[{"type":"output_text","text":"The synthetic build uses cargo."}],"phase":"final_answer",
+        "internal_chat_message_metadata_passthrough":{"turn_id":"turn-1","content_item_kinds":["unknown"]}}}));
+    write_codex(&world, &lines)?;
+
+    run(&world, &[Harness::Codex])?;
+    let connection = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
+    let mut statement = connection.prepare("SELECT role, text FROM messages ORDER BY role")?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        rows,
+        vec![
+            ("assistant".into(), "The synthetic build uses cargo.".into()),
+            ("user".into(), "Explain the synthetic build".into()),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn codex_without_a_session_meta_header_is_unsupported_with_capped_raw_evidence() -> TestResult {
     let world = world()?;
     let lines = (0..50)
@@ -1551,5 +1584,73 @@ fn doctor_warns_when_history_was_never_or_long_ago_imported() -> TestResult {
     let stale = super::history_freshness_check(&queries, finished + two_days);
     assert_eq!(stale.status, super::DoctorCheckStatus::Warn);
     assert!(stale.message.contains("48 hours ago"), "{}", stale.message);
+    Ok(())
+}
+
+#[test]
+fn opencode_shell_commands_that_exit_non_zero_are_failed_calls() -> TestResult {
+    let world = world()?;
+    // 1.19 writes the same message and part rows as 1.18, so tool calls are projected.
+    let db = opencode_db(&world, "1.19.6", false)?;
+    opencode_add(&db, "msg_u", "prt_u", "user", "run it", 1_790_000_001_000)?;
+    db.execute(
+        "INSERT INTO message(id, session_id, time_created, time_updated, data) VALUES ('msg_a',?1,1790000002000,1790000002000,?2)",
+        rusqlite::params![OPENCODE_ID, json!({"role":"assistant","modelID":"synthetic-model"}).to_string()],
+    )?;
+    for (part, exit) in [("prt_fail", 1), ("prt_ok", 0)] {
+        let data = json!({"type":"tool","tool":"bash","callID":format!("call_{part}"),"state":{
+            "status":"completed","input":{"command":"cat missing"},"output":"out",
+            "metadata":{"exit":exit},"time":{"start":1_790_000_002_000_i64,"end":1_790_000_003_000_i64}}});
+        db.execute(
+            "INSERT INTO part(id, message_id, session_id, time_created, time_updated, data) VALUES (?1,'msg_a',?2,1790000003000,1790000003000,?3)",
+            rusqlite::params![part, OPENCODE_ID, data.to_string()],
+        )?;
+    }
+    db.execute("UPDATE session SET time_updated=1790000004000", [])?;
+    drop(db);
+
+    run(&world, &[Harness::OpenCode])?;
+    let connection = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
+    let mut statement =
+        connection.prepare("SELECT input_json, state FROM tool_calls ORDER BY state")?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    let states: Vec<&str> = rows.iter().map(|(_, state)| state.as_str()).collect();
+    assert_eq!(states, vec!["failed", "succeeded"]);
+    Ok(())
+}
+
+#[test]
+fn an_untitled_opencode_session_is_named_by_its_first_prompt() -> TestResult {
+    let world = world()?;
+    let db = opencode_db(&world, "1.18.28", false)?;
+    db.execute(
+        "UPDATE session SET title = 'New session - 2026-12-10T06:32:35.975Z'",
+        [],
+    )?;
+    opencode_add(
+        &db,
+        "msg_1",
+        "prt_1",
+        "user",
+        "  Count the files  ",
+        1_790_000_001_000,
+    )?;
+    opencode_add(
+        &db,
+        "msg_2",
+        "prt_2",
+        "user",
+        "Now the folders",
+        1_790_000_002_000,
+    )?;
+    drop(db);
+    run(&world, &[])?;
+    let sessions = all(&world)?;
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].title.as_deref(), Some("Count the files"));
     Ok(())
 }

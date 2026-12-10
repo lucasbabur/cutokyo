@@ -224,6 +224,12 @@ describe("application ownership state", () => {
       await screen.findByRole("link", { name: "Manage capture" }),
     );
     await screen.findByRole("heading", { name: "Manage capture" });
+    const claudeRow = screen.getByRole("listitem", {
+      name: "Claude Code capture",
+    });
+    const codexRow = screen.getByRole("listitem", { name: "Codex capture" });
+    expect(within(claudeRow).getByText("Ready")).toBeTruthy();
+    expect(within(codexRow).queryByText("Ready")).toBeNull();
     expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Skip for now" })).toBeNull();
     expect(screen.queryByRole("checkbox", { name: /Claude Code/ })).toBeNull();
@@ -249,9 +255,17 @@ describe("application ownership state", () => {
     await user.click(await screen.findByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(apply).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(within(claudeRow).queryByText("Ready")).toBeNull(),
+    );
     const verify = await base.previewCaptureSetup("claude_code", "install");
     expect(verify.verified).toBe(false);
-    expect(await base.getOnboarding()).toEqual(selectionIntent);
+    const { harnesses, ...intent } = await base.getOnboarding();
+    const { harnesses: before, ...intentBefore } = selectionIntent;
+    expect(intent).toEqual(intentBefore);
+    expect(harnesses.map((item) => item.captureReady)).toEqual(
+      before.map(() => false),
+    );
     expect(await base.getSettings()).toEqual(settings);
     expect(await base.getDashboard()).toEqual(history);
     expect((await base.getBootstrap()).onboardingComplete).toBe(true);

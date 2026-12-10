@@ -50,6 +50,63 @@ pub fn find_cutokyo_cli() -> Option<PathBuf> {
         .or_else(|| find("cutokyo"))
 }
 
+/// The `cutokyo` command that agent hooks, resume and the search MCP entry run.
+///
+/// Agents keep this path after Cutokyo exits, but an executable's own path is
+/// not stable on Linux and macOS: an `AppImage` runs from a temporary mount,
+/// and macOS runs an unsigned download from a random App Translocation path or
+/// wherever the user later moves it. There agents run `<data dir>/bin/cutokyo`
+/// (see [`stable_cli`]), so the CLI and the desktop app register the same
+/// command. Windows installs to a fixed per-user path and keeps `executable`,
+/// which a running hook would lock against replacement anyway. Pure: nothing
+/// is written, so previews and removals can name the command.
+#[must_use]
+pub fn stable_cli_path(executable: &Path, data_dir: &Path) -> PathBuf {
+    if cfg!(windows) {
+        executable.to_path_buf()
+    } else {
+        data_dir.join("bin").join("cutokyo")
+    }
+}
+
+/// Copies `executable` to [`stable_cli_path`] unless it is already identical,
+/// and returns that path.
+///
+/// # Errors
+/// Returns the I/O error when the copy cannot be read, written or renamed.
+pub fn stable_cli(executable: &Path, data_dir: &Path) -> std::io::Result<PathBuf> {
+    let path = stable_cli_path(executable, data_dir);
+    if path == executable {
+        return Ok(path);
+    }
+    refresh_stable_copy(executable, &path)
+}
+
+/// Copies `source` to `destination` atomically unless it is already identical.
+fn refresh_stable_copy(source: &Path, destination: &Path) -> std::io::Result<PathBuf> {
+    let bytes = std::fs::read(source)?;
+    if std::fs::read(destination).is_ok_and(|existing| existing == bytes) {
+        return Ok(destination.to_path_buf());
+    }
+    let parent = destination
+        .parent()
+        .ok_or_else(|| std::io::Error::other("destination has no parent"))?;
+    std::fs::create_dir_all(parent)?;
+    let temporary = parent.join(format!(".cutokyo-cli.{}.tmp", uuid::Uuid::new_v4()));
+    let result = std::fs::write(&temporary, &bytes).and_then(|()| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o755))?;
+        }
+        std::fs::rename(&temporary, destination)
+    });
+    if result.is_err() {
+        let _ignored = std::fs::remove_file(&temporary);
+    }
+    result.map(|()| destination.to_path_buf())
+}
+
 fn fallback_directories() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
@@ -135,5 +192,35 @@ mod tests {
                 .iter()
                 .all(|directory| directory.is_dir())
         );
+    }
+    #[test]
+    fn stable_cli_copy_refreshes_only_when_the_bundle_changes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("mount/cutokyo");
+        let destination = directory.path().join("data/bin/cutokyo");
+        std::fs::create_dir_all(source.parent().ok_or("parent")?)?;
+        std::fs::write(&source, b"v1")?;
+        assert_eq!(refresh_stable_copy(&source, &destination)?, destination);
+        assert_eq!(std::fs::read(&destination)?, b"v1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                std::fs::metadata(&destination)?.permissions().mode() & 0o777,
+                0o755
+            );
+        }
+        let unchanged = std::fs::metadata(&destination)?.modified()?;
+        refresh_stable_copy(&source, &destination)?;
+        assert_eq!(std::fs::metadata(&destination)?.modified()?, unchanged);
+        std::fs::write(&source, b"v2")?;
+        refresh_stable_copy(&source, &destination)?;
+        assert_eq!(std::fs::read(&destination)?, b"v2");
+        assert_eq!(
+            std::fs::read_dir(destination.parent().ok_or("parent")?)?.count(),
+            1
+        );
+        Ok(())
     }
 }

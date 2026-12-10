@@ -34,9 +34,9 @@ use unicode_normalization::UnicodeNormalization as _;
 use uuid::Uuid;
 
 /// Current forward-only database schema version.
-pub const DATABASE_SCHEMA_VERSION: u32 = 6;
+pub const DATABASE_SCHEMA_VERSION: u32 = 7;
 /// Current rebuildable projection derivation version.
-pub const DERIVE_VERSION: u32 = 4;
+pub const DERIVE_VERSION: u32 = 5;
 /// Busy timeout required on every SQLite connection.
 pub const SQLITE_BUSY_TIMEOUT_MILLIS: u32 = 5_000;
 /// Automatic passive checkpoint page threshold.
@@ -56,6 +56,7 @@ const MIGRATION_3: &str = include_str!("../migrations/0003_session_search.sql");
 const MIGRATION_4: &str = include_str!("../migrations/0004_native_history_import.sql");
 const MIGRATION_5: &str = include_str!("../migrations/0005_history_import_usage_rule.sql");
 const MIGRATION_6: &str = include_str!("../migrations/0006_rescan_subagent_threads.sql");
+const MIGRATION_7: &str = include_str!("../migrations/0007_rescan_history.sql");
 const HEALTH_DIMENSIONS: [&str; 11] = [
     "health_persistence",
     "quarantine",
@@ -2847,6 +2848,7 @@ fn migrations() -> Migrations<'static> {
         M::up(MIGRATION_4),
         M::up(MIGRATION_5),
         M::up(MIGRATION_6),
+        M::up(MIGRATION_7),
     ])
 }
 
@@ -3380,7 +3382,10 @@ fn derive_session_tx(
             .unwrap_or("unknown"),
         account_id: payload.get("account_id").and_then(Value::as_str),
         branch: payload.get("branch").and_then(Value::as_str),
-        title: payload.get("title").and_then(Value::as_str),
+        title: payload
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|title| !is_placeholder_title(title)),
         priority: i64::from(observation.source.channel.priority()),
         captured: observation.source.captured_at.unix_timestamp(),
     };
@@ -3657,12 +3662,59 @@ fn known_native_message_id(
         .map_err(|error| sqlite_error("look up native message identity", &error))
 }
 
+/// Live hooks and plugins report a message without the native ID that its transcript
+/// or history import carries later (or earlier). The same text, in the same session,
+/// close in time, with exactly one side naming a native ID, is that one message.
+fn known_same_text_message_id(
+    transaction: &Transaction<'_>,
+    session_id: &SessionId,
+    observation: &RawObservation,
+) -> Result<Option<String>> {
+    let payload = &observation.payload;
+    let Some(text) = payload
+        .get("text")
+        .and_then(Value::as_str)
+        .or_else(|| payload.get("content").and_then(Value::as_str))
+    else {
+        return Ok(None);
+    };
+    let role = payload
+        .get("role")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    let native = payload.get("native_message_id").and_then(Value::as_str);
+    let created = payload_timestamp(payload, "message_created_at")
+        .unwrap_or_else(|| observation.observed_at.clone());
+    transaction
+        .query_row(
+            "SELECT message_id FROM messages
+             WHERE session_id=?1 AND text=?2
+               AND (role=?3 OR role='unknown' OR ?3='unknown')
+               AND (native_message_id IS NULL) <> (?4 IS NULL)
+               AND abs(created_at_epoch - ?5) <= 300
+             ORDER BY abs(created_at_epoch - ?5), message_id LIMIT 1",
+            params![
+                session_id.as_str(),
+                text,
+                role,
+                native,
+                created.unix_timestamp()
+            ],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|error| sqlite_error("look up same-text message identity", &error))
+}
+
 fn projected_message_id(
     transaction: &Transaction<'_>,
     observation: &RawObservation,
     session_id: &SessionId,
 ) -> Result<String> {
-    let known = known_native_message_id(transaction, session_id, &observation.payload)?;
+    let known = match known_native_message_id(transaction, session_id, &observation.payload)? {
+        Some(known) => Some(known),
+        None => known_same_text_message_id(transaction, session_id, observation)?,
+    };
     let payload = &observation.payload;
     Ok(known
         .as_deref()
@@ -3689,7 +3741,12 @@ fn derive_message_tx(
         .get("text")
         .and_then(Value::as_str)
         .or_else(|| observation.payload.get("content").and_then(Value::as_str));
-    if text.is_none() && !observation.kind.contains("message") {
+    // A text-less event projects only when it names a message to merge into;
+    // otherwise every streaming delta would become an empty message row.
+    let names_message = ["message_id", "native_message_id"]
+        .iter()
+        .any(|key| observation.payload.get(*key).is_some());
+    if text.is_none() && !(observation.kind.contains("message") && names_message) {
         return Ok(());
     }
     let message_id = projected_message_id(transaction, observation, session_id)?;
@@ -4608,8 +4665,9 @@ fn search_clause(query: &SearchQuery) -> (String, Vec<SqlValue>) {
         }
     }
     if let Some(project) = query.project.as_deref() {
-        sql.push_str(" AND (s.project_id=? OR p.name=? OR p.path=? OR EXISTS (SELECT 1 FROM message_fts WHERE session_id=s.session_id AND project=?))");
-        for _ in 0..4 {
+        // Matches the facet, which names a message's project like the session's.
+        sql.push_str(" AND (s.project_id=? OR p.name=? OR p.path=? OR EXISTS (SELECT 1 FROM message_fts f LEFT JOIN projects fp ON fp.project_id=f.project WHERE f.session_id=s.session_id AND (f.project=? OR fp.name=? OR fp.path=?)))");
+        for _ in 0..6 {
             values.push(SqlValue::Text(project.to_owned()));
         }
     }
@@ -4849,10 +4907,11 @@ fn search_facets(connection: &Connection) -> Result<SearchFacets> {
             Ok(())
         },
     )?;
-    // One pass over the message index instead of one scan per facet.
+    // One pass over the message index instead of one scan per facet. Some evidence
+    // names its project only by ID; show the project's name, as sessions do.
     collect(
         connection,
-        "SELECT DISTINCT project, branch, tool, skill, agent FROM message_fts",
+        "SELECT COALESCE(p.name, p.path, f.project), f.branch, f.tool, f.skill, f.agent FROM (SELECT DISTINCT project, branch, tool, skill, agent FROM message_fts) f LEFT JOIN projects p ON p.project_id=f.project",
         |row| {
             keep(&mut projects, row.get(0)?);
             keep(&mut branches, row.get(1)?);
@@ -6074,6 +6133,17 @@ fn candidate_wins(
         || (candidate_priority == current_priority
             && (candidate_captured > current_captured
                 || (candidate_captured == current_captured && candidate_id < current_id)))
+}
+
+/// `OpenCode` names every session "New session - <ISO time>" (or "Child session - ")
+/// until it generates a title. Treating the placeholder as no title lets the
+/// generated one fill the session instead of losing to a same-second tie.
+pub(crate) fn is_placeholder_title(title: &str) -> bool {
+    ["New session - ", "Child session - "].iter().any(|prefix| {
+        title
+            .strip_prefix(prefix)
+            .is_some_and(|rest| Timestamp::parse(rest).is_ok())
+    })
 }
 
 fn known_values_conflict<T: PartialEq>(current: Option<T>, candidate: Option<T>) -> bool {

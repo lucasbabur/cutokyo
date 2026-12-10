@@ -343,13 +343,17 @@ pub(crate) trait ResumeExecutor: Send + Sync {
     ) -> Result<cutokyo_core::app::TerminalLaunchReceipt, String>;
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct ProcessResumeExecutor;
+#[derive(Debug)]
+pub(crate) struct ProcessResumeExecutor {
+    data_dir: PathBuf,
+}
 
 impl ResumeExecutor for ProcessResumeExecutor {
     fn preview(&self, plan: &cutokyo_core::app::ResumePlan) -> Result<(), String> {
         let application = Application::new();
-        let receiver = application.native_hook_receiver().map_err(contract_error)?;
+        let receiver = application
+            .native_hook_receiver(stable_cli(&self.data_dir))
+            .map_err(contract_error)?;
         application
             .preview_terminal_resume(plan, &receiver)
             .map_err(contract_error)
@@ -360,7 +364,9 @@ impl ResumeExecutor for ProcessResumeExecutor {
         paths: &RuntimePaths,
     ) -> Result<cutokyo_core::app::TerminalLaunchReceipt, String> {
         let application = Application::new();
-        let receiver = application.native_hook_receiver().map_err(contract_error)?;
+        let receiver = application
+            .native_hook_receiver(stable_cli(&self.data_dir))
+            .map_err(contract_error)?;
         application
             .launch_terminal_resume(paths, plan, &receiver)
             .map_err(contract_error)
@@ -418,7 +424,8 @@ impl HistoryImportProgress {
             .map(|harness| harness.unsupported + harness.failed)
             .sum::<u64>();
         let mut parts = Vec::new();
-        if (self.running || !report.complete) && sources > 0 {
+        // A refresh starts on every window focus; only unread sources are news.
+        if !report.complete && sources > 0 {
             parts.push(format!(
                 "Importing past sessions from Claude Code, Codex and OpenCode: {} of {sources} sources read so far.",
                 sources.saturating_sub(pending)
@@ -435,7 +442,10 @@ impl HistoryImportProgress {
 
 impl DesktopService {
     pub(crate) fn open(paths: RuntimePaths) -> Result<Self, String> {
-        Self::open_with_executor(paths, Arc::new(ProcessResumeExecutor))
+        let executor = ProcessResumeExecutor {
+            data_dir: paths.data_dir.clone(),
+        };
+        Self::open_with_executor(paths, Arc::new(executor))
     }
 
     pub(crate) fn open_with_executor(
@@ -720,6 +730,21 @@ impl DesktopService {
     }
 
     pub(crate) fn onboarding_status(&self) -> Result<Value, String> {
+        // A dry-run install plan reports whether the harness config already holds
+        // verified Cutokyo capture; a harness that cannot be inspected is not ready.
+        let ready = [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode].map(|harness| {
+            self.capture_setup_spec(harness)
+                .ok()
+                .and_then(|spec| {
+                    self.application
+                        .preview_capture_setup(
+                            spec,
+                            cutokyo_core::app::CaptureSetupOperation::Install,
+                        )
+                        .ok()
+                })
+                .is_some_and(|plan| plan.preview.verified)
+        });
         let mut state = self.mutable()?;
         self.refresh_desktop_state(&mut state)?;
         // AppShell owns startup warnings; this route only explains stale preferences.
@@ -730,9 +755,12 @@ impl DesktopService {
         };
         let harnesses = [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode]
             .into_iter()
-            .map(|harness| {
+            .zip(ready)
+            .map(|(harness, ready)| {
                 let selected = state.persisted.selected_harnesses.contains(&harness);
-                harness_coverage(harness, selected)
+                let mut item = harness_coverage(harness, selected);
+                item["captureReady"] = json!(ready);
+                item
             })
             .collect::<Vec<_>>();
         Ok(json!({
@@ -754,7 +782,7 @@ impl DesktopService {
             harness,
             receiver: self
                 .application
-                .native_hook_receiver()
+                .native_hook_receiver(stable_cli(&self.root))
                 .map_err(contract_error)?,
             native_executable: self
                 .application
@@ -891,9 +919,7 @@ impl DesktopService {
             })?)?;
         let results = &page.sessions;
         let sessions = self.session_values(results)?;
-        let mut notices = vec![
-            "Price and quota collections are empty because the current store exposes only keyed lookups; Cutokyo does not infer authoritative values.".to_owned(),
-        ];
+        let mut notices = Vec::new();
         if page.has_more {
             notices.push(format!(
                 "Overview totals cover the latest {} of {} stored sessions. Sessions search can reach all retained history.",
@@ -918,7 +944,7 @@ impl DesktopService {
             );
         }
         Ok(json!({
-            "meta": route_meta("partial", &notices)?,
+            "meta": route_meta(if notices.is_empty() { "complete" } else { "partial" }, &notices)?,
             "sessions": sessions,
             "quotas": [],
             "contextBreakdown": Value::Null,
@@ -1561,7 +1587,7 @@ impl DesktopService {
         let enabled = self
             .shared_settings()
             .is_ok_and(|settings| settings.search_mcp_enabled);
-        let cli = search_cli(&self.root);
+        let cli = stable_cli(&self.root);
         let notices = match cli {
             Some(cli) => {
                 let command = [
@@ -2416,10 +2442,9 @@ fn write_private_json(path: &Path, value: &impl Serialize) -> Result<(), String>
     Ok(())
 }
 
-/// The `cutokyo` command bundled beside the desktop executable. An `AppImage`
-/// runs from a mount that disappears when the app exits, so there the command
-/// is first copied to a stable path under the data directory.
-fn search_cli(data_dir: &Path) -> Option<PathBuf> {
+/// The bundled `cutokyo` command, as agents should run it (see
+/// [`cutokyo_core::executables::stable_cli`]).
+fn stable_cli(data_dir: &Path) -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "cutokyo.exe"
     } else {
@@ -2429,38 +2454,7 @@ fn search_cli(data_dir: &Path) -> Option<PathBuf> {
     if !bundled.is_file() {
         return None;
     }
-    let mounted = std::env::var_os("APPIMAGE").is_some()
-        && std::env::var_os("APPDIR").is_some_and(|appdir| bundled.starts_with(appdir));
-    if mounted {
-        refresh_stable_copy(&bundled, &data_dir.join("bin").join(name)).ok()
-    } else {
-        Some(bundled)
-    }
-}
-
-/// Copies `source` to `destination` atomically unless it is already identical.
-fn refresh_stable_copy(source: &Path, destination: &Path) -> std::io::Result<PathBuf> {
-    let bytes = fs::read(source)?;
-    if fs::read(destination).is_ok_and(|existing| existing == bytes) {
-        return Ok(destination.to_path_buf());
-    }
-    let parent = destination
-        .parent()
-        .ok_or_else(|| std::io::Error::other("destination has no parent"))?;
-    fs::create_dir_all(parent)?;
-    let temporary = parent.join(format!(".cutokyo-cli.{}.tmp", Uuid::new_v4()));
-    let result = fs::write(&temporary, &bytes).and_then(|()| {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(&temporary, fs::Permissions::from_mode(0o755))?;
-        }
-        fs::rename(&temporary, destination)
-    });
-    if result.is_err() {
-        let _ignored = fs::remove_file(&temporary);
-    }
-    result.map(|()| destination.to_path_buf())
+    cutokyo_core::executables::stable_cli(&bundled, data_dir).ok()
 }
 
 fn create_private_directory(path: &Path) -> Result<(), String> {
@@ -3330,37 +3324,6 @@ mod tests {
             let notice = notice.ok_or("missing search notice")?;
             assert!(notice.contains("not found next to the app"), "{notice}");
         }
-        Ok(())
-    }
-
-    #[test]
-    fn stable_cli_copy_refreshes_only_when_the_bundle_changes()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let directory = tempfile::tempdir()?;
-        let source = directory.path().join("mount/cutokyo");
-        let destination = directory.path().join("data/bin/cutokyo");
-        fs::create_dir_all(source.parent().ok_or("parent")?)?;
-        fs::write(&source, b"v1")?;
-        assert_eq!(refresh_stable_copy(&source, &destination)?, destination);
-        assert_eq!(fs::read(&destination)?, b"v1");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            assert_eq!(
-                fs::metadata(&destination)?.permissions().mode() & 0o777,
-                0o755
-            );
-        }
-        let unchanged = fs::metadata(&destination)?.modified()?;
-        refresh_stable_copy(&source, &destination)?;
-        assert_eq!(fs::metadata(&destination)?.modified()?, unchanged);
-        fs::write(&source, b"v2")?;
-        refresh_stable_copy(&source, &destination)?;
-        assert_eq!(fs::read(&destination)?, b"v2");
-        assert_eq!(
-            fs::read_dir(destination.parent().ok_or("parent")?)?.count(),
-            1
-        );
         Ok(())
     }
 

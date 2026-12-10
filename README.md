@@ -164,8 +164,8 @@ cutokyo capture-setup --harness claude_code --dry-run
 cutokyo capture-setup --harness claude_code
 ```
 
-`cutokyo uninstall` is repeatable and keeps your history and your own
-configuration.
+`cutokyo uninstall` removes Cutokyo's hooks, OpenCode plugin and MCP entry from
+your agents. It is repeatable and keeps your history and your own configuration.
 
 ## The CLI
 

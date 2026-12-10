@@ -1,6 +1,6 @@
 //! `OpenCode` history from its own SQLite database (`opencode.db`).
 //!
-//! Built from a locally observed 1.18.28 database. Sessions, messages and parts are
+//! Built from locally observed 1.18.28 and 1.19.6 databases. Sessions, messages and parts are
 //! plain tables whose `data` column holds JSON. The event-sourced `session_message`
 //! table is empty in every observed database and is not read; its row count is
 //! reported as a coverage gap instead. Only text and tool parts and `step-finish`
@@ -19,9 +19,9 @@ use super::{
 };
 
 /// Parser identity stored on every observation produced here.
-pub const PARSER_VERSION: &str = "history-import-opencode-v3";
+pub const PARSER_VERSION: &str = "history-import-opencode-v4";
 /// `OpenCode` `major.minor` families whose database was observed locally.
-pub const OBSERVED_FAMILIES: [&str; 1] = ["1.18"];
+pub const OBSERVED_FAMILIES: [&str; 2] = ["1.18", "1.19"];
 /// Parts consumed by one scan, bounding transaction size.
 pub const PART_BATCH: usize = 400;
 
@@ -177,6 +177,15 @@ impl Reader<'_> {
         payload.insert(
             "tool_state".into(),
             match state.get("status").and_then(Value::as_str).unwrap_or("") {
+                // A shell command that ran but exited non-zero still reports `completed`.
+                "completed"
+                    if state
+                        .pointer("/metadata/exit")
+                        .and_then(Value::as_i64)
+                        .is_some_and(|code| code != 0) =>
+                {
+                    "failed"
+                }
                 "completed" => "succeeded",
                 "error" => "failed",
                 "running" | "pending" => "running",
@@ -315,6 +324,9 @@ pub fn scan(
         match part.data.get("type").and_then(Value::as_str) {
             Some("text") if role == "user" || role == "assistant" => {
                 text_parts += u64::from(reader.text(part, role, message, &at)?);
+                if role == "user" {
+                    remember_first_prompt(&mut meta, part);
+                }
             }
             Some("tool") if full => reader.tool(part, &at)?,
             Some("step-finish") if full => reader.usage(part, message, &at)?,
@@ -323,22 +335,22 @@ pub fn scan(
     }
     meta.insert("part_time".into(), after.0.into());
     meta.insert("part_id".into(), after.1.into());
-    let title_changed = meta.get("title").and_then(Value::as_str) != Some(session.title.as_str());
+    let title = session_title(session, &meta);
+    let title_changed = meta.get("title").and_then(Value::as_str) != Some(title.as_str());
     if !batch.parts.is_empty() || first || title_changed {
         let mut payload = reader.base();
-        let title = session.title.trim();
         if !title.is_empty() {
-            payload.insert("title".into(), cap_text(title, 200).0.into());
+            payload.insert("title".into(), cap_text(&title, 200).0.into());
         }
         payload.insert("session_ended_at".into(), updated.as_str().into());
         payload.insert("session_state".into(), "unknown".into());
         reader.push(
             "opencode.history.session",
-            &format!("session:{}:{}", session.time_updated, session.title),
+            &format!("session:{}:{title}", session.time_updated),
             &updated,
             payload,
         )?;
-        meta.insert("title".into(), session.title.clone().into());
+        meta.insert("title".into(), title.into());
     }
     let coverage = coverage_of(full, batch);
     let mut observations = reader.out;
@@ -370,13 +382,43 @@ pub fn scan(
     })
 }
 
+/// Keeps the first real user prompt, which names a session `OpenCode` never titled.
+fn remember_first_prompt(meta: &mut Map<String, Value>, part: &PartInput) {
+    if meta.contains_key("first_prompt")
+        || part.data.get("synthetic").and_then(Value::as_bool) == Some(true)
+    {
+        return;
+    }
+    if let Some(text) = part
+        .data
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        meta.insert("first_prompt".into(), cap_text(text, 200).0.into());
+    }
+}
+
+/// Like Claude and Codex, an untitled session is named by its first prompt.
+fn session_title(session: &SessionInput, meta: &Map<String, Value>) -> String {
+    if crate::store::is_placeholder_title(&session.title) {
+        meta.get("first_prompt")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    } else {
+        session.title.trim().to_owned()
+    }
+}
+
 fn coverage_of(full: bool, batch: &Batch<'_>) -> Coverage {
     let mut gaps = vec![
         "Only text and tool parts and step usage are projected; reasoning parts and reasoning tokens (not part of output) are not copied".to_owned(),
     ];
     if !full {
         gaps.push(
-            "OpenCode version is outside the observed 1.18 family; only message text was projected"
+            "OpenCode version is outside the observed 1.18-1.19 families; only message text was projected"
                 .to_owned(),
         );
     }

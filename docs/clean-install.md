@@ -131,9 +131,11 @@ cutokyo uninstall --json
 ```
 
 Uninstall is repeatable. Missing or already-removed owned setup state is a
-successful no-op. It removes only identifiable Cutokyo-owned setup metadata and
-must preserve the configuration file, database/history, neighboring user-owned
-entries, and unrelated harness configuration. A never-activated install must be
+successful no-op. It removes each harness's Cutokyo capture integration (Claude
+Code and Codex hooks, the OpenCode plugin), the `cutokyo-search` MCP entry, and
+Cutokyo-owned setup metadata, so nothing is left calling the removed executable.
+It must preserve the configuration file, database/history, neighboring
+user-owned entries, and unrelated harness configuration. A never-activated install must be
 removable without inventing recovery state.
 
 Delete retained history or the config/data roots only as a separate deliberate

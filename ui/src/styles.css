@@ -680,6 +680,10 @@
     box-shadow: var(--shadow-lg);
   }
 
+  .toast > * {
+    margin: 0;
+  }
+
   .data-control-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1662,6 +1666,16 @@
     gap: 8px;
     border-top: 1px solid var(--border);
     padding: 10px;
+  }
+
+  /* WebKit sizes a select to its longest option; keep each inside its column. */
+  .advanced-filters__grid label,
+  .advanced-filters__grid select {
+    min-width: 0;
+  }
+
+  .advanced-filters__grid select {
+    width: 100%;
   }
 
   .results-heading {
@@ -2935,6 +2949,9 @@
   .doctor-list strong,
   .doctor-list span {
     display: block;
+  }
+
+  .doctor-list strong {
     text-transform: capitalize;
   }
 

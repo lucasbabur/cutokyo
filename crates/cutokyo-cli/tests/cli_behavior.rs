@@ -16,19 +16,9 @@ fn binary() -> &'static str {
     env!("CARGO_BIN_EXE_cutokyo")
 }
 
-fn invoke(root: &Path, arguments: &[&str]) -> Result<Output, Box<dyn std::error::Error>> {
-    let config = root.join("config/config.toml");
-    let data = root.join("data");
-    Ok(Command::new(binary())
-        .arg("--config-file")
-        .arg(config)
-        .arg("--data-dir")
-        .arg(data)
-        .args(arguments)
-        .output()?)
-}
-
-fn inventory_command(root: &Path) -> Command {
+/// Every invocation gets its own fake home: setup, MCP and uninstall commands
+/// write native agent configuration and must never reach the real one.
+fn sandboxed_command(root: &Path) -> Command {
     let home = root.join("home");
     let mut command = Command::new(binary());
     command
@@ -43,8 +33,18 @@ fn inventory_command(root: &Path) -> Command {
         .arg("--config-file")
         .arg(root.join("config/config.toml"))
         .arg("--data-dir")
-        .arg(root.join("data"))
-        .args(["--json", "inventory"]);
+        .arg(root.join("data"));
+    command
+}
+
+fn invoke(root: &Path, arguments: &[&str]) -> Result<Output, Box<dyn std::error::Error>> {
+    fs::create_dir_all(root.join("home"))?;
+    Ok(sandboxed_command(root).args(arguments).output()?)
+}
+
+fn inventory_command(root: &Path) -> Command {
+    let mut command = sandboxed_command(root);
+    command.args(["--json", "inventory"]);
     command
 }
 fn invoke_native_inventory(
@@ -1443,6 +1443,60 @@ fn uninstall_is_repeatable_and_preserves_history_and_config()
     assert!(second.status.success());
     assert!(config.is_file());
     assert!(database.is_file());
+    Ok(())
+}
+
+#[test]
+fn mcp_toggle_and_uninstall_manage_the_agent_registrations()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let home = directory.path().join("home");
+    fs::create_dir_all(home.join(".claude"))?;
+    let claude = home.join(".claude.json");
+    fs::write(&claude, r#"{"mcpServers":{"notes":{"command":"n"}}}"#)?;
+    let servers = || -> Result<Value, Box<dyn std::error::Error>> {
+        Ok(serde_json::from_slice::<Value>(&fs::read(&claude)?)?["mcpServers"].clone())
+    };
+    assert!(
+        invoke(directory.path(), &["setup", "--json"])?
+            .status
+            .success()
+    );
+
+    let enabled = decode(&invoke(directory.path(), &["mcp", "enable", "--json"])?)?;
+    assert_eq!(enabled["data"]["notices"], json!([]));
+    let registered = servers()?;
+    assert_eq!(
+        registered["cutokyo-search"]["args"]
+            .as_array()
+            .map(Vec::len),
+        Some(6)
+    );
+    assert_eq!(registered["notes"]["command"], "n");
+    // Agents run the stable copy the desktop app registers too, not this test binary.
+    #[cfg(unix)]
+    {
+        let data_dir = registered["cutokyo-search"]["args"][1]
+            .as_str()
+            .ok_or("data dir")?;
+        assert_eq!(
+            registered["cutokyo-search"]["command"].as_str(),
+            std::path::Path::new(data_dir).join("bin/cutokyo").to_str()
+        );
+    }
+
+    let removed = decode(&invoke(directory.path(), &["uninstall", "--json"])?)?;
+    assert_eq!(removed["ok"], true);
+    let again = decode(&invoke(directory.path(), &["uninstall", "--json"])?)?;
+    for outcome in again["data"]["capture"]
+        .as_object()
+        .into_iter()
+        .flat_map(|map| map.values())
+    {
+        assert_ne!(outcome, "removed");
+    }
+    assert!(servers()?.get("cutokyo-search").is_none());
+    assert_eq!(servers()?["notes"]["command"], "n");
     Ok(())
 }
 

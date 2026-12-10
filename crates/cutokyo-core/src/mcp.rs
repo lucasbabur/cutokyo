@@ -27,7 +27,8 @@ use rmcp::{
     },
     model::{
         CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
-        ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+        JsonObject, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
+        Tool,
     },
     service::RequestContext,
     tool, tool_handler, tool_router,
@@ -1103,10 +1104,52 @@ impl ServerHandler for CutokyoMcpServer {
         tokio::task::yield_now().await;
         // Clients on the 2026-07-28 schema (Claude Code 2.1.295) reject a list
         // without cache hints; local history is never shared or reused stale.
-        Ok(ListToolsResult::with_all_items(self.tool_router.list_all())
+        let tools = self
+            .tool_router
+            .list_all()
+            .into_iter()
+            .map(portable_tool)
+            .collect();
+        Ok(ListToolsResult::with_all_items(tools)
             .with_ttl_ms(0)
             .with_cache_scope(CacheScope::Private))
     }
+}
+
+/// schemars marks Rust numbers with formats such as `uint64` and `double`, which
+/// are not JSON Schema formats; `OpenCode` warns about each one on every run.
+fn portable_tool(mut tool: Tool) -> Tool {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(object) => {
+                if object
+                    .get("format")
+                    .and_then(Value::as_str)
+                    .is_some_and(|format| {
+                        format.starts_with("int")
+                            || format.starts_with("uint")
+                            || matches!(format, "float" | "double")
+                    })
+                {
+                    object.remove("format");
+                }
+                object.values_mut().for_each(strip);
+            }
+            Value::Array(items) => items.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    fn portable(schema: &Arc<JsonObject>) -> Arc<JsonObject> {
+        let mut value = Value::Object(schema.as_ref().clone());
+        strip(&mut value);
+        match value {
+            Value::Object(object) => Arc::new(object),
+            _ => Arc::clone(schema),
+        }
+    }
+    tool.input_schema = portable(&tool.input_schema);
+    tool.output_schema = tool.output_schema.as_ref().map(portable);
+    tool
 }
 
 fn mcp_error(error: ContractError) -> McpError {
