@@ -311,6 +311,12 @@ async fn mcp_own_server_lists_only_read_only_tools_and_serves_read_port() -> Tes
     expected_names.sort_unstable();
     assert_eq!(names, expected_names);
     for tool in &tools {
+        let schemas = serde_json::to_string(&(&tool.input_schema, &tool.output_schema))?;
+        assert!(
+            !schemas.contains("\"format\":\"uint") && !schemas.contains("\"format\":\"int"),
+            "{} keeps a non-standard number format",
+            tool.name
+        );
         let annotations = tool
             .annotations
             .as_ref()
