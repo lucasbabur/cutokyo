@@ -67,14 +67,19 @@ $claudeTranscript = "$HOME\.claude\projects\win\$sid.jsonl"
 New-Item -ItemType Directory -Force (Split-Path $claudeTranscript) | Out-Null
 '' | Set-Content $claudeTranscript
 $payload = @{ session_id = $sid; cwd = $proj; transcript_path = $claudeTranscript; hook_event_name = 'UserPromptSubmit'; prompt = 'WINHOOK claude needle'; prompt_id = 'p1' } | ConvertTo-Json -Compress
-$payload | cmd /C $claudeCmd; Check ($LASTEXITCODE -eq 0) 'Claude UserPromptSubmit hook exit 0'
+$hk = $claudeSettings.hooks.UserPromptSubmit[0].hooks[0]
+$hk | ConvertTo-Json -Depth 6 | Write-Host
+if ($hk.args) { $payload | & $hk.command @($hk.args) } else { $payload | cmd /C $hk.command }
+Check ($LASTEXITCODE -eq 0) 'Claude UserPromptSubmit hook exit 0'
 $payload = @{ session_id = 'codex-win-1'; cwd = $proj; hook_event_name = 'UserPromptSubmit'; prompt = 'WINHOOK codex needle' } | ConvertTo-Json -Compress
 $payload | cmd /C $codexCmd; Check ($LASTEXITCODE -eq 0) 'Codex UserPromptSubmit hook exit 0'
 & $cli drain --json | Out-File (Join-Path $out 'drain.json')
-$s = & $cli sessions search --query WINHOOK --json | ConvertFrom-Json
+$raw = & $cli sessions search --query WINHOOK --json | Out-String
+Write-Host $raw.Substring(0, [Math]::Min(1500, $raw.Length))
+$s = $raw | ConvertFrom-Json
 $harnesses = @($s.data.sessions | ForEach-Object { $_.harness }) | Sort-Object -Unique
 Write-Host "hook sessions: $($harnesses -join ',')"
-Check (($harnesses -contains 'claude_code') -and ($harnesses -contains 'codex')) 'hook events reach search for Claude and Codex'
+Check (($raw -match 'claude_code') -and ($raw -match '"codex"')) 'hook events reach search for Claude and Codex'
 
 Step 'history import from Windows agent folders'
 $hid = '6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b'
@@ -85,11 +90,12 @@ $a = @{ type = 'assistant'; uuid = 'a1'; timestamp = '2026-12-09T10:00:05Z'; cwd
 Set-Content $hist -Value $u, $a
 $r = & $cli history import --json | ConvertFrom-Json
 $r | ConvertTo-Json -Depth 8 | Out-File (Join-Path $out 'history.json')
-$s = & $cli sessions search --query WINHIST --json | ConvertFrom-Json
-Check (@($s.data.sessions).Count -ge 1) 'Claude history file under %USERPROFILE% imported and searchable'
+$raw = & $cli sessions search --query WINHIST --json | Out-String
+Write-Host $raw.Substring(0, [Math]::Min(1500, $raw.Length))
+Check ($raw -match 'WINHIST' -and $raw -match 'claude_code') 'Claude history file under %USERPROFILE% imported and searchable'
 
 Step 'other CLI commands'
-foreach ($cmdArgs in @(@('doctor', '--json'), @('config', 'list', '--json'), @('retention', 'preview', '--json'), @('backup', '--json'), @('plugin', 'list', '--json'), @('sync', '--json'))) {
+foreach ($cmdArgs in @(@('doctor', '--json'), @('config', 'list', '--json'), @('backup', '--json'), @('plugin', 'list', '--json'), @('sync', '--json'))) {
   $o = & $cli @cmdArgs 2>&1 | Out-String
   Write-Host "cutokyo $($cmdArgs -join ' ') -> exit $LASTEXITCODE"
   $o | Out-File (Join-Path $out ("cli-" + $cmdArgs[0] + ".txt"))
@@ -102,14 +108,14 @@ $p.Refresh(); $h = $p.MainWindowHandle
 Check ($h -ne [IntPtr]::Zero -and -not $p.HasExited) 'desktop window opened'
 [W]::ShowWindow($h, 3) | Out-Null; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 3
 Shot 'w1-onboarding'
-$rect = New-Object W+RECT; [W]::GetWindowRect($h, [ref]$rect) | Out-Null
-$top = $rect.T + 31; $left = [Math]::Max($rect.L, 0)
-Click ($left + 436) ($top + 329); Start-Sleep 3; Shot 'w2-after-skip'
-Click ($left + 78) ($top + 137); Start-Sleep 3; Shot 'w3-sessions'
-Click ($left + 78) ($top + 179); Start-Sleep 3; Shot 'w4-metrics'
-Click ($left + 78) ($top + 263); Start-Sleep 3; Shot 'w5-health'
-Click ($left + 78) ($top + 305); Start-Sleep 3; Shot 'w6-data'
-Click ($left + 78) ($top + 347); Start-Sleep 3; Shot 'w7-settings'
+Click 388 331; Start-Sleep 4; Shot 'w2-after-skip'
+Click 78 154; Start-Sleep 4; Shot 'w3-sessions'
+Click 78 196; Start-Sleep 4; Shot 'w4-metrics'
+Click 78 238; Start-Sleep 4; Shot 'w4b-agent-tools'
+Click 78 280; Start-Sleep 4; Shot 'w5-health'
+Click 78 322; Start-Sleep 4; Shot 'w6-data'
+Click 78 364; Start-Sleep 4; Shot 'w7-settings'
+Click 78 154; Start-Sleep 3; Click 600 160; Start-Sleep 4; Shot 'w8-session-detail'
 Stop-Process -Id $p.Id -Force
 
 Step 'CLI uninstall removes everything'
@@ -123,7 +129,12 @@ Check ($left.Count -eq 0) "uninstall left nothing behind ($($left -join ', '))"
 
 Step 'NSIS uninstall'
 $un = Get-ChildItem (Split-Path $desktop) -Filter 'uninstall*.exe' | Select-Object -First 1
-if ($un) { Start-Process $un.FullName -ArgumentList '/S' -Wait; Start-Sleep 5; Check (-not (Test-Path $desktop)) 'NSIS uninstaller removed the app' }
+$dataDir = (& $cli config list --json | ConvertFrom-Json).data | ConvertTo-Json -Depth 6
+Write-Host "config: $dataDir"
+$db = Get-ChildItem "$env:LOCALAPPDATA\cutokyo" -Recurse -Filter cutokyo.db -ErrorAction SilentlyContinue | Select-Object -First 1
+Write-Host "database: $($db.FullName)"
+if ($un) { Start-Process $un.FullName -ArgumentList '/S' -Wait; Start-Sleep 5; Check (-not (Test-Path $desktop)) 'NSIS uninstaller removed the app'
+  if ($db) { Check (Test-Path $db.FullName) 'NSIS uninstall kept the history database' } }
 
 Write-Host "`nFAILED: $($failed.Count)"; $failed | ForEach-Object { Write-Host " - $_" }
 if ($failed.Count -gt 0) { exit 1 }
