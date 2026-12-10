@@ -3692,7 +3692,7 @@ fn known_same_text_message_id(
                AND (role=?3 OR role='unknown' OR ?3='unknown')
                AND (native_message_id IS NULL) <> (?4 IS NULL)
                AND abs(created_at_epoch - ?5) <= 300
-             ORDER BY message_id LIMIT 1",
+             ORDER BY abs(created_at_epoch - ?5), message_id LIMIT 1",
             params![
                 session_id.as_str(),
                 text,
@@ -4665,8 +4665,9 @@ fn search_clause(query: &SearchQuery) -> (String, Vec<SqlValue>) {
         }
     }
     if let Some(project) = query.project.as_deref() {
-        sql.push_str(" AND (s.project_id=? OR p.name=? OR p.path=? OR EXISTS (SELECT 1 FROM message_fts WHERE session_id=s.session_id AND project=?))");
-        for _ in 0..4 {
+        // Matches the facet, which names a message's project like the session's.
+        sql.push_str(" AND (s.project_id=? OR p.name=? OR p.path=? OR EXISTS (SELECT 1 FROM message_fts f LEFT JOIN projects fp ON fp.project_id=f.project WHERE f.session_id=s.session_id AND (f.project=? OR fp.name=? OR fp.path=?)))");
+        for _ in 0..6 {
             values.push(SqlValue::Text(project.to_owned()));
         }
     }

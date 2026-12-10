@@ -1473,6 +1473,17 @@ fn mcp_toggle_and_uninstall_manage_the_agent_registrations()
         Some(6)
     );
     assert_eq!(registered["notes"]["command"], "n");
+    // Agents run the stable copy the desktop app registers too, not this test binary.
+    #[cfg(unix)]
+    {
+        let data_dir = registered["cutokyo-search"]["args"][1]
+            .as_str()
+            .ok_or("data dir")?;
+        assert_eq!(
+            registered["cutokyo-search"]["command"].as_str(),
+            std::path::Path::new(data_dir).join("bin/cutokyo").to_str()
+        );
+    }
 
     let removed = decode(&invoke(directory.path(), &["uninstall", "--json"])?)?;
     assert_eq!(removed["ok"], true);

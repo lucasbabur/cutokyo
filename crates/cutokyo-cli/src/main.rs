@@ -739,13 +739,7 @@ fn sessions(
             let queries = app.open_read_only(&paths.database_file)?;
             let plan = queries.resume_plan(&session_id)?;
             let launch = if execute {
-                let receiver = std::env::current_exe().map_err(|_| {
-                    ContractError::new(
-                        ErrorCode::CapabilityUnavailable,
-                        "Cutokyo CLI path is unavailable",
-                    )
-                })?;
-                Some(app.launch_terminal_resume(paths, &plan, &receiver)?)
+                Some(app.launch_terminal_resume(paths, &plan, &cli_path(paths)?)?)
             } else {
                 None
             };
@@ -1155,7 +1149,7 @@ fn capture_spec(
     Ok(cutokyo_core::app::CaptureSetupSpec {
         roots: inventory_roots()?,
         paths: paths.clone(),
-        receiver: cli_path()?,
+        receiver: cli_path(paths)?,
         native_executable: app.capture_harness_executable(harness)?,
         version: app.capture_harness_version(harness)?,
         harness,
@@ -1167,13 +1161,18 @@ fn inventory_roots() -> Result<cutokyo_core::app::InventoryRoots, ContractError>
         .map_err(|message| ContractError::new(ErrorCode::CapabilityUnavailable, message))
 }
 
-fn cli_path() -> Result<PathBuf, ContractError> {
-    std::env::current_exe().map_err(|_| {
+/// The command agents run, the same path the desktop app registers.
+fn cli_path(paths: &RuntimePaths) -> Result<PathBuf, ContractError> {
+    let executable = std::env::current_exe().map_err(|_| {
         ContractError::new(
             ErrorCode::CapabilityUnavailable,
             "Cutokyo CLI path is unavailable",
         )
-    })
+    })?;
+    Ok(cutokyo_core::executables::stable_cli(
+        &executable,
+        &paths.data_dir,
+    ))
 }
 
 /// Registers Cutokyo search in every detected agent when enabled and removes
@@ -1184,7 +1183,7 @@ fn reconcile_search_mcp(
     enabled: bool,
 ) -> Result<Vec<String>, ContractError> {
     let command = [
-        cli_path()?.into_os_string(),
+        cli_path(paths)?.into_os_string(),
         "--data-dir".into(),
         paths.data_dir.clone().into_os_string(),
         "--config-file".into(),

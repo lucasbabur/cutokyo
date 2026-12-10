@@ -2442,13 +2442,8 @@ fn write_private_json(path: &Path, value: &impl Serialize) -> Result<(), String>
     Ok(())
 }
 
-/// The `cutokyo` command that agent hooks and the search MCP entry run. Agents
-/// keep this path after the app exits, but the bundle path is not stable on
-/// Linux and macOS: an `AppImage` runs from a temporary mount, and macOS runs an
-/// unsigned download from a random App Translocation path or wherever the user
-/// later moves it. There the bundled command is copied to `<data dir>/bin` on
-/// every launch. Windows installs to a fixed per-user path and keeps the
-/// bundled command, which a running hook would lock against replacement anyway.
+/// The bundled `cutokyo` command, as agents should run it (see
+/// [`cutokyo_core::executables::stable_cli`]).
 fn stable_cli(data_dir: &Path) -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "cutokyo.exe"
@@ -2456,39 +2451,9 @@ fn stable_cli(data_dir: &Path) -> Option<PathBuf> {
         "cutokyo"
     };
     let bundled = std::env::current_exe().ok()?.parent()?.join(name);
-    if !bundled.is_file() {
-        return None;
-    }
-    if cfg!(windows) {
-        Some(bundled)
-    } else {
-        refresh_stable_copy(&bundled, &data_dir.join("bin").join(name)).ok()
-    }
-}
-
-/// Copies `source` to `destination` atomically unless it is already identical.
-fn refresh_stable_copy(source: &Path, destination: &Path) -> std::io::Result<PathBuf> {
-    let bytes = fs::read(source)?;
-    if fs::read(destination).is_ok_and(|existing| existing == bytes) {
-        return Ok(destination.to_path_buf());
-    }
-    let parent = destination
-        .parent()
-        .ok_or_else(|| std::io::Error::other("destination has no parent"))?;
-    fs::create_dir_all(parent)?;
-    let temporary = parent.join(format!(".cutokyo-cli.{}.tmp", Uuid::new_v4()));
-    let result = fs::write(&temporary, &bytes).and_then(|()| {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(&temporary, fs::Permissions::from_mode(0o755))?;
-        }
-        fs::rename(&temporary, destination)
-    });
-    if result.is_err() {
-        let _ignored = fs::remove_file(&temporary);
-    }
-    result.map(|()| destination.to_path_buf())
+    bundled
+        .is_file()
+        .then(|| cutokyo_core::executables::stable_cli(&bundled, data_dir))
 }
 
 fn create_private_directory(path: &Path) -> Result<(), String> {
@@ -3358,37 +3323,6 @@ mod tests {
             let notice = notice.ok_or("missing search notice")?;
             assert!(notice.contains("not found next to the app"), "{notice}");
         }
-        Ok(())
-    }
-
-    #[test]
-    fn stable_cli_copy_refreshes_only_when_the_bundle_changes()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let directory = tempfile::tempdir()?;
-        let source = directory.path().join("mount/cutokyo");
-        let destination = directory.path().join("data/bin/cutokyo");
-        fs::create_dir_all(source.parent().ok_or("parent")?)?;
-        fs::write(&source, b"v1")?;
-        assert_eq!(refresh_stable_copy(&source, &destination)?, destination);
-        assert_eq!(fs::read(&destination)?, b"v1");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            assert_eq!(
-                fs::metadata(&destination)?.permissions().mode() & 0o777,
-                0o755
-            );
-        }
-        let unchanged = fs::metadata(&destination)?.modified()?;
-        refresh_stable_copy(&source, &destination)?;
-        assert_eq!(fs::metadata(&destination)?.modified()?, unchanged);
-        fs::write(&source, b"v2")?;
-        refresh_stable_copy(&source, &destination)?;
-        assert_eq!(fs::read(&destination)?, b"v2");
-        assert_eq!(
-            fs::read_dir(destination.parent().ok_or("parent")?)?.count(),
-            1
-        );
         Ok(())
     }
 
