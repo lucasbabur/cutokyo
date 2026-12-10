@@ -295,7 +295,11 @@ export function SettingsPage({
           ) : null}
         </div>
       )}
-      {message === null ? null : <SuccessMessage>{message}</SuccessMessage>}
+      {message === null ? null : (
+        <div className="toast">
+          <SuccessMessage>{message}</SuccessMessage>
+        </div>
+      )}
 
       <div className="settings-sections">
         <section
