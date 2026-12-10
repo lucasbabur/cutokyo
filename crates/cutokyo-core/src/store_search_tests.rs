@@ -455,6 +455,15 @@ fn search_facets_include_alternate_observations_and_path_only_projects() -> Test
     for value in ["oldbranch", "newbranch"] {
         assert!(page.facets.branches.contains(&value.to_owned()));
     }
+    // Evidence that names its project only by ID still lists the readable project.
+    assert!(
+        page.facets
+            .projects
+            .iter()
+            .all(|project| !project.starts_with("project:")),
+        "{:?}",
+        page.facets.projects
+    );
     Ok(())
 }
 
@@ -595,5 +604,34 @@ fn a_live_message_and_its_native_copy_project_one_message() -> TestResult {
         |row| row.get(0),
     )?;
     assert_eq!(merged, 0);
+    Ok(())
+}
+
+#[test]
+fn a_generated_title_replaces_the_opencode_placeholder() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store = WriterStore::open(
+        root.path().join("history.db"),
+        LockOwner::current("search-title", None)?,
+    )?;
+    add(
+        &store,
+        "b-created",
+        "session:titled",
+        json!({"title":"New session - 2026-10-04T12:00:00.000Z","text":"needle"}),
+    )?;
+    // Same capture second and a later observation ID: it loses the session tie.
+    add(
+        &store,
+        "c-updated",
+        "session:titled",
+        json!({"title":"Fix the flaky build"}),
+    )?;
+    let page = store.search_page(&query("needle"))?;
+    assert_eq!(
+        page.sessions[0].title.as_deref(),
+        Some("Fix the flaky build")
+    );
+    assert!(!is_placeholder_title("New session - tomorrow"));
     Ok(())
 }

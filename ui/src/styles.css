@@ -1668,6 +1668,16 @@
     padding: 10px;
   }
 
+  /* WebKit sizes a select to its longest option; keep each inside its column. */
+  .advanced-filters__grid label,
+  .advanced-filters__grid select {
+    min-width: 0;
+  }
+
+  .advanced-filters__grid select {
+    width: 100%;
+  }
+
   .results-heading {
     display: flex;
     align-items: center;

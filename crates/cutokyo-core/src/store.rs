@@ -3382,7 +3382,10 @@ fn derive_session_tx(
             .unwrap_or("unknown"),
         account_id: payload.get("account_id").and_then(Value::as_str),
         branch: payload.get("branch").and_then(Value::as_str),
-        title: payload.get("title").and_then(Value::as_str),
+        title: payload
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|title| !is_placeholder_title(title)),
         priority: i64::from(observation.source.channel.priority()),
         captured: observation.source.captured_at.unix_timestamp(),
     };
@@ -4903,10 +4906,11 @@ fn search_facets(connection: &Connection) -> Result<SearchFacets> {
             Ok(())
         },
     )?;
-    // One pass over the message index instead of one scan per facet.
+    // One pass over the message index instead of one scan per facet. Some evidence
+    // names its project only by ID; show the project's name, as sessions do.
     collect(
         connection,
-        "SELECT DISTINCT project, branch, tool, skill, agent FROM message_fts",
+        "SELECT COALESCE(p.name, p.path, f.project), f.branch, f.tool, f.skill, f.agent FROM (SELECT DISTINCT project, branch, tool, skill, agent FROM message_fts) f LEFT JOIN projects p ON p.project_id=f.project",
         |row| {
             keep(&mut projects, row.get(0)?);
             keep(&mut branches, row.get(1)?);
@@ -6128,6 +6132,17 @@ fn candidate_wins(
         || (candidate_priority == current_priority
             && (candidate_captured > current_captured
                 || (candidate_captured == current_captured && candidate_id < current_id)))
+}
+
+/// `OpenCode` names every session "New session - <ISO time>" (or "Child session - ")
+/// until it generates a title. Treating the placeholder as no title lets the
+/// generated one fill the session instead of losing to a same-second tie.
+fn is_placeholder_title(title: &str) -> bool {
+    ["New session - ", "Child session - "].iter().any(|prefix| {
+        title
+            .strip_prefix(prefix)
+            .is_some_and(|rest| Timestamp::parse(rest).is_ok())
+    })
 }
 
 fn known_values_conflict<T: PartialEq>(current: Option<T>, candidate: Option<T>) -> bool {
