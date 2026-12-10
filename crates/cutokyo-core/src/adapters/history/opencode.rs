@@ -19,7 +19,7 @@ use super::{
 };
 
 /// Parser identity stored on every observation produced here.
-pub const PARSER_VERSION: &str = "history-import-opencode-v3";
+pub const PARSER_VERSION: &str = "history-import-opencode-v4";
 /// `OpenCode` `major.minor` families whose database was observed locally.
 pub const OBSERVED_FAMILIES: [&str; 1] = ["1.18"];
 /// Parts consumed by one scan, bounding transaction size.
@@ -177,6 +177,15 @@ impl Reader<'_> {
         payload.insert(
             "tool_state".into(),
             match state.get("status").and_then(Value::as_str).unwrap_or("") {
+                // A shell command that ran but exited non-zero still reports `completed`.
+                "completed"
+                    if state
+                        .pointer("/metadata/exit")
+                        .and_then(Value::as_i64)
+                        .is_some_and(|code| code != 0) =>
+                {
+                    "failed"
+                }
                 "completed" => "succeeded",
                 "error" => "failed",
                 "running" | "pending" => "running",

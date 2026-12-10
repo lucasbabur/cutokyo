@@ -531,3 +531,69 @@ fn search_index_tracks_winning_updates_rebuild_and_session_deletion() -> TestRes
     assert_eq!(store.search_page(&SearchQuery::default())?.total, 0);
     Ok(())
 }
+
+#[test]
+fn text_less_message_events_without_an_identity_project_no_message() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store = WriterStore::open(
+        root.path().join("history.db"),
+        LockOwner::current("anonymous-deltas", None)?,
+    )?;
+    add(
+        &store,
+        "named",
+        "session:delta",
+        json!({"text":"kept reply"}),
+    )?;
+    for id in ["delta-1", "delta-2"] {
+        let mut delta = event(id, "session:delta", json!({}))?;
+        delta.kind = "opencode.message.part.delta".to_owned();
+        if let Some(payload) = delta.payload.as_object_mut() {
+            payload.remove("message_id");
+        }
+        store.ingest_observation(&format!("{id}.jsonl"), &delta)?;
+    }
+    let connection = rusqlite::Connection::open(root.path().join("history.db"))?;
+    let messages: i64 =
+        connection.query_row("SELECT count(*) FROM messages", [], |row| row.get(0))?;
+    assert_eq!(messages, 1);
+    Ok(())
+}
+
+#[test]
+fn a_live_message_and_its_native_copy_project_one_message() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store = WriterStore::open(
+        root.path().join("history.db"),
+        LockOwner::current("live-and-native", None)?,
+    )?;
+    let mut hook = event(
+        "hook",
+        "session:merge",
+        json!({"text":"fix the build","role":"user"}),
+    )?;
+    if let Some(payload) = hook.payload.as_object_mut() {
+        payload.remove("message_id");
+    }
+    store.ingest_observation("hook.jsonl", &hook)?;
+    for id in ["native-1", "native-2"] {
+        let mut native = event(
+            id,
+            "session:merge",
+            json!({"text":"fix the build","role":"user"}),
+        )?;
+        native.payload["native_message_id"] = json!(id);
+        store.ingest_observation(&format!("{id}.jsonl"), &native)?;
+    }
+    let connection = rusqlite::Connection::open(root.path().join("history.db"))?;
+    let rows: i64 = connection.query_row("SELECT count(*) FROM messages", [], |row| row.get(0))?;
+    // The hook copy merges into the first native message; a repeated native message stays.
+    assert_eq!(rows, 2);
+    let merged: i64 = connection.query_row(
+        "SELECT count(*) FROM messages WHERE native_message_id IS NULL",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(merged, 0);
+    Ok(())
+}

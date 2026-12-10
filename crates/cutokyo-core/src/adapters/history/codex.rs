@@ -22,7 +22,7 @@ use super::{
 };
 
 /// Parser identity stored on every observation produced here.
-pub const PARSER_VERSION: &str = "history-import-codex-v4";
+pub const PARSER_VERSION: &str = "history-import-codex-v5";
 /// Codex CLI `major.minor` families whose rollouts were observed locally.
 pub const OBSERVED_FAMILIES: [&str; 7] = [
     "0.153", "0.155", "0.156", "0.157", "0.158", "0.159", "0.160",
@@ -323,17 +323,19 @@ impl Reader<'_> {
             return Ok(());
         }
         let passthrough = payload.get("internal_chat_message_metadata_passthrough");
-        // Injected context (environment, AGENTS.md, plugin hints) carries other kinds.
-        let injected = passthrough
-            .and_then(|value| value.get("content_item_kinds"))
-            .and_then(Value::as_array)
-            .is_some_and(|kinds| {
-                kinds.iter().any(|kind| {
-                    kind.as_str().is_some_and(|kind| {
-                        !matches!(kind, "user.text" | "assistant.text" | "user.image")
+        // Injected context (environment, AGENTS.md, plugin hints) arrives as user items
+        // with other kinds. Assistant replies are never injected; Codex tags them `unknown`.
+        let injected = role == "user"
+            && passthrough
+                .and_then(|value| value.get("content_item_kinds"))
+                .and_then(Value::as_array)
+                .is_some_and(|kinds| {
+                    kinds.iter().any(|kind| {
+                        kind.as_str().is_some_and(|kind| {
+                            !matches!(kind, "user.text" | "assistant.text" | "user.image")
+                        })
                     })
-                })
-            });
+                });
         if injected {
             return Ok(());
         }
@@ -370,7 +372,7 @@ impl Reader<'_> {
             kind @ ("UserMessage" | "AgentMessage") => {
                 let text = content_text(
                     item.get("content").unwrap_or(&Value::Null),
-                    &["text", "input_text"],
+                    &["text", "Text", "input_text"],
                 )
                 .unwrap_or_default();
                 self.message(&Parts {
