@@ -108,7 +108,7 @@ $p.Refresh(); $h = $p.MainWindowHandle
 Check ($h -ne [IntPtr]::Zero -and -not $p.HasExited) 'desktop window opened'
 [W]::ShowWindow($h, 3) | Out-Null; [W]::SetForegroundWindow($h) | Out-Null; Start-Sleep 3
 Shot 'w1-onboarding'
-Click 388 331; Start-Sleep 4; Shot 'w2-after-skip'
+Click 458 331; Click 388 331; Start-Sleep 4; Shot 'w2-after-skip'
 Click 78 154; Start-Sleep 4; Shot 'w3-sessions'
 Click 78 196; Start-Sleep 4; Shot 'w4-metrics'
 Click 78 238; Start-Sleep 4; Shot 'w4b-agent-tools'
