@@ -418,7 +418,8 @@ impl HistoryImportProgress {
             .map(|harness| harness.unsupported + harness.failed)
             .sum::<u64>();
         let mut parts = Vec::new();
-        if (self.running || !report.complete) && sources > 0 {
+        // A refresh starts on every window focus; only unread sources are news.
+        if !report.complete && sources > 0 {
             parts.push(format!(
                 "Importing past sessions from Claude Code, Codex and OpenCode: {} of {sources} sources read so far.",
                 sources.saturating_sub(pending)
@@ -720,6 +721,21 @@ impl DesktopService {
     }
 
     pub(crate) fn onboarding_status(&self) -> Result<Value, String> {
+        // A dry-run install plan reports whether the harness config already holds
+        // verified Cutokyo capture; a harness that cannot be inspected is not ready.
+        let ready = [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode].map(|harness| {
+            self.capture_setup_spec(harness)
+                .ok()
+                .and_then(|spec| {
+                    self.application
+                        .preview_capture_setup(
+                            spec,
+                            cutokyo_core::app::CaptureSetupOperation::Install,
+                        )
+                        .ok()
+                })
+                .is_some_and(|plan| plan.preview.verified)
+        });
         let mut state = self.mutable()?;
         self.refresh_desktop_state(&mut state)?;
         // AppShell owns startup warnings; this route only explains stale preferences.
@@ -730,9 +746,12 @@ impl DesktopService {
         };
         let harnesses = [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode]
             .into_iter()
-            .map(|harness| {
+            .zip(ready)
+            .map(|(harness, ready)| {
                 let selected = state.persisted.selected_harnesses.contains(&harness);
-                harness_coverage(harness, selected)
+                let mut item = harness_coverage(harness, selected);
+                item["captureReady"] = json!(ready);
+                item
             })
             .collect::<Vec<_>>();
         Ok(json!({
@@ -891,9 +910,7 @@ impl DesktopService {
             })?)?;
         let results = &page.sessions;
         let sessions = self.session_values(results)?;
-        let mut notices = vec![
-            "Price and quota collections are empty because the current store exposes only keyed lookups; Cutokyo does not infer authoritative values.".to_owned(),
-        ];
+        let mut notices = Vec::new();
         if page.has_more {
             notices.push(format!(
                 "Overview totals cover the latest {} of {} stored sessions. Sessions search can reach all retained history.",
@@ -918,7 +935,7 @@ impl DesktopService {
             );
         }
         Ok(json!({
-            "meta": route_meta("partial", &notices)?,
+            "meta": route_meta(if notices.is_empty() { "complete" } else { "partial" }, &notices)?,
             "sessions": sessions,
             "quotas": [],
             "contextBreakdown": Value::Null,

@@ -239,6 +239,7 @@ const baseOnboarding: OnboardingResponse = {
       source: "Native hooks + OpenTelemetry",
       lastSeenAt: "2026-09-19T14:46:00Z",
       actionable: null,
+      captureReady: false,
     },
     {
       harness: "codex",
@@ -250,6 +251,7 @@ const baseOnboarding: OnboardingResponse = {
       source: "App server + local state",
       lastSeenAt: "2026-09-18T11:03:00Z",
       actionable: "Refresh app-server history to attempt the missing page.",
+      captureReady: false,
     },
     {
       harness: "opencode",
@@ -265,6 +267,7 @@ const baseOnboarding: OnboardingResponse = {
       source: "Server API (inventory only)",
       lastSeenAt: "2026-09-17T09:05:00Z",
       actionable: "Install the Cutokyo OpenCode capture plugin.",
+      captureReady: false,
     },
   ],
 };

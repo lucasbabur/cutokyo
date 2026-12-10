@@ -63,7 +63,12 @@ export interface OnboardingResponse {
   readonly complete: boolean;
   readonly storageDisclosure: string;
   readonly telemetryDisclosure: string;
-  readonly harnesses: readonly HarnessCoverage[];
+  readonly harnesses: readonly OnboardingHarness[];
+}
+
+interface OnboardingHarness extends HarnessCoverage {
+  /** The harness config already holds verified Cutokyo capture. */
+  readonly captureReady: boolean;
 }
 
 export type CaptureSetupOperation = "install" | "recover" | "uninstall";

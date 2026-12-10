@@ -258,7 +258,14 @@ export function createBrowserFixtureClient(
     },
     async getOnboarding() {
       await wait();
-      return structuredClone(state.onboarding);
+      const onboarding = structuredClone(state.onboarding);
+      return {
+        ...onboarding,
+        harnesses: onboarding.harnesses.map((item) => ({
+          ...item,
+          captureReady: installedCapture.has(item.harness),
+        })),
+      };
     },
     async previewCaptureSetup(harness, operation) {
       await wait();

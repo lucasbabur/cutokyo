@@ -128,9 +128,12 @@ export function OnboardingPage({
   const mutationPending = useRef(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [preview, setPreview] = useState<CaptureSetupPreview | null>(null);
-  const [verified, setVerified] = useState<ReadonlySet<Harness>>(
-    () => new Set(),
+  // Results checked in this visit override the status read when the page loaded.
+  const [checked, setChecked] = useState<ReadonlyMap<Harness, boolean>>(
+    () => new Map(),
   );
+  const setVerified = (harness: Harness, ready: boolean) =>
+    setChecked((current) => new Map(current).set(harness, ready));
   const announce = useAnnounce();
 
   const selectedList = useMemo(() => [...selected], [selected]);
@@ -171,12 +174,7 @@ export function OnboardingPage({
     try {
       const plan = await commands.previewCaptureSetup(harness, operation);
       setPreview(plan);
-      setVerified((current) => {
-        const next = new Set(current);
-        if (plan.verified) next.add(harness);
-        else next.delete(harness);
-        return next;
-      });
+      setVerified(harness, plan.verified);
     } catch (reason) {
       setQueue([]);
       setSubmitError(reason instanceof Error ? reason.message : String(reason));
@@ -201,12 +199,7 @@ export function OnboardingPage({
     let following: Harness | undefined;
     try {
       const result = await commands.applyCaptureSetup(preview.previewToken);
-      setVerified((current) => {
-        const next = new Set(current);
-        if (result.verified) next.add(result.harness);
-        else next.delete(result.harness);
-        return next;
-      });
+      setVerified(result.harness, result.verified);
       announce(result.message);
       setPreview(null);
       const remaining = queue.filter((entry) => entry !== result.harness);
@@ -216,11 +209,7 @@ export function OnboardingPage({
     } catch (reason) {
       setPreview(null);
       setQueue([]);
-      setVerified((current) => {
-        const next = new Set(current);
-        next.delete(preview.harness);
-        return next;
-      });
+      setVerified(preview.harness, false);
       setSubmitError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       mutationPending.current = false;
@@ -254,7 +243,12 @@ export function OnboardingPage({
     }
   };
 
-  const pending = selectedList.filter((harness) => !verified.has(harness));
+  const isReady = (harness: Harness) =>
+    checked.get(harness) ??
+    data.harnesses.some(
+      (item) => item.harness === harness && item.captureReady,
+    );
+  const pending = selectedList.filter((harness) => !isReady(harness));
   const allReady = selectedList.length > 0 && pending.length === 0;
   const startInstall = () => {
     setQueue(pending);
@@ -296,7 +290,7 @@ export function OnboardingPage({
               <HarnessLabel harness={item.harness} size={20} />
             </strong>
             <span className="harness-row__status">
-              {verified.has(item.harness) ? (
+              {isReady(item.harness) ? (
                 <>
                   <Check aria-hidden="true" /> Ready
                 </>

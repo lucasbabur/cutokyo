@@ -680,6 +680,10 @@
     box-shadow: var(--shadow-lg);
   }
 
+  .toast > * {
+    margin: 0;
+  }
+
   .data-control-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2935,6 +2939,9 @@
   .doctor-list strong,
   .doctor-list span {
     display: block;
+  }
+
+  .doctor-list strong {
     text-transform: capitalize;
   }
 
