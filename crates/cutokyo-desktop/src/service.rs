@@ -343,13 +343,17 @@ pub(crate) trait ResumeExecutor: Send + Sync {
     ) -> Result<cutokyo_core::app::TerminalLaunchReceipt, String>;
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct ProcessResumeExecutor;
+#[derive(Debug)]
+pub(crate) struct ProcessResumeExecutor {
+    data_dir: PathBuf,
+}
 
 impl ResumeExecutor for ProcessResumeExecutor {
     fn preview(&self, plan: &cutokyo_core::app::ResumePlan) -> Result<(), String> {
         let application = Application::new();
-        let receiver = application.native_hook_receiver().map_err(contract_error)?;
+        let receiver = application
+            .native_hook_receiver(stable_cli(&self.data_dir))
+            .map_err(contract_error)?;
         application
             .preview_terminal_resume(plan, &receiver)
             .map_err(contract_error)
@@ -360,7 +364,9 @@ impl ResumeExecutor for ProcessResumeExecutor {
         paths: &RuntimePaths,
     ) -> Result<cutokyo_core::app::TerminalLaunchReceipt, String> {
         let application = Application::new();
-        let receiver = application.native_hook_receiver().map_err(contract_error)?;
+        let receiver = application
+            .native_hook_receiver(stable_cli(&self.data_dir))
+            .map_err(contract_error)?;
         application
             .launch_terminal_resume(paths, plan, &receiver)
             .map_err(contract_error)
@@ -436,7 +442,10 @@ impl HistoryImportProgress {
 
 impl DesktopService {
     pub(crate) fn open(paths: RuntimePaths) -> Result<Self, String> {
-        Self::open_with_executor(paths, Arc::new(ProcessResumeExecutor))
+        let executor = ProcessResumeExecutor {
+            data_dir: paths.data_dir.clone(),
+        };
+        Self::open_with_executor(paths, Arc::new(executor))
     }
 
     pub(crate) fn open_with_executor(
@@ -773,7 +782,7 @@ impl DesktopService {
             harness,
             receiver: self
                 .application
-                .native_hook_receiver()
+                .native_hook_receiver(stable_cli(&self.root))
                 .map_err(contract_error)?,
             native_executable: self
                 .application
@@ -1578,7 +1587,7 @@ impl DesktopService {
         let enabled = self
             .shared_settings()
             .is_ok_and(|settings| settings.search_mcp_enabled);
-        let cli = search_cli(&self.root);
+        let cli = stable_cli(&self.root);
         let notices = match cli {
             Some(cli) => {
                 let command = [
@@ -2433,10 +2442,14 @@ fn write_private_json(path: &Path, value: &impl Serialize) -> Result<(), String>
     Ok(())
 }
 
-/// The `cutokyo` command bundled beside the desktop executable. An `AppImage`
-/// runs from a mount that disappears when the app exits, so there the command
-/// is first copied to a stable path under the data directory.
-fn search_cli(data_dir: &Path) -> Option<PathBuf> {
+/// The `cutokyo` command that agent hooks and the search MCP entry run. Agents
+/// keep this path after the app exits, but the bundle path is not stable on
+/// Linux and macOS: an `AppImage` runs from a temporary mount, and macOS runs an
+/// unsigned download from a random App Translocation path or wherever the user
+/// later moves it. There the bundled command is copied to `<data dir>/bin` on
+/// every launch. Windows installs to a fixed per-user path and keeps the
+/// bundled command, which a running hook would lock against replacement anyway.
+fn stable_cli(data_dir: &Path) -> Option<PathBuf> {
     let name = if cfg!(windows) {
         "cutokyo.exe"
     } else {
@@ -2446,12 +2459,10 @@ fn search_cli(data_dir: &Path) -> Option<PathBuf> {
     if !bundled.is_file() {
         return None;
     }
-    let mounted = std::env::var_os("APPIMAGE").is_some()
-        && std::env::var_os("APPDIR").is_some_and(|appdir| bundled.starts_with(appdir));
-    if mounted {
-        refresh_stable_copy(&bundled, &data_dir.join("bin").join(name)).ok()
-    } else {
+    if cfg!(windows) {
         Some(bundled)
+    } else {
+        refresh_stable_copy(&bundled, &data_dir.join("bin").join(name)).ok()
     }
 }
 

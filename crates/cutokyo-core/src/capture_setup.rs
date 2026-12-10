@@ -105,13 +105,14 @@ pub struct CaptureSetupReceipt {
 }
 
 impl Application {
-    /// Resolves a matching CLI that implements native hook capture.
+    /// Checks that `receiver` (or, when absent, the CLI beside this executable or on
+    /// `PATH`) implements native hook capture.
     ///
     /// # Errors
     /// Returns actionable absence or incompatible-CLI errors without configuration writes.
-    pub fn native_hook_receiver(&self) -> Result<PathBuf> {
+    pub fn native_hook_receiver(&self, receiver: Option<PathBuf>) -> Result<PathBuf> {
         use claude_code::CommandRunner as _;
-        let receiver = crate::executables::find_cutokyo_cli().ok_or_else(|| unavailable("Install the matching Cutokyo CLI beside the app or on PATH before capture setup, or browse without installing."))?;
+        let receiver = receiver.or_else(crate::executables::find_cutokyo_cli).ok_or_else(|| unavailable("Install the matching Cutokyo CLI beside the app or on PATH before capture setup, or browse without installing."))?;
         let output = claude_code::SystemCommandRunner.run(&receiver, &["native-hook", "--help"])?;
         if output.exit_code != Some(0) {
             return Err(unavailable(
