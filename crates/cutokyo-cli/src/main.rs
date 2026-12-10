@@ -619,7 +619,7 @@ fn run(
             }),
         )),
         Some(CliCommand::Setup { dry_run }) => json_success("setup", &app.setup(paths, dry_run)?),
-        Some(CliCommand::Uninstall) => json_success("uninstall", &app.uninstall(paths)?),
+        Some(CliCommand::Uninstall) => uninstall(app, paths),
         Some(CliCommand::Sessions { command }) => sessions(app, paths, command),
         Some(CliCommand::History { command }) => history(app, paths, command),
         Some(CliCommand::Sync {
@@ -1139,26 +1139,109 @@ fn capture_setup(
     } else {
         cutokyo_core::app::CaptureSetupOperation::Install
     };
-    let spec = cutokyo_core::app::CaptureSetupSpec {
-        roots: cutokyo_core::app::InventoryRoots::discover(Vec::new())
-            .map_err(|message| ContractError::new(ErrorCode::CapabilityUnavailable, message))?,
-        paths: paths.clone(),
-        receiver: std::env::current_exe().map_err(|_| {
-            ContractError::new(
-                ErrorCode::CapabilityUnavailable,
-                "Cutokyo CLI path is unavailable",
-            )
-        })?,
-        native_executable: app.capture_harness_executable(harness)?,
-        version: app.capture_harness_version(harness)?,
-        harness,
-    };
-    let plan = app.preview_capture_setup(spec, operation)?;
+    let plan = app.preview_capture_setup(capture_spec(app, paths, harness)?, operation)?;
     if dry_run {
         json_success("capture-setup", &plan.preview)
     } else {
         json_success("capture-setup", &app.execute_capture_setup(&plan)?)
     }
+}
+
+fn capture_spec(
+    app: &Application,
+    paths: &RuntimePaths,
+    harness: cutokyo_domain::Harness,
+) -> Result<cutokyo_core::app::CaptureSetupSpec, ContractError> {
+    Ok(cutokyo_core::app::CaptureSetupSpec {
+        roots: inventory_roots()?,
+        paths: paths.clone(),
+        receiver: cli_path()?,
+        native_executable: app.capture_harness_executable(harness)?,
+        version: app.capture_harness_version(harness)?,
+        harness,
+    })
+}
+
+fn inventory_roots() -> Result<cutokyo_core::app::InventoryRoots, ContractError> {
+    cutokyo_core::app::InventoryRoots::discover(Vec::new())
+        .map_err(|message| ContractError::new(ErrorCode::CapabilityUnavailable, message))
+}
+
+fn cli_path() -> Result<PathBuf, ContractError> {
+    std::env::current_exe().map_err(|_| {
+        ContractError::new(
+            ErrorCode::CapabilityUnavailable,
+            "Cutokyo CLI path is unavailable",
+        )
+    })
+}
+
+/// Registers Cutokyo search in every detected agent when enabled and removes
+/// Cutokyo's entry when disabled, as the desktop toggle does.
+fn reconcile_search_mcp(
+    app: &Application,
+    paths: &RuntimePaths,
+    enabled: bool,
+) -> Result<Vec<String>, ContractError> {
+    let command = [
+        cli_path()?.into_os_string(),
+        "--data-dir".into(),
+        paths.data_dir.clone().into_os_string(),
+        "--config-file".into(),
+        paths.config_file.clone().into_os_string(),
+        "mcp".into(),
+        "serve".into(),
+    ]
+    .map(|part| part.to_string_lossy().into_owned());
+    Ok(app.reconcile_search_mcp(
+        &inventory_roots()?,
+        &paths.data_dir.join("inventory-recovery"),
+        &command,
+        enabled,
+    ))
+}
+
+/// Removes everything Cutokyo installed into the agents before its own setup
+/// state, so no hook, plugin or MCP entry is left calling a removed executable.
+fn uninstall(app: &Application, paths: &RuntimePaths) -> Result<CommandSuccess, ContractError> {
+    use cutokyo_domain::Harness;
+    let mut capture = serde_json::Map::new();
+    for harness in [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode] {
+        let key = match harness {
+            Harness::ClaudeCode => "claude_code",
+            Harness::Codex => "codex",
+            Harness::OpenCode => "opencode",
+        };
+        let outcome = match capture_spec(app, paths, harness).and_then(|spec| {
+            app.preview_capture_setup(spec, cutokyo_core::app::CaptureSetupOperation::Uninstall)
+        }) {
+            Ok(plan) => {
+                if app.execute_capture_setup(&plan)?.changed {
+                    json!("removed")
+                } else {
+                    json!("not_installed")
+                }
+            }
+            // Without the harness there is nothing to inspect or call the hooks.
+            Err(error) if error.code == ErrorCode::CapabilityUnavailable => {
+                json!("harness_not_found")
+            }
+            Err(error) => return Err(error),
+        };
+        capture.insert(key.to_owned(), outcome);
+    }
+    let search_mcp_notices = reconcile_search_mcp(app, paths, false)?;
+    let receipt = app.uninstall(paths)?;
+    json_success(
+        "uninstall",
+        &json!({
+            "capture": capture,
+            "search_mcp_notices": search_mcp_notices,
+            "managed_state_found": receipt.managed_state_found,
+            "removed": receipt.removed,
+            "history_preserved": receipt.history_preserved,
+        }),
+    )
 }
 
 fn hook(app: &Application, paths: &RuntimePaths) -> Result<CommandSuccess, ContractError> {
@@ -1277,9 +1360,10 @@ fn mcp(
                     ..SettingsPatch::default()
                 },
             )?;
+            let notices = reconcile_search_mcp(app, paths, enabled)?;
             json_success(
                 if enabled { "mcp.enable" } else { "mcp.disable" },
-                &json!({"enabled": enabled}),
+                &json!({"enabled": enabled, "notices": notices}),
             )
         }
         McpCommand::Serve { once } => serve_mcp(app, paths, overrides, *once),
