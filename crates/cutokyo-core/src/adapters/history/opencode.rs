@@ -324,6 +324,9 @@ pub fn scan(
         match part.data.get("type").and_then(Value::as_str) {
             Some("text") if role == "user" || role == "assistant" => {
                 text_parts += u64::from(reader.text(part, role, message, &at)?);
+                if role == "user" {
+                    remember_first_prompt(&mut meta, part);
+                }
             }
             Some("tool") if full => reader.tool(part, &at)?,
             Some("step-finish") if full => reader.usage(part, message, &at)?,
@@ -332,22 +335,22 @@ pub fn scan(
     }
     meta.insert("part_time".into(), after.0.into());
     meta.insert("part_id".into(), after.1.into());
-    let title_changed = meta.get("title").and_then(Value::as_str) != Some(session.title.as_str());
+    let title = session_title(session, &meta);
+    let title_changed = meta.get("title").and_then(Value::as_str) != Some(title.as_str());
     if !batch.parts.is_empty() || first || title_changed {
         let mut payload = reader.base();
-        let title = session.title.trim();
         if !title.is_empty() {
-            payload.insert("title".into(), cap_text(title, 200).0.into());
+            payload.insert("title".into(), cap_text(&title, 200).0.into());
         }
         payload.insert("session_ended_at".into(), updated.as_str().into());
         payload.insert("session_state".into(), "unknown".into());
         reader.push(
             "opencode.history.session",
-            &format!("session:{}:{}", session.time_updated, session.title),
+            &format!("session:{}:{title}", session.time_updated),
             &updated,
             payload,
         )?;
-        meta.insert("title".into(), session.title.clone().into());
+        meta.insert("title".into(), title.into());
     }
     let coverage = coverage_of(full, batch);
     let mut observations = reader.out;
@@ -377,6 +380,36 @@ pub fn scan(
         native_session_key: Some(session.id.clone()),
         bytes_read: batch.parts.len() as u64,
     })
+}
+
+/// Keeps the first real user prompt, which names a session `OpenCode` never titled.
+fn remember_first_prompt(meta: &mut Map<String, Value>, part: &PartInput) {
+    if meta.contains_key("first_prompt")
+        || part.data.get("synthetic").and_then(Value::as_bool) == Some(true)
+    {
+        return;
+    }
+    if let Some(text) = part
+        .data
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        meta.insert("first_prompt".into(), cap_text(text, 200).0.into());
+    }
+}
+
+/// Like Claude and Codex, an untitled session is named by its first prompt.
+fn session_title(session: &SessionInput, meta: &Map<String, Value>) -> String {
+    if crate::store::is_placeholder_title(&session.title) {
+        meta.get("first_prompt")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    } else {
+        session.title.trim().to_owned()
+    }
 }
 
 fn coverage_of(full: bool, batch: &Batch<'_>) -> Coverage {

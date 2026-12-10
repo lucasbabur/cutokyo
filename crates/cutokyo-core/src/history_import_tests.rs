@@ -1622,3 +1622,35 @@ fn opencode_shell_commands_that_exit_non_zero_are_failed_calls() -> TestResult {
     assert_eq!(states, vec!["failed", "succeeded"]);
     Ok(())
 }
+
+#[test]
+fn an_untitled_opencode_session_is_named_by_its_first_prompt() -> TestResult {
+    let world = world()?;
+    let db = opencode_db(&world, "1.18.28", false)?;
+    db.execute(
+        "UPDATE session SET title = 'New session - 2026-12-10T06:32:35.975Z'",
+        [],
+    )?;
+    opencode_add(
+        &db,
+        "msg_1",
+        "prt_1",
+        "user",
+        "  Count the files  ",
+        1_790_000_001_000,
+    )?;
+    opencode_add(
+        &db,
+        "msg_2",
+        "prt_2",
+        "user",
+        "Now the folders",
+        1_790_000_002_000,
+    )?;
+    drop(db);
+    run(&world, &[])?;
+    let sessions = all(&world)?;
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].title.as_deref(), Some("Count the files"));
+    Ok(())
+}

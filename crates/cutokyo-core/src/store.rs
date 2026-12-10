@@ -6137,7 +6137,7 @@ fn candidate_wins(
 /// `OpenCode` names every session "New session - <ISO time>" (or "Child session - ")
 /// until it generates a title. Treating the placeholder as no title lets the
 /// generated one fill the session instead of losing to a same-second tie.
-fn is_placeholder_title(title: &str) -> bool {
+pub(crate) fn is_placeholder_title(title: &str) -> bool {
     ["New session - ", "Child session - "].iter().any(|prefix| {
         title
             .strip_prefix(prefix)
