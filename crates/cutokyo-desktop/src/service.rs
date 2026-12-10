@@ -2451,9 +2451,10 @@ fn stable_cli(data_dir: &Path) -> Option<PathBuf> {
         "cutokyo"
     };
     let bundled = std::env::current_exe().ok()?.parent()?.join(name);
-    bundled
-        .is_file()
-        .then(|| cutokyo_core::executables::stable_cli(&bundled, data_dir))
+    if !bundled.is_file() {
+        return None;
+    }
+    cutokyo_core::executables::stable_cli(&bundled, data_dir).ok()
 }
 
 fn create_private_directory(path: &Path) -> Result<(), String> {

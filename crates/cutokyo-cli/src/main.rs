@@ -739,7 +739,7 @@ fn sessions(
             let queries = app.open_read_only(&paths.database_file)?;
             let plan = queries.resume_plan(&session_id)?;
             let launch = if execute {
-                Some(app.launch_terminal_resume(paths, &plan, &cli_path(paths)?)?)
+                Some(app.launch_terminal_resume(paths, &plan, &cli_path(paths, true)?)?)
             } else {
                 None
             };
@@ -1133,7 +1133,8 @@ fn capture_setup(
     } else {
         cutokyo_core::app::CaptureSetupOperation::Install
     };
-    let plan = app.preview_capture_setup(capture_spec(app, paths, harness)?, operation)?;
+    let install = !dry_run && operation == cutokyo_core::app::CaptureSetupOperation::Install;
+    let plan = app.preview_capture_setup(capture_spec(app, paths, harness, install)?, operation)?;
     if dry_run {
         json_success("capture-setup", &plan.preview)
     } else {
@@ -1145,11 +1146,12 @@ fn capture_spec(
     app: &Application,
     paths: &RuntimePaths,
     harness: cutokyo_domain::Harness,
+    install: bool,
 ) -> Result<cutokyo_core::app::CaptureSetupSpec, ContractError> {
     Ok(cutokyo_core::app::CaptureSetupSpec {
         roots: inventory_roots()?,
         paths: paths.clone(),
-        receiver: cli_path(paths)?,
+        receiver: cli_path(paths, install)?,
         native_executable: app.capture_harness_executable(harness)?,
         version: app.capture_harness_version(harness)?,
         harness,
@@ -1161,18 +1163,27 @@ fn inventory_roots() -> Result<cutokyo_core::app::InventoryRoots, ContractError>
         .map_err(|message| ContractError::new(ErrorCode::CapabilityUnavailable, message))
 }
 
-/// The command agents run, the same path the desktop app registers.
-fn cli_path(paths: &RuntimePaths) -> Result<PathBuf, ContractError> {
+/// The command agents run, the same path the desktop app registers. Only an
+/// operation that writes agent configuration (`install`) refreshes the copy;
+/// previews and removals read the existing copy, or this executable before any
+/// copy exists, when no agent can be running the stable path yet.
+fn cli_path(paths: &RuntimePaths, install: bool) -> Result<PathBuf, ContractError> {
     let executable = std::env::current_exe().map_err(|_| {
         ContractError::new(
             ErrorCode::CapabilityUnavailable,
             "Cutokyo CLI path is unavailable",
         )
     })?;
-    Ok(cutokyo_core::executables::stable_cli(
-        &executable,
-        &paths.data_dir,
-    ))
+    if !install {
+        let stable = cutokyo_core::executables::stable_cli_path(&executable, &paths.data_dir);
+        return Ok(if stable.is_file() { stable } else { executable });
+    }
+    cutokyo_core::executables::stable_cli(&executable, &paths.data_dir).map_err(|error| {
+        ContractError::new(
+            ErrorCode::CapabilityUnavailable,
+            format!("Could not copy the Cutokyo CLI into its data directory: {error}"),
+        )
+    })
 }
 
 /// Registers Cutokyo search in every detected agent when enabled and removes
@@ -1183,7 +1194,7 @@ fn reconcile_search_mcp(
     enabled: bool,
 ) -> Result<Vec<String>, ContractError> {
     let command = [
-        cli_path(paths)?.into_os_string(),
+        cli_path(paths, enabled)?.into_os_string(),
         "--data-dir".into(),
         paths.data_dir.clone().into_os_string(),
         "--config-file".into(),
@@ -1211,7 +1222,7 @@ fn uninstall(app: &Application, paths: &RuntimePaths) -> Result<CommandSuccess, 
             Harness::Codex => "codex",
             Harness::OpenCode => "opencode",
         };
-        let outcome = match capture_spec(app, paths, harness).and_then(|spec| {
+        let outcome = match capture_spec(app, paths, harness, false).and_then(|spec| {
             app.preview_capture_setup(spec, cutokyo_core::app::CaptureSetupOperation::Uninstall)
         }) {
             Ok(plan) => {

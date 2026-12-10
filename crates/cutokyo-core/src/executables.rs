@@ -55,18 +55,31 @@ pub fn find_cutokyo_cli() -> Option<PathBuf> {
 /// Agents keep this path after Cutokyo exits, but an executable's own path is
 /// not stable on Linux and macOS: an `AppImage` runs from a temporary mount,
 /// and macOS runs an unsigned download from a random App Translocation path or
-/// wherever the user later moves it. There `executable` is copied to
-/// `<data dir>/bin/cutokyo`, refreshed whenever it changes, so the CLI and the
-/// desktop app register the same command. Windows installs to a fixed per-user
-/// path and keeps `executable`, which a running hook would lock against
-/// replacement anyway. If the copy fails, `executable` is used as is.
+/// wherever the user later moves it. There agents run `<data dir>/bin/cutokyo`
+/// (see [`stable_cli`]), so the CLI and the desktop app register the same
+/// command. Windows installs to a fixed per-user path and keeps `executable`,
+/// which a running hook would lock against replacement anyway. Pure: nothing
+/// is written, so previews and removals can name the command.
 #[must_use]
-pub fn stable_cli(executable: &Path, data_dir: &Path) -> PathBuf {
+pub fn stable_cli_path(executable: &Path, data_dir: &Path) -> PathBuf {
     if cfg!(windows) {
-        return executable.to_path_buf();
+        executable.to_path_buf()
+    } else {
+        data_dir.join("bin").join("cutokyo")
     }
-    refresh_stable_copy(executable, &data_dir.join("bin").join("cutokyo"))
-        .unwrap_or_else(|_| executable.to_path_buf())
+}
+
+/// Copies `executable` to [`stable_cli_path`] unless it is already identical,
+/// and returns that path.
+///
+/// # Errors
+/// Returns the I/O error when the copy cannot be read, written or renamed.
+pub fn stable_cli(executable: &Path, data_dir: &Path) -> std::io::Result<PathBuf> {
+    let path = stable_cli_path(executable, data_dir);
+    if path == executable {
+        return Ok(path);
+    }
+    refresh_stable_copy(executable, &path)
 }
 
 /// Copies `source` to `destination` atomically unless it is already identical.
