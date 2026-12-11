@@ -240,7 +240,7 @@ impl Reader<'_> {
                     self.meta.insert("model".into(), model.into());
                 }
                 self.message("assistant", text("content"), index, &at)?;
-                self.queue_tools(step);
+                self.queue_tools(step, &at);
                 self.usage(step, index, &at)
             }
             "GENERIC" => self.tool_result(step, index, &at),
@@ -283,7 +283,8 @@ impl Reader<'_> {
     }
 
     /// Remembers the calls a response asked for; their results follow in order.
-    fn queue_tools(&mut self, step: &Value) {
+    /// Queues each call with the time its planner step issued it: the tool's start.
+    fn queue_tools(&mut self, step: &Value, issued: &Timestamp) {
         let Some(calls) = step.get("tool_calls").and_then(Value::as_array) else {
             return;
         };
@@ -305,7 +306,8 @@ impl Reader<'_> {
             }
             queue.push(serde_json::json!([
                 cap_text(name, 200).0,
-                cap_tool_input(name, &args)
+                cap_tool_input(name, &args),
+                issued.as_str()
             ]));
         }
     }
@@ -340,7 +342,8 @@ impl Reader<'_> {
         );
         payload.insert("native_tool_call_id".into(), index.to_string().into());
         payload.insert("tool_state".into(), tool_state(status, output).into());
-        payload.insert("tool_started_at".into(), at.as_str().into());
+        let started = call.get(2).and_then(Value::as_str).unwrap_or(at.as_str());
+        payload.insert("tool_started_at".into(), started.into());
         payload.insert("tool_ended_at".into(), at.as_str().into());
         payload.insert(
             "tool_input".into(),
