@@ -33,6 +33,7 @@ fn roots(root: &Path) -> Result<HistoryRoots, Box<dyn Error>> {
         claude: root.join("claude"),
         codex: root.join("codex"),
         opencode: root.join("opencode"),
+        antigravity: root.join("antigravity"),
     })
 }
 

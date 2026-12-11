@@ -24,6 +24,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 /// Claude Code transcript reader.
+pub mod antigravity;
 pub mod claude;
 /// Codex rollout reader.
 pub mod codex;
@@ -133,6 +134,8 @@ pub struct ScanContext {
     pub captured_at: Timestamp,
     /// Native session titles kept outside transcripts (Codex session index).
     pub titles: BTreeMap<String, String>,
+    /// Working folders kept outside transcripts (Antigravity conversation index).
+    pub workspaces: BTreeMap<String, String>,
     /// Soft cap on bytes consumed by one scan.
     pub budget_bytes: u64,
     /// Cap on observations produced by one scan.
@@ -161,7 +164,7 @@ pub(crate) fn cap_text(text: &str, max_chars: usize) -> (String, bool) {
 
 /// Caps one tool input: shell commands keep inline programs whole, others stay small.
 pub(crate) fn cap_tool_input(tool_name: &str, input: &Value) -> Value {
-    let max_chars = if matches!(tool_name, "Bash" | "shell" | "bash") {
+    let max_chars = if matches!(tool_name, "Bash" | "shell" | "bash" | "run_command") {
         MAX_SHELL_INPUT_CHARS
     } else {
         MAX_TOOL_CHARS

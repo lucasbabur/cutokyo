@@ -732,7 +732,13 @@ impl DesktopService {
     pub(crate) fn onboarding_status(&self) -> Result<Value, String> {
         // Whether the harness config already holds verified Cutokyo capture; a
         // harness that cannot be inspected is not ready.
-        let ready = [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode].map(|harness| {
+        let ready = [
+            Harness::ClaudeCode,
+            Harness::Codex,
+            Harness::OpenCode,
+            Harness::Antigravity,
+        ]
+        .map(|harness| {
             self.capture_setup_spec(harness).is_ok_and(|spec| {
                 self.application
                     .capture_setup_verified(&spec)
@@ -747,16 +753,21 @@ impl DesktopService {
         } else {
             Vec::new()
         };
-        let harnesses = [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode]
-            .into_iter()
-            .zip(ready)
-            .map(|(harness, ready)| {
-                let selected = state.persisted.selected_harnesses.contains(&harness);
-                let mut item = harness_coverage(harness, selected);
-                item["captureReady"] = json!(ready);
-                item
-            })
-            .collect::<Vec<_>>();
+        let harnesses = [
+            Harness::ClaudeCode,
+            Harness::Codex,
+            Harness::OpenCode,
+            Harness::Antigravity,
+        ]
+        .into_iter()
+        .zip(ready)
+        .map(|(harness, ready)| {
+            let selected = state.persisted.selected_harnesses.contains(&harness);
+            let mut item = harness_coverage(harness, selected);
+            item["captureReady"] = json!(ready);
+            item
+        })
+        .collect::<Vec<_>>();
         Ok(json!({
             "meta": route_meta(if notices.is_empty() { "complete" } else { "degraded" }, &notices)?,
             "complete": state.persisted.onboarding_complete,
@@ -1945,6 +1956,7 @@ impl DesktopService {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
+            antigravity: home.join(".gemini/config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -2234,6 +2246,7 @@ const fn harness_name(harness: Harness) -> &'static str {
         Harness::ClaudeCode => "Claude Code",
         Harness::Codex => "Codex",
         Harness::OpenCode => "OpenCode",
+        Harness::Antigravity => "Antigravity",
     }
 }
 
@@ -2242,6 +2255,7 @@ const fn resume_description(harness: Harness) -> &'static str {
         Harness::ClaudeCode => "Launch Claude Code with its recorded --resume target",
         Harness::Codex => "Launch Codex resume with its recorded thread.id",
         Harness::OpenCode => "Launch OpenCode with its recorded session target",
+        Harness::Antigravity => "Launch agy with its recorded --conversation target",
     }
 }
 
@@ -2286,6 +2300,7 @@ fn harness_filter(value: Option<&str>) -> Result<Option<Harness>, String> {
         Some("claude_code") => Ok(Some(Harness::ClaudeCode)),
         Some("codex") => Ok(Some(Harness::Codex)),
         Some("opencode") => Ok(Some(Harness::OpenCode)),
+        Some("antigravity") => Ok(Some(Harness::Antigravity)),
         Some(value) => Err(format!("Unsupported harness filter: {value}")),
     }
 }
@@ -2831,6 +2846,7 @@ mod tests {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
+            antigravity: home.join(".gemini/config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -3267,6 +3283,7 @@ mod tests {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
+            antigravity: home.join(".gemini/config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -3328,6 +3345,7 @@ mod tests {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
+            antigravity: home.join(".gemini/config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),

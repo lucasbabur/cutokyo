@@ -29,7 +29,12 @@ fn browse() -> CompleteOnboardingRequest {
 #[cfg(unix)]
 #[test]
 fn setup_tokens_are_snapshot_bound_consumed_once_and_browse_saves_no_capture_claim() -> TestResult {
-    for harness in [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode] {
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
         let world = tempfile::tempdir()?;
         let root = world.path();
         let paths = test_paths(root)?;
@@ -39,6 +44,7 @@ fn setup_tokens_are_snapshot_bound_consumed_once_and_browse_saves_no_capture_cla
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
+            antigravity: home.join(".gemini/config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -57,6 +63,7 @@ fn setup_tokens_are_snapshot_bound_consumed_once_and_browse_saves_no_capture_cla
                 Harness::ClaudeCode => "2.1.278",
                 Harness::Codex => "0.153.4",
                 Harness::OpenCode => "1.18.28",
+                Harness::Antigravity => "1.5.27",
             }
             .into(),
             harness,
@@ -65,6 +72,7 @@ fn setup_tokens_are_snapshot_bound_consumed_once_and_browse_saves_no_capture_cla
             Harness::ClaudeCode => roots.claude.join("settings.json"),
             Harness::Codex => roots.codex.join("hooks.json"),
             Harness::OpenCode => roots.opencode.join("opencode.json"),
+            Harness::Antigravity => roots.antigravity.join("hooks.json"),
         };
         fs::create_dir_all(target.parent().ok_or("native parent")?)?;
         fs::write(&target, "{\"user-only\"  : \"native bytes\"}\n")?;

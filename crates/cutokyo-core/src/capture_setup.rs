@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Application, InventoryRoots, RuntimePaths};
 use crate::adapters::{
+    antigravity,
     claude_code::{
         self, ClaudeSetup, SetupAction as ClaudeAction, SetupIssue as ClaudeSetupIssue,
         SetupOperation, SetupStateHealth,
@@ -86,6 +87,8 @@ enum AdapterPlan {
     Claude(claude_code::SetupPlan),
     Codex(Option<codex::CodexSetupPlan>),
     OpenCode(opencode::SetupPlan),
+    /// The owned `hooks.json` entry to write, or `None` to remove it.
+    Antigravity(Option<serde_json::Value>),
 }
 
 /// Verified result. Recovery may finish uninstall rather than enable capture.
@@ -131,6 +134,7 @@ impl Application {
             Harness::ClaudeCode => "claude",
             Harness::Codex => "codex",
             Harness::OpenCode => "opencode",
+            Harness::Antigravity => "agy",
         };
         crate::executables::find(name).ok_or_else(|| unavailable(format!("{name} was not found on PATH or in its usual install locations. Install it and restart Cutokyo, or browse without installing.")))
     }
@@ -180,6 +184,7 @@ impl Application {
             Harness::ClaudeCode => preview_claude(&spec, &mut preview)?,
             Harness::Codex => preview_codex(&spec, &mut preview)?,
             Harness::OpenCode => preview_opencode(&spec, &mut preview)?,
+            Harness::Antigravity => preview_antigravity(&spec, &mut preview)?,
         };
         Ok(CaptureSetupPlan {
             expected_revision: revision(&spec)?,
@@ -202,6 +207,7 @@ impl Application {
             Harness::ClaudeCode => claude_setup(spec)?.verify(),
             Harness::Codex => codex_setup(spec)?.verify(),
             Harness::OpenCode => opencode_setup(spec).verify(),
+            Harness::Antigravity => antigravity_verified(spec),
         }
     }
 
@@ -257,6 +263,17 @@ impl Application {
                     ));
                 }
                 (result.changed, setup.verify()?, Vec::new())
+            }
+            AdapterPlan::Antigravity(wanted) => {
+                let changed = crate::inventory_management::replace_owned_node(
+                    &antigravity_hooks_path(&plan.spec),
+                    &[antigravity::OWNED_HOOK],
+                    wanted.as_ref(),
+                    &plan.spec.paths.data_dir.join("capture-setup/antigravity"),
+                    "capture-setup",
+                )
+                .map_err(unavailable)?;
+                (changed, antigravity_verified(&plan.spec)?, Vec::new())
             }
         };
         if plan.preview.operation == CaptureSetupOperation::Install && !verified {
@@ -376,6 +393,7 @@ impl Application {
                     .map_err(|_| unavailable("OpenCode native event is not valid bounded JSON"))?;
                 opencode::capture_plugin_event(payload, observed_at)?.observation
             }
+            Harness::Antigravity => antigravity_observation(input, version, observed_at)?,
         };
         validate_capture_spool_paths(paths)?;
         self.open_capture(&paths.spool_dir)?.capture(&observation)
@@ -566,6 +584,104 @@ fn preview_opencode(
         return Ok(AdapterPlan::Noop);
     }
     Ok(AdapterPlan::OpenCode(plan))
+}
+
+/// One `agy` hook delivery with its searchable projection beside the original.
+fn antigravity_observation(
+    input: &[u8],
+    version: &str,
+    observed_at: Timestamp,
+) -> Result<cutokyo_domain::RawObservation> {
+    let payload = serde_json::from_slice(input).map_err(|_| {
+        ContractError::new(
+            ErrorCode::InvalidInput,
+            "Antigravity native hook input must be a JSON object",
+        )
+    })?;
+    let mut raw = antigravity::capture_hook(payload, version, observed_at)?;
+    let mut projection = antigravity::project_hook(&raw.payload);
+    project_native_cwd(&raw.payload, &mut projection);
+    projection
+        .entry("session_id")
+        .or_insert_with(|| raw.source.native.session_key.clone().into());
+    raw.source.parser_version.push_str("+capture-projection-v1");
+    projection.insert("native_payload".into(), raw.payload);
+    raw.payload = projection.into();
+    Ok(raw)
+}
+
+fn antigravity_hooks_path(spec: &CaptureSetupSpec) -> PathBuf {
+    spec.roots.antigravity.join("hooks.json")
+}
+
+fn antigravity_wanted(spec: &CaptureSetupSpec) -> Result<serde_json::Value> {
+    Ok(antigravity::owned_hooks(&hook_command(spec)?))
+}
+
+fn antigravity_installed(spec: &CaptureSetupSpec) -> Result<Option<serde_json::Value>> {
+    crate::inventory_management::read_owned_node(
+        &antigravity_hooks_path(spec),
+        &[antigravity::OWNED_HOOK],
+    )
+    .map_err(|_| {
+        unavailable("Antigravity hooks.json could not be read. Repair it before changing capture; no native file changed.")
+    })
+}
+
+fn antigravity_verified(spec: &CaptureSetupSpec) -> Result<bool> {
+    Ok(antigravity_installed(spec)? == Some(antigravity_wanted(spec)?))
+}
+
+/// Antigravity hooks live under one named entry that Cutokyo owns whole, so every
+/// change is a single atomic write with its original bytes recorded first, and an
+/// interrupted lifecycle leaves nothing to recover.
+fn preview_antigravity(
+    spec: &CaptureSetupSpec,
+    preview: &mut CaptureSetupPreview,
+) -> Result<AdapterPlan> {
+    let installed = antigravity_installed(spec)?;
+    let wanted = antigravity_wanted(spec)?;
+    preview.verified = installed.as_ref() == Some(&wanted);
+    preview
+        .targets
+        .push("Antigravity user hooks.json (the \"cutokyo\" hook entry only)".into());
+    preview.disclosure.push_str(" Antigravity hooks capture prompts and tool calls; replies and token usage arrive from its transcripts. PreToolUse is never registered, so Cutokyo cannot block a tool call.");
+    match preview.operation {
+        CaptureSetupOperation::Recover => {
+            preview
+                .actions
+                .push("No interrupted intent to recover".into());
+            Ok(AdapterPlan::Noop)
+        }
+        CaptureSetupOperation::Uninstall if installed.is_none() => {
+            preview
+                .actions
+                .push("No owned capture entry to remove".into());
+            Ok(AdapterPlan::Noop)
+        }
+        CaptureSetupOperation::Uninstall => {
+            preview
+                .actions
+                .push("Record the original file, then remove only the \"cutokyo\" entry".into());
+            Ok(AdapterPlan::Antigravity(None))
+        }
+        CaptureSetupOperation::Install if preview.verified => {
+            preview.actions.push("Leave hooks.json unchanged".into());
+            Ok(AdapterPlan::Noop)
+        }
+        CaptureSetupOperation::Install => {
+            preview.actions.push(format!(
+                "Record the original file, then {} the \"cutokyo\" entry for {}",
+                if installed.is_some() {
+                    "replace"
+                } else {
+                    "add"
+                },
+                antigravity::HOOK_EVENTS.join(", ")
+            ));
+            Ok(AdapterPlan::Antigravity(Some(wanted)))
+        }
+    }
 }
 
 fn project_claude_transcript_line(
@@ -849,6 +965,7 @@ fn validate_spec(spec: &CaptureSetupSpec) -> Result<()> {
         Harness::ClaudeCode => &spec.roots.claude,
         Harness::Codex => &spec.roots.codex,
         Harness::OpenCode => &spec.roots.opencode,
+        Harness::Antigravity => &spec.roots.antigravity,
     };
     for path in [native_root, &spec.paths.data_dir] {
         safe_ancestors(path)?;
@@ -1001,6 +1118,7 @@ fn revision(spec: &CaptureSetupSpec) -> Result<String> {
             spec.roots.opencode.join("opencode.jsonc"),
             setup_root.join("opencode/opencode-setup.v1.json"),
         ],
+        Harness::Antigravity => vec![antigravity_hooks_path(spec)],
     };
     if spec.harness == Harness::OpenCode {
         if let Some(config) = &spec.roots.opencode_config {

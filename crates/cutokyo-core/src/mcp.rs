@@ -643,7 +643,12 @@ impl CutokyoReadPort for QueryUseCases {
     fn inventory(&self, input: &InventoryInput) -> DomainResult<InventoryOutput> {
         let harnesses = match input.harness.as_deref() {
             Some(value) => vec![parse_harness(value)?],
-            None => vec![Harness::ClaudeCode, Harness::Codex, Harness::OpenCode],
+            None => vec![
+                Harness::ClaudeCode,
+                Harness::Codex,
+                Harness::OpenCode,
+                Harness::Antigravity,
+            ],
         };
         let mut snapshots = Vec::new();
         let mut unavailable_harnesses = Vec::new();
@@ -786,10 +791,11 @@ fn parse_harness(value: &str) -> DomainResult<Harness> {
         "claude_code" => Ok(Harness::ClaudeCode),
         "codex" => Ok(Harness::Codex),
         "opencode" => Ok(Harness::OpenCode),
+        "antigravity" => Ok(Harness::Antigravity),
         _ => Err(
             ContractError::new(DomainErrorCode::InvalidInput, "unsupported harness").at_field(
                 "harness",
-                "claude_code, codex, or opencode",
+                "claude_code, codex, opencode, or antigravity",
                 "unknown value; content withheld",
             ),
         ),
@@ -1962,6 +1968,7 @@ fn broker_manifest(servers: Vec<BrokerServerManifest>) -> BrokerManifest {
             Harness::ClaudeCode.as_str().to_owned(),
             Harness::Codex.as_str().to_owned(),
             Harness::OpenCode.as_str().to_owned(),
+            Harness::Antigravity.as_str().to_owned(),
         ],
         namespace_delimiter: "__".to_owned(),
         servers,

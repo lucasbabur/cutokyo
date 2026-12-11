@@ -25,6 +25,7 @@ fn spec(root: &Path, harness: Harness) -> std::result::Result<CaptureSetupSpec, 
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
+            antigravity: home.join(".gemini/config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -40,6 +41,7 @@ fn spec(root: &Path, harness: Harness) -> std::result::Result<CaptureSetupSpec, 
             Harness::ClaudeCode => claude_code::TESTED_CLAUDE_VERSION,
             Harness::Codex => codex::SUPPORTED_CODEX_VERSION,
             Harness::OpenCode => opencode::OBSERVED_OPENCODE_VERSION,
+            Harness::Antigravity => "1.5.27",
         }
         .into(),
         harness,
@@ -49,13 +51,19 @@ fn spec(root: &Path, harness: Harness) -> std::result::Result<CaptureSetupSpec, 
 #[test]
 fn capture_setup_installs_verifies_and_restores_only_owned_native_configuration() -> TestResult {
     let app = Application::new();
-    for harness in [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode] {
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
         let root = tempfile::tempdir()?;
         let spec = spec(root.path(), harness)?;
         let target = match harness {
             Harness::ClaudeCode => spec.roots.claude.join("settings.json"),
             Harness::Codex => spec.roots.codex.join("hooks.json"),
             Harness::OpenCode => spec.roots.opencode.join("opencode.json"),
+            Harness::Antigravity => spec.roots.antigravity.join("hooks.json"),
         };
         fs::create_dir_all(target.parent().ok_or("target parent")?)?;
         let original = "{\n  \"unrelated\"  : {\"keep\": true},\n  \"user-only\"  : \"KEEP THIS BYTE LAYOUT\"\n}\n";
@@ -116,7 +124,12 @@ fn capture_setup_installs_verifies_and_restores_only_owned_native_configuration(
 #[test]
 fn capture_setup_snapshot_binds_native_config_and_receiver_and_native_executable() -> TestResult {
     let app = Application::new();
-    for harness in [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode] {
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
         let root = tempfile::tempdir()?;
         let spec = spec(root.path(), harness)?;
         let plan = app.preview_capture_setup(spec.clone(), CaptureSetupOperation::Install)?;
@@ -135,6 +148,7 @@ fn capture_setup_snapshot_binds_native_config_and_receiver_and_native_executable
             Harness::ClaudeCode => spec.roots.claude.join("settings.json"),
             Harness::Codex => spec.roots.codex.join("config.toml"),
             Harness::OpenCode => spec.roots.opencode.join("opencode.json"),
+            Harness::Antigravity => spec.roots.antigravity.join("hooks.json"),
         };
         fs::create_dir_all(target.parent().ok_or("target parent")?)?;
         fs::write(
@@ -175,7 +189,12 @@ fn capture_setup_additive_opencode_global_config_edit_expires_preview() -> TestR
 #[test]
 fn capture_setup_recovery_without_intent_never_installs() -> TestResult {
     let app = Application::new();
-    for harness in [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode] {
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
         let root = tempfile::tempdir()?;
         let spec = spec(root.path(), harness)?;
         let plan = app.preview_capture_setup(spec.clone(), CaptureSetupOperation::Recover)?;
@@ -185,6 +204,7 @@ fn capture_setup_recovery_without_intent_never_installs() -> TestResult {
         assert!(!spec.roots.claude.exists());
         assert!(!spec.roots.codex.exists());
         assert!(!spec.roots.opencode.exists());
+        assert!(!spec.roots.antigravity.exists());
         assert!(
             !spec.paths.data_dir.exists(),
             "no-op recovery must not create private roots"
@@ -202,7 +222,12 @@ fn capture_setup_recovery_without_intent_never_installs() -> TestResult {
 #[test]
 fn capture_setup_accepts_any_version_but_refuses_nonexecutable_receivers() -> TestResult {
     let root = tempfile::tempdir()?;
-    for harness in [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode] {
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
         for version in ["0.0.1", "99.0.0"] {
             let mut spec = spec(root.path(), harness)?;
             spec.version = version.into();

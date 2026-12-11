@@ -763,7 +763,9 @@ fn mutate_config(
     mutation: Mutation<'_>,
 ) -> std::result::Result<MutatedConfig, ManagedConfigError> {
     match harness {
-        Harness::ClaudeCode => mutate_json(input, "mcpServers", mutation, harness),
+        Harness::ClaudeCode | Harness::Antigravity => {
+            mutate_json(input, "mcpServers", mutation, harness)
+        }
         Harness::OpenCode => mutate_json(input, "mcp", mutation, harness),
         Harness::Codex => mutate_toml(input, mutation),
     }
@@ -878,7 +880,7 @@ fn managed_json_value(
     command: &BrokerCommand,
 ) -> std::result::Result<Value, ManagedConfigError> {
     match harness {
-        Harness::ClaudeCode => Ok(json!({
+        Harness::ClaudeCode | Harness::Antigravity => Ok(json!({
             "command": command.executable,
             "args": command.args,
         })),

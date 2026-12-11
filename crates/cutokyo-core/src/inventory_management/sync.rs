@@ -1,5 +1,5 @@
 //! Converges MCP servers, skill bundles and instruction files across Claude Code,
-//! Codex and `OpenCode` through the same checked install and recovery paths as the
+//! Codex, `OpenCode` and, once it is installed, Antigravity, through the same checked install and recovery paths as the
 //! single-item inventory actions. Hooks and plugins have no faithful conversion.
 use super::{
     Entry, Harness, InventoryResult, InventoryRoots, Snapshot, Source, atomic_write, convert_mcp,
@@ -11,7 +11,15 @@ use serde::Serialize;
 use std::fmt::Write as _;
 use std::{collections::BTreeMap, fs, path::Path, path::PathBuf};
 
-const HARNESSES: [Harness; 3] = [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode];
+/// Harnesses a sync writes to. Antigravity joins only once its configuration
+/// folder exists, so a sync never creates it for someone who does not use it.
+fn harnesses(roots: &InventoryRoots) -> Vec<Harness> {
+    let mut harnesses = vec![Harness::ClaudeCode, Harness::Codex, Harness::OpenCode];
+    if roots.antigravity.is_dir() {
+        harnesses.push(Harness::Antigravity);
+    }
+    harnesses
+}
 
 /// What `cutokyo sync` would change, or changed, to make the harnesses match.
 #[derive(Clone, Debug, Serialize)]
@@ -139,9 +147,9 @@ fn readers(kind: &str, h: Harness, project: bool) -> Vec<Harness> {
         ("skill" | "instruction", Harness::ClaudeCode) => {
             vec![Harness::ClaudeCode, Harness::OpenCode]
         }
-        // Both read the project's root AGENTS.md.
-        ("instruction", Harness::Codex | Harness::OpenCode) if project => {
-            vec![Harness::Codex, Harness::OpenCode]
+        // All three read the project's root AGENTS.md.
+        ("instruction", Harness::Codex | Harness::OpenCode | Harness::Antigravity) if project => {
+            vec![Harness::Codex, Harness::OpenCode, Harness::Antigravity]
         }
         _ => vec![h],
     }
@@ -434,7 +442,7 @@ impl Planner<'_> {
             covered.push(Harness::OpenCode);
         }
         let mut replaced: Vec<&str> = Vec::new();
-        for h in HARNESSES {
+        for h in harnesses(self.roots) {
             if !covered.contains(&h) {
                 self.add(src, h, &mut covered);
                 continue;

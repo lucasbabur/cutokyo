@@ -34,9 +34,9 @@ use unicode_normalization::UnicodeNormalization as _;
 use uuid::Uuid;
 
 /// Current forward-only database schema version.
-pub const DATABASE_SCHEMA_VERSION: u32 = 7;
+pub const DATABASE_SCHEMA_VERSION: u32 = 8;
 /// Current rebuildable projection derivation version.
-pub const DERIVE_VERSION: u32 = 5;
+pub const DERIVE_VERSION: u32 = 6;
 /// Busy timeout required on every SQLite connection.
 pub const SQLITE_BUSY_TIMEOUT_MILLIS: u32 = 5_000;
 /// Automatic passive checkpoint page threshold.
@@ -57,6 +57,9 @@ const MIGRATION_4: &str = include_str!("../migrations/0004_native_history_import
 const MIGRATION_5: &str = include_str!("../migrations/0005_history_import_usage_rule.sql");
 const MIGRATION_6: &str = include_str!("../migrations/0006_rescan_subagent_threads.sql");
 const MIGRATION_7: &str = include_str!("../migrations/0007_rescan_history.sql");
+const MIGRATION_8: &str = include_str!("../migrations/0008_antigravity_harness.sql");
+/// Schema version whose migration rebuilds `raw_observations` with foreign keys off.
+const RAW_OBSERVATIONS_REBUILD_VERSION: usize = 8;
 const HEALTH_DIMENSIONS: [&str; 11] = [
     "health_persistence",
     "quarantine",
@@ -2849,18 +2852,35 @@ fn migrations() -> Migrations<'static> {
         M::up(MIGRATION_5),
         M::up(MIGRATION_6),
         M::up(MIGRATION_7),
+        M::up(MIGRATION_8).foreign_key_check(),
     ])
 }
 
 fn migrate_forward(connection: &mut Connection) -> Result<()> {
-    refuse_newer_schema(connection)?;
-    migrations()
+    let version = refuse_newer_schema(connection)?;
+    let migrations = migrations();
+    if (version as usize) < RAW_OBSERVATIONS_REBUILD_VERSION - 1 {
+        migrations
+            .to_version(connection, RAW_OBSERVATIONS_REBUILD_VERSION - 1)
+            .map_err(|error| sqlite_error("migrate database forward", &error))?;
+    }
+    // Rebuilding a parent table must not cascade-delete its children, and SQLite
+    // only honors this pragma outside a transaction. The migration itself checks
+    // every foreign key before it commits.
+    connection
+        .pragma_update(None, "foreign_keys", false)
+        .map_err(|error| sqlite_error("pause SQLite foreign keys", &error))?;
+    let migrated = migrations
         .to_latest(connection)
-        .map_err(|error| sqlite_error("migrate database forward", &error))?;
-    Ok(())
+        .map_err(|error| sqlite_error("migrate database forward", &error));
+    connection
+        .pragma_update(None, "foreign_keys", true)
+        .map_err(|error| sqlite_error("enable SQLite foreign keys", &error))?;
+    migrated
 }
 
-fn refuse_newer_schema(connection: &Connection) -> Result<()> {
+/// Returns the database's current schema version, refusing one newer than this binary.
+fn refuse_newer_schema(connection: &Connection) -> Result<u32> {
     let version: u32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(|error| sqlite_error("read database schema version", &error))?;
@@ -2875,7 +2895,7 @@ fn refuse_newer_schema(connection: &Connection) -> Result<()> {
             version.to_string(),
         ));
     }
-    Ok(())
+    Ok(version)
 }
 
 fn open_write_connection(path: &Path) -> Result<Connection> {
@@ -3884,14 +3904,14 @@ fn derive_tool_call_tx(
         .and_then(Value::as_str);
     transaction
         .execute(
-            "INSERT INTO tool_calls(tool_call_id, session_id, turn_id, native_tool_call_id, tool_name, skill_name, input_json, output_json, state, started_at, started_at_epoch, ended_at, ended_at_epoch, winning_observation_id, source_priority, captured_at_epoch, conflict) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 0) ON CONFLICT(tool_call_id) DO UPDATE SET session_id=excluded.session_id, turn_id=COALESCE(excluded.turn_id, tool_calls.turn_id), native_tool_call_id=COALESCE(excluded.native_tool_call_id, tool_calls.native_tool_call_id), tool_name=excluded.tool_name, skill_name=COALESCE(excluded.skill_name, tool_calls.skill_name), input_json=COALESCE(excluded.input_json, tool_calls.input_json), output_json=COALESCE(excluded.output_json, tool_calls.output_json), state=CASE WHEN excluded.state='unknown' THEN tool_calls.state ELSE excluded.state END, started_at=excluded.started_at, started_at_epoch=excluded.started_at_epoch, ended_at=COALESCE(excluded.ended_at, tool_calls.ended_at), ended_at_epoch=COALESCE(excluded.ended_at_epoch, tool_calls.ended_at_epoch), winning_observation_id=excluded.winning_observation_id, source_priority=excluded.source_priority, captured_at_epoch=excluded.captured_at_epoch, conflict=tool_calls.conflict OR tool_calls.tool_name <> excluded.tool_name WHERE excluded.source_priority < tool_calls.source_priority OR (excluded.source_priority = tool_calls.source_priority AND (excluded.captured_at_epoch > tool_calls.captured_at_epoch OR (excluded.captured_at_epoch = tool_calls.captured_at_epoch AND excluded.winning_observation_id < tool_calls.winning_observation_id)))",
+            "INSERT INTO tool_calls(tool_call_id, session_id, turn_id, native_tool_call_id, tool_name, skill_name, input_json, output_json, state, started_at, started_at_epoch, ended_at, ended_at_epoch, winning_observation_id, source_priority, captured_at_epoch, conflict) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 0) ON CONFLICT(tool_call_id) DO UPDATE SET session_id=excluded.session_id, turn_id=COALESCE(excluded.turn_id, tool_calls.turn_id), native_tool_call_id=COALESCE(excluded.native_tool_call_id, tool_calls.native_tool_call_id), tool_name=excluded.tool_name, skill_name=COALESCE(excluded.skill_name, tool_calls.skill_name), input_json=COALESCE(excluded.input_json, tool_calls.input_json), output_json=COALESCE(excluded.output_json, tool_calls.output_json), state=CASE WHEN excluded.state='unknown' THEN tool_calls.state ELSE excluded.state END, started_at=CASE WHEN tool_calls.started_at_epoch < excluded.started_at_epoch THEN tool_calls.started_at ELSE excluded.started_at END, started_at_epoch=MIN(tool_calls.started_at_epoch, excluded.started_at_epoch), ended_at=COALESCE(excluded.ended_at, tool_calls.ended_at), ended_at_epoch=COALESCE(excluded.ended_at_epoch, tool_calls.ended_at_epoch), winning_observation_id=excluded.winning_observation_id, source_priority=excluded.source_priority, captured_at_epoch=excluded.captured_at_epoch, conflict=tool_calls.conflict OR tool_calls.tool_name <> excluded.tool_name WHERE excluded.source_priority < tool_calls.source_priority OR (excluded.source_priority = tool_calls.source_priority AND (excluded.captured_at_epoch > tool_calls.captured_at_epoch OR (excluded.captured_at_epoch = tool_calls.captured_at_epoch AND excluded.winning_observation_id < tool_calls.winning_observation_id)))",
             params![tool_call_id, session_id.as_str(), turn_id, native_tool_call_id, tool_name, skill_name, input_json, output_json, state, started.as_str(), started.unix_timestamp(), ended.as_ref().map(Timestamp::as_str), ended.as_ref().map(Timestamp::unix_timestamp), observation.observation_id.as_str(), priority, captured],
         )
         .map_err(|error| sqlite_error("derive tool call", &error))?;
     transaction
         .execute(
-            "UPDATE tool_calls SET turn_id=COALESCE(turn_id, ?2), native_tool_call_id=COALESCE(native_tool_call_id, ?3), skill_name=COALESCE(skill_name, ?4), input_json=COALESCE(input_json, ?5), output_json=COALESCE(output_json, ?6), state=CASE WHEN state='unknown' AND ?7<>'unknown' THEN ?7 ELSE state END, ended_at=COALESCE(ended_at, ?8), ended_at_epoch=COALESCE(ended_at_epoch, ?9), conflict=conflict OR tool_name<>?10 WHERE tool_call_id=?1",
-            params![tool_call_id, turn_id, native_tool_call_id, skill_name, input_json, output_json, state, ended.as_ref().map(Timestamp::as_str), ended.as_ref().map(Timestamp::unix_timestamp), tool_name],
+            "UPDATE tool_calls SET turn_id=COALESCE(turn_id, ?2), native_tool_call_id=COALESCE(native_tool_call_id, ?3), skill_name=COALESCE(skill_name, ?4), input_json=COALESCE(input_json, ?5), output_json=COALESCE(output_json, ?6), state=CASE WHEN state='unknown' AND ?7<>'unknown' THEN ?7 ELSE state END, ended_at=COALESCE(ended_at, ?8), ended_at_epoch=COALESCE(ended_at_epoch, ?9), conflict=conflict OR tool_name<>?10, started_at=CASE WHEN ?11 < started_at_epoch THEN ?12 ELSE started_at END, started_at_epoch=MIN(started_at_epoch, ?11) WHERE tool_call_id=?1",
+            params![tool_call_id, turn_id, native_tool_call_id, skill_name, input_json, output_json, state, ended.as_ref().map(Timestamp::as_str), ended.as_ref().map(Timestamp::unix_timestamp), tool_name, started.unix_timestamp(), started.as_str()],
         )
         .map_err(|error| sqlite_error("fill unknown tool-call facts", &error))?;
     Ok(())
@@ -6220,6 +6240,7 @@ fn parse_harness(value: &str) -> Result<Harness> {
         "claude_code" => Ok(Harness::ClaudeCode),
         "codex" => Ok(Harness::Codex),
         "opencode" => Ok(Harness::OpenCode),
+        "antigravity" => Ok(Harness::Antigravity),
         _ => Err(ContractError::new(
             ErrorCode::InvalidContract,
             "stored harness is unknown",
@@ -6471,9 +6492,9 @@ pub use inline_programs::{
 #[path = "store_history.rs"]
 mod history;
 pub use history::{
-    HistoryBatchOutcome, HistoryImportPolicy, HistorySourceState, HistorySourceStatus,
-    HistorySourceSummary, OpenCodeDatabase, OpenCodeMessageRow, OpenCodePartRow,
-    OpenCodeSessionRow,
+    AntigravityConversationRow, HistoryBatchOutcome, HistoryImportPolicy, HistorySourceState,
+    HistorySourceStatus, HistorySourceSummary, OpenCodeDatabase, OpenCodeMessageRow,
+    OpenCodePartRow, OpenCodeSessionRow, antigravity_conversations,
 };
 
 #[cfg(test)]

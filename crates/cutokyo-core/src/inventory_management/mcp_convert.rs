@@ -29,6 +29,10 @@
 //! - `oauth` is an object (`clientId`, `clientSecret`, `scope`) or `false`.
 //! - `{env:VAR}` and `{file:path}` substitute in config strings; there is no default syntax.
 //!
+//! Antigravity, its bundled `agy-customizations` MCP guide (agy 1.5.27, 2026-12-10)
+//! - stdio: `command`, `args`, `env`; remote: `url` (streamable HTTP only).
+//! - No headers, OAuth, timeouts, `cwd`, per-server enabled flag, or variable expansion.
+//!
 //! A field with an equivalent is mapped. A field without one is never copied
 //! silently: its name (never its value) is returned so the install preview can list it.
 use super::{Harness, InventoryResult, Value, canonical_mcp};
@@ -48,6 +52,7 @@ fn label(h: Harness) -> &'static str {
         Harness::ClaudeCode => "Claude Code",
         Harness::Codex => "Codex",
         Harness::OpenCode => "OpenCode",
+        Harness::Antigravity => "Antigravity",
     }
 }
 
@@ -130,7 +135,9 @@ fn bearer_placeholder(s: &str) -> Option<&str> {
 }
 fn unexpanded(target: Harness, s: &str) -> bool {
     match target {
-        Harness::Codex => s.contains("${") || s.contains("{env:") || s.contains("{file:"),
+        Harness::Codex | Harness::Antigravity => {
+            s.contains("${") || s.contains("{env:") || s.contains("{file:")
+        }
         Harness::ClaudeCode => s.contains("{file:"),
         Harness::OpenCode => s.contains("${"),
     }
@@ -169,6 +176,7 @@ const KNOWN_CLAUDE: &[&str] = &[
     "oauth",
     "timeout",
 ];
+const KNOWN_ANTIGRAVITY: &[&str] = &["command", "args", "env", "url"];
 const KNOWN_CODEX: &[&str] = &[
     "command",
     "args",
@@ -291,6 +299,7 @@ fn parse(h: Harness, obj: &Map<String, Value>) -> Neutral {
         Harness::ClaudeCode => KNOWN_CLAUDE,
         Harness::Codex => KNOWN_CODEX,
         Harness::OpenCode => KNOWN_OPENCODE,
+        Harness::Antigravity => KNOWN_ANTIGRAVITY,
     };
     let mut n = Neutral {
         enabled: obj.get("enabled").and_then(Value::as_bool).unwrap_or(true),
@@ -307,7 +316,7 @@ fn parse(h: Harness, obj: &Map<String, Value>) -> Neutral {
     let (env_key, header_key) = match h {
         Harness::OpenCode => ("environment", "headers"),
         Harness::Codex => ("env", "http_headers"),
-        Harness::ClaudeCode => ("env", "headers"),
+        Harness::ClaudeCode | Harness::Antigravity => ("env", "headers"),
     };
     n.env = neutral_map(h, strings(obj, env_key));
     n.headers = neutral_map(h, strings(obj, header_key));
@@ -325,6 +334,7 @@ fn parse(h: Harness, obj: &Map<String, Value>) -> Neutral {
         }
         Harness::Codex => parse_codex(&mut n, obj),
         Harness::OpenCode => parse_opencode(&mut n, obj),
+        Harness::Antigravity => {}
     }
     n
 }
@@ -499,11 +509,32 @@ fn header_map(e: &mut Emit, n: &Neutral) {
         e.put("oauth", Value::Object(oauth));
     }
 }
+/// Antigravity remote servers take only a streamable HTTP URL.
+fn antigravity_remote(e: &mut Emit, n: &Neutral) {
+    for (present, name) in [
+        (!n.headers.is_empty(), "headers"),
+        (n.bearer_env.is_some(), "bearer_token_env_var"),
+        (!n.header_envs.is_empty(), "env_http_headers"),
+        (n.headers_helper.is_some(), "headers helper"),
+        (n.client_id.is_some(), "oauth.clientId"),
+        (n.callback_port.is_some(), "oauth.callbackPort"),
+        (n.scopes.is_some(), "oauth scopes"),
+    ] {
+        if present {
+            e.drop_field(name);
+        }
+    }
+    if n.sse {
+        e.note("Antigravity connects over streamable HTTP only; this server was configured as SSE and may not connect.".into());
+    }
+}
 fn emit_remote(e: &mut Emit, n: &Neutral) {
     let url = e.s("url", n.url.as_deref().unwrap_or_default());
     e.put("url", json!(url));
     if e.target == Harness::Codex {
         codex_headers(e, n);
+    } else if e.target == Harness::Antigravity {
+        antigravity_remote(e, n);
     } else {
         header_map(e, n);
     }
@@ -534,7 +565,7 @@ fn emit_stdio(e: &mut Emit, n: &Neutral, command: &str, args: &[String]) {
             e.put("command", json!(command));
             e.put("args", json!(args));
         }
-        Harness::Codex => {
+        Harness::Codex | Harness::Antigravity => {
             e.put("command", json!(command));
             e.put("args", json!(args));
         }
@@ -623,6 +654,14 @@ fn emit_timeouts(e: &mut Emit, source: Harness, n: &Neutral) {
                 ));
             }
         }
+        Harness::Antigravity => {
+            if n.startup_ms.is_some() {
+                e.drop_field(n.startup_field);
+            }
+            if n.tool_sec.is_some() {
+                e.drop_field(n.tool_field);
+            }
+        }
         Harness::ClaudeCode => {
             if n.startup_ms.is_some() {
                 e.drop_field(&format!(
@@ -649,8 +688,11 @@ pub(super) fn convert(source: Harness, target: Harness, v: &Value) -> InventoryR
     canonical_mcp(source, v)?;
     let obj = v.as_object().ok_or("MCP entry must be an object/table")?;
     let n = parse(source, obj);
-    if !n.enabled && target == Harness::ClaudeCode {
-        return Err("Claude Code has no per-server disabled flag in its config file, so copying this disabled server would silently enable it. Enable it in the source first, or manage it with Claude's /mcp command.".into());
+    if !n.enabled && matches!(target, Harness::ClaudeCode | Harness::Antigravity) {
+        return Err(format!(
+            "{} has no per-server disabled flag in its config file, so copying this disabled server would silently enable it. Enable it in the source first.",
+            label(target)
+        ));
     }
     let mut e = Emit {
         target,
@@ -664,7 +706,7 @@ pub(super) fn convert(source: Harness, target: Harness, v: &Value) -> InventoryR
         emit_stdio(&mut e, &n, command, args);
     }
     emit_timeouts(&mut e, source, &n);
-    if target != Harness::ClaudeCode {
+    if matches!(target, Harness::Codex | Harness::OpenCode) {
         e.put("enabled", json!(n.enabled));
     }
     let value = Value::Object(e.out);

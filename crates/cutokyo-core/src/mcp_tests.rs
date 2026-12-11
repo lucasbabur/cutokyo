@@ -165,6 +165,7 @@ fn mcp_agent_metrics_real_read_port_bounds_windows() -> TestResult {
             claude: root.path().join("claude"),
             codex: root.path().join("codex"),
             opencode: root.path().join("opencode"),
+            antigravity: root.path().join("antigravity"),
         },
         &crate::app::HistoryImportOptions::unbounded(Vec::new()),
     )?;
@@ -495,7 +496,10 @@ fn failure_isolation_broker() -> Result<McpBroker, BrokerError> {
 async fn mcp_broker_namespaces_contains_failures_hides_disabled_and_times_out() -> TestResult {
     let broker = failure_isolation_broker()?;
     let manifest = broker.manifest().await;
-    assert_eq!(manifest.harnesses, ["claude_code", "codex", "opencode"]);
+    assert_eq!(
+        manifest.harnesses,
+        ["claude_code", "codex", "opencode", "antigravity"]
+    );
     assert_eq!(manifest.servers.len(), 5);
     assert!(
         manifest.servers[0]

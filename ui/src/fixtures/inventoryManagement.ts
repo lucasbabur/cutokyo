@@ -1,17 +1,18 @@
-import type {
-  ActionReceipt,
-  CommandClient,
-  Harness,
-  InventoryDocument,
-  InventoryItem,
+import {
+  HARNESS_ORDER,
+  type ActionReceipt,
+  type CommandClient,
+  type Harness,
+  type InventoryDocument,
+  type InventoryItem,
 } from "../contracts.js";
 import type { FixtureState } from "./scenarios.js";
 
-const HARNESSES: readonly Harness[] = ["claude_code", "codex", "opencode"];
 const ROOTS: Record<Harness, string> = {
   claude_code: ".claude",
   codex: ".codex",
   opencode: ".opencode",
+  antigravity: ".agents",
 };
 
 type ManagementCommands = Pick<
@@ -84,7 +85,7 @@ export function createInventoryFixtureManagement(
       unavailableReason: item.managedByCutokyo
         ? "Cutokyo manages this capture or search entry. Use Settings or uninstall to change it."
         : null,
-      installTargets: HARNESSES.map((harness) => {
+      installTargets: HARNESS_ORDER.map((harness) => {
         const exists = state.inventory.items.some(
           (entry) =>
             entry.name === item.name &&
