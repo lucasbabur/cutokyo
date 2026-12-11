@@ -2069,7 +2069,10 @@ async fn mcp_broker_all_harnesses() -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(E2eMcpConnector),
     )?;
     let manifest = broker.manifest().await;
-    assert_eq!(manifest.harnesses, ["claude_code", "codex", "opencode"]);
+    assert_eq!(
+        manifest.harnesses,
+        ["claude_code", "codex", "opencode", "antigravity"]
+    );
     let serialized_manifest = serde_json::to_string(&manifest)?;
     assert!(serialized_manifest.contains("stdio__query"));
     assert!(serialized_manifest.contains("http__query"));
