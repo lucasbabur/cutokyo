@@ -410,25 +410,24 @@ fn health_snapshot(state: tauri::State<'_, DesktopService>) -> Result<Value, Str
     state.health()
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri implements `CommandArg` for `State`, not `&State`"
-)]
+// Health checks can scan the whole database, so they run off the window's thread.
 #[tauri::command]
-fn retry_health_dimension(
-    state: tauri::State<'_, DesktopService>,
-    dimension_id: &str,
+async fn retry_health_dimension(
+    app: tauri::AppHandle,
+    dimension_id: String,
 ) -> Result<Value, String> {
-    state.retry_health(dimension_id)
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<DesktopService>().retry_health(&dimension_id)
+    })
+    .await
+    .map_err(|error| format!("Health retry worker failed: {error}"))?
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri implements `CommandArg` for `State`, not `&State`"
-)]
 #[tauri::command]
-fn run_doctor(state: tauri::State<'_, DesktopService>) -> Result<Value, String> {
-    state.doctor()
+async fn run_doctor(app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<DesktopService>().doctor())
+        .await
+        .map_err(|error| format!("Diagnostics worker failed: {error}"))?
 }
 
 #[tauri::command]
