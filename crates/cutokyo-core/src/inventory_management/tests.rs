@@ -754,6 +754,49 @@ fn symlink_ancestors_bundle_assets_and_nonregular_destinations_are_rejected()
     );
     Ok(())
 }
+#[cfg(unix)]
+#[test]
+fn a_skipped_instruction_file_is_named_with_its_reason() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir()?;
+    let r = roots(temp.path());
+    write(&r.claude.join("AGENTS.md"), b"# Shared instructions")?;
+    symlink("AGENTS.md", r.claude.join("CLAUDE.md"))?;
+    let inventory = discover(&r)?;
+    let expected = format!(
+        "Skipped instruction file {}",
+        r.claude.join("CLAUDE.md").display()
+    );
+    assert!(
+        inventory
+            .notices
+            .iter()
+            .any(|notice| notice.starts_with(&expected) && notice.contains("symlink")),
+        "{:?}",
+        inventory.notices
+    );
+    Ok(())
+}
+#[test]
+fn hidden_staging_and_trash_folders_are_not_listed_as_skills()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let r = roots(temp.path());
+    for folder in [
+        "skills/synced/a/docx",
+        "skills/synced/a/.staging/1/.replaced-1-x",
+        "skills/.trash/b/old",
+    ] {
+        write(
+            &r.claude.join(folder).join("SKILL.md"),
+            b"---\nname: docx\ndescription: Word documents\n---\n# docx",
+        )?;
+    }
+    let inventory = discover(&r)?;
+    let names: Vec<_> = inventory.items.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, vec!["docx"]);
+    Ok(())
+}
 #[test]
 fn bundle_assets_are_not_listed_travel_with_the_skill_and_ignored_dirs_stay_out()
 -> Result<(), Box<dyn std::error::Error>> {
