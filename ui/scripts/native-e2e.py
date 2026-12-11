@@ -75,10 +75,10 @@ def reserve_port() -> socket.socket:
     return reservation
 
 
-def build_environment(root: Path) -> dict[str, str]:
+def build_environment(root: Path, target: Path) -> dict[str, str]:
     return {
         **os.environ,
-        "CARGO_TARGET_DIR": str(root / "target"),
+        "CARGO_TARGET_DIR": str(target),
         "CUTOKYO_NATIVE_ASSET_DIR": str(root / "assets"),
     }
 
@@ -92,8 +92,8 @@ def tauri_config(root: Path) -> dict[str, object]:
     }
 
 
-def extract_package(root: Path, env: dict[str, str]) -> tuple[Path, Path]:
-    packages = list((root / "target/debug/bundle/deb").glob("*.deb"))
+def extract_package(root: Path, target: Path, env: dict[str, str]) -> tuple[Path, Path]:
+    packages = list((target / "debug/bundle/deb").glob("*.deb"))
     if len(packages) != 1:
         raise RuntimeError(f"Expected one built Debian package, found {len(packages)}")
     package = packages[0]
@@ -236,7 +236,7 @@ def run_native_phase(application: Path, env: dict[str, str], phase: str) -> int:
     return pid
 
 
-def run_onboarding_worlds(build_root: Path, package: Path, evidence: Path,
+def run_onboarding_worlds(target: Path, package: Path, evidence: Path,
                           build_env: dict[str, str]) -> None:
     """Additional package journeys never seed normalized desktop observations."""
     worlds = []
@@ -250,15 +250,15 @@ def run_onboarding_worlds(build_root: Path, package: Path, evidence: Path,
             env = runtime_environment(root, evidence, application, port)
             env.pop("CUTOKYO_DESKTOP_TEST_FIXTURE")
             (root / "bin").mkdir(mode=0o700)
-            shutil.copy2(build_root / "target/debug/cutokyo", root / "bin/cutokyo")
+            shutil.copy2(target / "debug/cutokyo", root / "bin/cutokyo")
             if journey == "capture-setup":
                 for name in ("claude", "codex", "opencode"):
-                    shutil.copy2(build_root / "target/debug/fake-resume-harness", root / f"bin/{name}")
+                    shutil.copy2(target / "debug/fake-resume-harness", root / f"bin/{name}")
                 for relative in ("home/.claude/settings.json", "home/.codex/hooks.json", "config/opencode/opencode.json"):
-                    target = root / relative
-                    target.parent.mkdir(parents=True, mode=0o700)
-                    target.write_text('{\n  "user-only"  : "KEEP PACKAGE BYTE LAYOUT"\n}\n')
-                    target.chmod(0o600)
+                    config = root / relative
+                    config.parent.mkdir(parents=True, mode=0o700)
+                    config.write_text('{\n  "user-only"  : "KEEP PACKAGE BYTE LAYOUT"\n}\n')
+                    config.chmod(0o600)
             worlds.append({"journey": journey, "root": str(root), "application": str(application),
                            "application_sha256": sha256(application), "package_sha256": sha256(package),
                            "receiver_sha256": sha256(root / "bin/cutokyo"), "fixture_seeding": False})
@@ -341,26 +341,32 @@ def main() -> None:
     evidence_parent = REPOSITORY / "target/native-evidence"
     evidence_parent.mkdir(parents=True, exist_ok=True)
     evidence = Path(tempfile.mkdtemp(prefix="attempt-", dir=evidence_parent))
+    # The debug build is several GB; /tmp is often a RAM tmpfs, so it lives on
+    # disk under the repository target directory, owned by this invocation.
+    builds = REPOSITORY / "target/native-builds"
+    builds.mkdir(parents=True, exist_ok=True)
+    target = Path(tempfile.mkdtemp(prefix="build-", dir=builds))
     root = Path(tempfile.mkdtemp(prefix="cutokyo-native-test-wdio-"))
     print(f"Native package evidence: {evidence}", flush=True)
+    print(f"Native build directory: {target}", flush=True)
     print(f"Isolated native root: {root}", flush=True)
     # Preserve unsuccessful roots and artifacts. Successful roots are removed only
     # after run() has stopped and waited for its owned process group.
-    env = build_environment(root)
+    env = build_environment(root, target)
     run(["cargo", "build", "--locked", "--manifest-path", str(REPOSITORY / "Cargo.toml"),
          "-p", "fake-harness", "--bin", "fake-resume-harness"], cwd=REPOSITORY, env=env)
     run(["cargo", "build", "--locked", "--manifest-path", str(REPOSITORY / "Cargo.toml"),
          "-p", "cutokyo-cli", "--bin", "cutokyo"], cwd=REPOSITORY, env=env)
     run(["pnpm", "exec", "tauri", "build", "--debug", "--bundles", "deb", "--features", "native-e2e",
          "--config", json.dumps(tauri_config(root))], cwd=REPOSITORY / "crates/cutokyo-desktop", env=env)
-    package, application = extract_package(root, env)
+    package, application = extract_package(root, target, env)
     retained_package = evidence / package.name
     shutil.copy2(package, retained_package)
     if sha256(retained_package) != sha256(package):
         raise RuntimeError("Retained native package differs from the tested artifact")
     (root / "bin").mkdir(mode=0o700)
-    shutil.copy2(root / "target/debug/fake-resume-harness", root / "bin/claude")
-    shutil.copy2(root / "target/debug/cutokyo", root / "bin/cutokyo")
+    shutil.copy2(target / "debug/fake-resume-harness", root / "bin/claude")
+    shutil.copy2(target / "debug/cutokyo", root / "bin/cutokyo")
     with reserve_port() as reservation:
         port = reservation.getsockname()[1]
         native_env = runtime_environment(root, evidence, application, port)
@@ -387,10 +393,11 @@ def main() -> None:
             raise RuntimeError("Native app was not restarted in a fresh process")
         with (evidence / "native-process-restart.json").open("x") as output:
             json.dump({"save_pid": first_pid, "reopen_pid": second_pid}, output)
-    run_onboarding_worlds(root, package, evidence, env)
+    run_onboarding_worlds(target, package, evidence, env)
     shutil.copy2(root / "resume-audit.txt", evidence / "resume-audit.txt")
     shutil.copy2(root / "resume-audit.context.json", evidence / "resume-audit.context.json")
     shutil.rmtree(root)
+    shutil.rmtree(target)
 
 
 if __name__ == "__main__":
