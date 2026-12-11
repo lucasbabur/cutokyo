@@ -527,6 +527,15 @@ fn search_fixture_fields(harness: Harness) -> SearchFixtureFields {
             "OpenCodeEdit",
             "opencode-contract",
         ],
+        Harness::Antigravity => [
+            "2026-09-19T09:30:00Z",
+            "2026-09-19T09:31:00Z",
+            "antigravity projection needle",
+            "project-antigravity",
+            "feature/antigravity-search",
+            "run_command",
+            "antigravity-contract",
+        ],
     };
     SearchFixtureFields {
         from: fields[0],
@@ -544,6 +553,7 @@ fn expected_resume_command(harness: Harness, target: &str) -> (&'static str, Vec
         Harness::ClaudeCode => ("claude", vec!["--resume".to_owned(), target.to_owned()]),
         Harness::Codex => ("codex", vec!["resume".to_owned(), target.to_owned()]),
         Harness::OpenCode => ("opencode", vec!["--session".to_owned(), target.to_owned()]),
+        Harness::Antigravity => ("agy", vec!["--conversation".to_owned(), target.to_owned()]),
     }
 }
 
