@@ -1510,6 +1510,11 @@ impl DesktopService {
     }
 
     pub(crate) fn doctor(&self) -> Result<Value, String> {
+        // Diagnostics run the database check, as `cutokyo doctor` does; a read-only
+        // window reports the last recorded result instead.
+        if let DesktopCore::Owner(local) = &*self.core()? {
+            local.integrity_check().map_err(contract_error)?;
+        }
         let snapshot = self.core()?.health()?;
         let checks = snapshot
             .dimensions
@@ -3263,6 +3268,19 @@ mod tests {
         assert!(runtime.contains("fn desktop_capabilities()"));
         assert!(runtime.contains("            desktop_capabilities,"));
         assert!(!runtime.contains("guard_coverage"));
+        Ok(())
+    }
+
+    #[test]
+    fn diagnostics_run_the_integrity_check() -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let service = DesktopService::open(test_paths(directory.path())?)?;
+        let report = service.doctor()?;
+        let integrity = report["checks"]
+            .as_array()
+            .and_then(|checks| checks.iter().find(|check| check["name"] == "integrity"))
+            .ok_or("integrity check missing")?;
+        assert_eq!(integrity["state"], "healthy", "{report}");
         Ok(())
     }
 
