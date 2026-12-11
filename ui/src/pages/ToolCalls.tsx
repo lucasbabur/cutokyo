@@ -2,13 +2,14 @@ import { ArrowLeft, ExternalLink, Search } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { useCommands, useCommandResource } from "../commands/context.js";
-import type {
-  ToolCallDateRange,
-  ToolCallFilters,
-  ToolCallOutcome,
-  ToolCallSample,
-  ToolCallSamplesResponse,
-  ToolCallStat,
+import {
+  HARNESS_ORDER,
+  type ToolCallDateRange,
+  type ToolCallFilters,
+  type ToolCallOutcome,
+  type ToolCallSample,
+  type ToolCallSamplesResponse,
+  type ToolCallStat,
 } from "../contracts.js";
 import {
   HARNESS_NAMES,
@@ -53,9 +54,7 @@ function retainedFilters(): ToolCallFilters {
     const fields = saved as Record<string, unknown>;
     return {
       ...DEFAULT_FILTERS,
-      harness: ["all", "claude_code", "codex", "opencode"].includes(
-        String(fields.harness),
-      )
+      harness: ["all", ...HARNESS_ORDER].includes(String(fields.harness))
         ? (fields.harness as ToolCallFilters["harness"])
         : "all",
       dateRange: DATE_RANGES.includes(fields.dateRange as ToolCallDateRange)

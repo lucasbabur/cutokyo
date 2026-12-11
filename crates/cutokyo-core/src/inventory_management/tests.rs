@@ -5,6 +5,7 @@ fn roots(root: &Path) -> InventoryRoots {
         claude: root.join(".claude"),
         codex: root.join(".codex"),
         opencode: root.join(".config/opencode"),
+        antigravity: root.join(".gemini/config"),
         opencode_config: None,
         opencode_global: None,
         projects: vec![root.join("project")],
@@ -834,7 +835,10 @@ fn bundle_assets_are_not_listed_travel_with_the_skill_and_ignored_dirs_stay_out(
         })
         .collect::<Vec<_>>();
     assert_eq!(shared.len(), 1);
-    assert_eq!(shared[0].harnesses, vec![Harness::Codex, Harness::OpenCode]);
+    assert_eq!(
+        shared[0].harnesses,
+        vec![Harness::Codex, Harness::OpenCode, Harness::Antigravity]
+    );
     assert_eq!(shared[0].description, "Shared project instructions");
     let doc = document(&r, &shared[0].id)?;
     assert!(has(&doc.notes, "Shared native source") && has(&doc.notes, "Codex, OpenCode"));

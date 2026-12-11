@@ -1,0 +1,114 @@
+{
+  "fixture_manifest_version": 1,
+  "harness": "antigravity",
+  "observed_executable_version": "1.5.27",
+  "observed_executable_path_sentinel": "<PRIVATE_EXECUTABLE_PATH_SENTINEL>",
+  "capture_date": "2026-12-10",
+  "entries": [
+    {
+      "path": "observed-sanitized/hook-PostToolUse-1.json",
+      "origin": "locally_observed_sanitized",
+      "source": "agy 1.5.27 PostToolUse command-hook stdin, logged by a throwaway workspace hook during the same run",
+      "source_url": "https://antigravity.google/",
+      "version": "1.5.27",
+      "redactions": [
+        "conversation ID -> 00000000-0000-4000-8000-0000000000a1",
+        "workspace and cwd -> /work/agy-fixture",
+        "home directory -> /home/user",
+        "tool call IDs -> call_000\u2026"
+      ]
+    },
+    {
+      "path": "observed-sanitized/hook-PostToolUse-2.json",
+      "origin": "locally_observed_sanitized",
+      "source": "agy 1.5.27 PostToolUse command-hook stdin, logged by a throwaway workspace hook during the same run",
+      "source_url": "https://antigravity.google/",
+      "version": "1.5.27",
+      "redactions": [
+        "conversation ID -> 00000000-0000-4000-8000-0000000000a1",
+        "workspace and cwd -> /work/agy-fixture",
+        "home directory -> /home/user",
+        "tool call IDs -> call_000\u2026"
+      ]
+    },
+    {
+      "path": "observed-sanitized/hook-PreInvocation-1.json",
+      "origin": "locally_observed_sanitized",
+      "source": "agy 1.5.27 PreInvocation command-hook stdin, logged by a throwaway workspace hook during the same run",
+      "source_url": "https://antigravity.google/",
+      "version": "1.5.27",
+      "redactions": [
+        "conversation ID -> 00000000-0000-4000-8000-0000000000a1",
+        "workspace and cwd -> /work/agy-fixture",
+        "home directory -> /home/user",
+        "tool call IDs -> call_000\u2026"
+      ]
+    },
+    {
+      "path": "observed-sanitized/hook-PreInvocation-2.json",
+      "origin": "locally_observed_sanitized",
+      "source": "agy 1.5.27 PreInvocation command-hook stdin, logged by a throwaway workspace hook during the same run",
+      "source_url": "https://antigravity.google/",
+      "version": "1.5.27",
+      "redactions": [
+        "conversation ID -> 00000000-0000-4000-8000-0000000000a1",
+        "workspace and cwd -> /work/agy-fixture",
+        "home directory -> /home/user",
+        "tool call IDs -> call_000\u2026"
+      ]
+    },
+    {
+      "path": "observed-sanitized/hook-PreInvocation-3.json",
+      "origin": "locally_observed_sanitized",
+      "source": "agy 1.5.27 PreInvocation command-hook stdin, logged by a throwaway workspace hook during the same run",
+      "source_url": "https://antigravity.google/",
+      "version": "1.5.27",
+      "redactions": [
+        "conversation ID -> 00000000-0000-4000-8000-0000000000a1",
+        "workspace and cwd -> /work/agy-fixture",
+        "home directory -> /home/user",
+        "tool call IDs -> call_000\u2026"
+      ]
+    },
+    {
+      "path": "observed-sanitized/hook-SessionStart-1.json",
+      "origin": "locally_observed_sanitized",
+      "source": "agy 1.5.27 SessionStart command-hook stdin, logged by a throwaway workspace hook during the same run",
+      "source_url": "https://antigravity.google/",
+      "version": "1.5.27",
+      "redactions": [
+        "conversation ID -> 00000000-0000-4000-8000-0000000000a1",
+        "workspace and cwd -> /work/agy-fixture",
+        "home directory -> /home/user",
+        "tool call IDs -> call_000\u2026"
+      ]
+    },
+    {
+      "path": "observed-sanitized/hook-Stop-1.json",
+      "origin": "locally_observed_sanitized",
+      "source": "agy 1.5.27 Stop command-hook stdin, logged by a throwaway workspace hook during the same run",
+      "source_url": "https://antigravity.google/",
+      "version": "1.5.27",
+      "redactions": [
+        "conversation ID -> 00000000-0000-4000-8000-0000000000a1",
+        "workspace and cwd -> /work/agy-fixture",
+        "home directory -> /home/user",
+        "tool call IDs -> call_000\u2026"
+      ]
+    },
+    {
+      "path": "observed-sanitized/transcript_full.jsonl",
+      "origin": "locally_observed_sanitized",
+      "source": "agy 1.5.27 transcript_full.jsonl of a headless `agy -p` run with gemini-4-hydrogen-low",
+      "source_url": "https://antigravity.google/",
+      "version": "1.5.27",
+      "redactions": [
+        "conversation ID -> 00000000-0000-4000-8000-0000000000a1",
+        "workspace and cwd -> /work/agy-fixture",
+        "home directory -> /home/user",
+        "tool call IDs -> call_000\u2026",
+        "UTC offset -> +00:00"
+      ]
+    }
+  ]
+}

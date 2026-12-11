@@ -1,0 +1,15 @@
+{
+  "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-0000000000a1",
+  "conversationId": "00000000-0000-4000-8000-0000000000a1",
+  "cwd": "/work/agy-fixture",
+  "hookEventName": "PreInvocation",
+  "initialNumSteps": 3,
+  "invocationNum": 1,
+  "lastUserInput": "Use the terminal tool to run exactly: echo AGYHOOK-ok . Then run exactly: ls /nonexistent-agyhook . Then reply with the single word DONE.",
+  "modelName": "gemini-4-hydrogen-low",
+  "rootConversationId": "00000000-0000-4000-8000-0000000000a1",
+  "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-0000000000a1/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/work/agy-fixture"
+  ]
+}

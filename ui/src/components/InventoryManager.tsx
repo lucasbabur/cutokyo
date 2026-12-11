@@ -13,9 +13,14 @@ import { useEffect, useRef, useState } from "react";
 import { MarkdownEditor } from "./MarkdownEditor.js";
 
 import { useCommands, useCommandResource } from "../commands/context.js";
-import type { ActionReceipt, Harness, InventoryItem } from "../contracts.js";
+import {
+  HARNESS_ORDER,
+  type ActionReceipt,
+  type Harness,
+  type InventoryItem,
+} from "../contracts.js";
 import { routeHref } from "../router.js";
-import { HARNESS_NAMES, HARNESS_ORDER, HarnessMark } from "./HarnessMark.js";
+import { HARNESS_NAMES, HarnessMark } from "./HarnessMark.js";
 import { KIND_LABEL, KindIcon } from "./KindIcon.js";
 import {
   Button,

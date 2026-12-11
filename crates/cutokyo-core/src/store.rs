@@ -34,7 +34,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use uuid::Uuid;
 
 /// Current forward-only database schema version.
-pub const DATABASE_SCHEMA_VERSION: u32 = 7;
+pub const DATABASE_SCHEMA_VERSION: u32 = 8;
 /// Current rebuildable projection derivation version.
 pub const DERIVE_VERSION: u32 = 5;
 /// Busy timeout required on every SQLite connection.
@@ -57,6 +57,9 @@ const MIGRATION_4: &str = include_str!("../migrations/0004_native_history_import
 const MIGRATION_5: &str = include_str!("../migrations/0005_history_import_usage_rule.sql");
 const MIGRATION_6: &str = include_str!("../migrations/0006_rescan_subagent_threads.sql");
 const MIGRATION_7: &str = include_str!("../migrations/0007_rescan_history.sql");
+const MIGRATION_8: &str = include_str!("../migrations/0008_antigravity_harness.sql");
+/// Schema version whose migration rebuilds `raw_observations` with foreign keys off.
+const RAW_OBSERVATIONS_REBUILD_VERSION: usize = 8;
 const HEALTH_DIMENSIONS: [&str; 11] = [
     "health_persistence",
     "quarantine",
@@ -2849,18 +2852,35 @@ fn migrations() -> Migrations<'static> {
         M::up(MIGRATION_5),
         M::up(MIGRATION_6),
         M::up(MIGRATION_7),
+        M::up(MIGRATION_8).foreign_key_check(),
     ])
 }
 
 fn migrate_forward(connection: &mut Connection) -> Result<()> {
-    refuse_newer_schema(connection)?;
-    migrations()
+    let version = refuse_newer_schema(connection)?;
+    let migrations = migrations();
+    if (version as usize) < RAW_OBSERVATIONS_REBUILD_VERSION - 1 {
+        migrations
+            .to_version(connection, RAW_OBSERVATIONS_REBUILD_VERSION - 1)
+            .map_err(|error| sqlite_error("migrate database forward", &error))?;
+    }
+    // Rebuilding a parent table must not cascade-delete its children, and SQLite
+    // only honors this pragma outside a transaction. The migration itself checks
+    // every foreign key before it commits.
+    connection
+        .pragma_update(None, "foreign_keys", false)
+        .map_err(|error| sqlite_error("pause SQLite foreign keys", &error))?;
+    let migrated = migrations
         .to_latest(connection)
-        .map_err(|error| sqlite_error("migrate database forward", &error))?;
-    Ok(())
+        .map_err(|error| sqlite_error("migrate database forward", &error));
+    connection
+        .pragma_update(None, "foreign_keys", true)
+        .map_err(|error| sqlite_error("enable SQLite foreign keys", &error))?;
+    migrated
 }
 
-fn refuse_newer_schema(connection: &Connection) -> Result<()> {
+/// Returns the database's current schema version, refusing one newer than this binary.
+fn refuse_newer_schema(connection: &Connection) -> Result<u32> {
     let version: u32 = connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .map_err(|error| sqlite_error("read database schema version", &error))?;
@@ -2875,7 +2895,7 @@ fn refuse_newer_schema(connection: &Connection) -> Result<()> {
             version.to_string(),
         ));
     }
-    Ok(())
+    Ok(version)
 }
 
 fn open_write_connection(path: &Path) -> Result<Connection> {
@@ -6220,6 +6240,7 @@ fn parse_harness(value: &str) -> Result<Harness> {
         "claude_code" => Ok(Harness::ClaudeCode),
         "codex" => Ok(Harness::Codex),
         "opencode" => Ok(Harness::OpenCode),
+        "antigravity" => Ok(Harness::Antigravity),
         _ => Err(ContractError::new(
             ErrorCode::InvalidContract,
             "stored harness is unknown",
@@ -6471,9 +6492,9 @@ pub use inline_programs::{
 #[path = "store_history.rs"]
 mod history;
 pub use history::{
-    HistoryBatchOutcome, HistoryImportPolicy, HistorySourceState, HistorySourceStatus,
-    HistorySourceSummary, OpenCodeDatabase, OpenCodeMessageRow, OpenCodePartRow,
-    OpenCodeSessionRow,
+    AntigravityConversationRow, HistoryBatchOutcome, HistoryImportPolicy, HistorySourceState,
+    HistorySourceStatus, HistorySourceSummary, OpenCodeDatabase, OpenCodeMessageRow,
+    OpenCodePartRow, OpenCodeSessionRow, antigravity_conversations,
 };
 
 #[cfg(test)]

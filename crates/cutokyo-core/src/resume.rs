@@ -42,6 +42,7 @@ fn interactive_command(plan: &ResumePlan) -> Result<InteractiveCommand> {
         "claude_code" => ("claude", "--resume"),
         "codex" => ("codex", "resume"),
         "opencode" => ("opencode", "--session"),
+        "antigravity" => ("agy", "--conversation"),
         _ => return Err(invalid()),
     };
     if plan.executable != expected.0

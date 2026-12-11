@@ -1,10 +1,11 @@
 import { calcPrice } from "@pydantic/genai-prices";
 
-import type {
-  Harness,
-  QuotaFact,
-  SessionRecord,
-  UsageRecord,
+import {
+  HARNESS_ORDER,
+  type Harness,
+  type QuotaFact,
+  type SessionRecord,
+  type UsageRecord,
 } from "../contracts.js";
 
 interface OptionalTotal {
@@ -89,24 +90,27 @@ export function reconcileUsage(
   };
 }
 
+/** Usage per harness that has sessions in view; an unused harness has no bar. */
 export function usageByHarness(
   sessions: readonly SessionRecord[],
 ): readonly HarnessUsage[] {
-  const order: readonly Harness[] = ["claude_code", "codex", "opencode"];
-  return order.map((harness) => {
+  return HARNESS_ORDER.flatMap((harness) => {
     const harnessSessions = sessions.filter(
       (session) => session.harness === harness,
     );
+    if (harnessSessions.length === 0) return [];
     const totals = reconcileUsage(harnessSessions);
     const input = totals.inputTokens.value;
     const output = totals.outputTokens.value;
-    return {
-      harness,
-      sessionCount: harnessSessions.length,
-      inputTokens: input,
-      outputTokens: output,
-      totalTokens: input === null || output === null ? null : input + output,
-    };
+    return [
+      {
+        harness,
+        sessionCount: harnessSessions.length,
+        inputTokens: input,
+        outputTokens: output,
+        totalTokens: input === null || output === null ? null : input + output,
+      },
+    ];
   });
 }
 

@@ -40,6 +40,8 @@ pub struct InventoryRoots {
     pub codex: PathBuf,
     /// Native `OpenCode` configuration directory.
     pub opencode: PathBuf,
+    /// Antigravity's global customization folder (`~/.gemini/config`).
+    pub antigravity: PathBuf,
     /// Additional native config selected by `OPENCODE_CONFIG`.
     pub opencode_config: Option<PathBuf>,
     /// Standard global tree retained when a custom config directory is additive.
@@ -65,6 +67,7 @@ impl InventoryRoots {
             claude: selected("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude")),
             codex: selected("CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
             opencode: selected("OPENCODE_CONFIG_DIR").unwrap_or_else(|| config.join("opencode")),
+            antigravity: home.join(".gemini/config"),
             opencode_config: selected("OPENCODE_CONFIG"),
             opencode_global: std::env::var_os("OPENCODE_CONFIG_DIR")
                 .map(|_| config.join("opencode")),
@@ -78,12 +81,14 @@ impl InventoryRoots {
                 Harness::ClaudeCode => ".claude",
                 Harness::Codex => ".codex",
                 Harness::OpenCode => ".opencode",
+                Harness::Antigravity => ".agents",
             });
         }
         match h {
             Harness::ClaudeCode => self.claude.clone(),
             Harness::Codex => self.codex.clone(),
             Harness::OpenCode => self.opencode.clone(),
+            Harness::Antigravity => self.antigravity.clone(),
         }
     }
 }
@@ -351,7 +356,7 @@ fn scan_config(
             return Err("Native configuration must contain an object/table".into());
         }
         let container = match h {
-            Harness::ClaudeCode => "mcpServers",
+            Harness::ClaudeCode | Harness::Antigravity => "mcpServers",
             Harness::Codex => "mcp_servers",
             Harness::OpenCode => "mcp",
         };
@@ -860,6 +865,7 @@ fn scan_harness(
         Harness::ClaudeCode => vec!["settings.json", "settings.local.json", "mcp.json"],
         Harness::Codex => vec!["config.toml"],
         Harness::OpenCode => vec!["opencode.json", "opencode.jsonc"],
+        Harness::Antigravity => vec!["mcp_config.json"],
     } {
         scan_config(entries, notices, h, project, &root.join(name));
     }
@@ -964,7 +970,12 @@ fn discover_entries(roots: &InventoryRoots) -> InventoryResult<(Vec<Entry>, Vec<
         }
     }
     for project in scopes {
-        for h in [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode] {
+        for h in [
+            Harness::ClaudeCode,
+            Harness::Codex,
+            Harness::OpenCode,
+            Harness::Antigravity,
+        ] {
             scan_harness(roots, &mut entries, &mut notices, h, project.as_ref())?;
         }
         // OpenCode also consumes shared Claude and agents skills.
@@ -1237,6 +1248,7 @@ fn harness_label(h: Harness) -> &'static str {
         Harness::ClaudeCode => "Claude Code",
         Harness::Codex => "Codex",
         Harness::OpenCode => "OpenCode",
+        Harness::Antigravity => "Antigravity",
     }
 }
 fn document_notes(roots: &InventoryRoots, e: &Entry, s: &Snapshot) -> Vec<String> {
@@ -1933,9 +1945,10 @@ pub(crate) fn reconcile_search_mcp(
         let entry = json!({"command": program, "args": args});
         if let Err(e) = ensure_node(
             &claude,
-            &["mcpServers"],
+            &["mcpServers", SEARCH_MCP],
             enabled.then_some(&entry),
             recovery,
+            "search-mcp",
         ) {
             notices.push(format!("Claude Code: {e}"));
         }
@@ -1943,8 +1956,27 @@ pub(crate) fn reconcile_search_mcp(
     if roots.codex.is_dir() {
         let entry = json!({"command": program, "args": args});
         let path = roots.codex.join("config.toml");
-        if let Err(e) = ensure_node(&path, &["mcp_servers"], enabled.then_some(&entry), recovery) {
+        if let Err(e) = ensure_node(
+            &path,
+            &["mcp_servers", SEARCH_MCP],
+            enabled.then_some(&entry),
+            recovery,
+            "search-mcp",
+        ) {
             notices.push(format!("Codex: {e}"));
+        }
+    }
+    if roots.antigravity.is_dir() {
+        let entry = json!({"command": program, "args": args});
+        let path = roots.antigravity.join("mcp_config.json");
+        if let Err(e) = ensure_node(
+            &path,
+            &["mcpServers", SEARCH_MCP],
+            enabled.then_some(&entry),
+            recovery,
+            "search-mcp",
+        ) {
+            notices.push(format!("Antigravity: {e}"));
         }
     }
     if roots.opencode.is_dir() || roots.opencode_config.is_some() {
@@ -1960,19 +1992,32 @@ pub(crate) fn reconcile_search_mcp(
         let v2 = read_file(&path)
             .and_then(|bytes| json_value(&bytes))
             .is_ok_and(|v| v.pointer("/mcp/servers").is_some_and(Value::is_object));
-        let container: &[&str] = if v2 { &["mcp", "servers"] } else { &["mcp"] };
-        if let Err(e) = ensure_node(&path, container, enabled.then_some(&entry), recovery) {
+        let keys: &[&str] = if v2 {
+            &["mcp", "servers", SEARCH_MCP]
+        } else {
+            &["mcp", SEARCH_MCP]
+        };
+        if let Err(e) = ensure_node(
+            &path,
+            keys,
+            enabled.then_some(&entry),
+            recovery,
+            "search-mcp",
+        ) {
             notices.push(format!("OpenCode: {e}"));
         }
     }
     notices
 }
+/// Sets (or, with `None`, removes) the node at `keys`, after recording the original
+/// bytes under `recovery`. Returns whether the file changed. Callers hold the lock.
 fn ensure_node(
     path: &Path,
-    container: &[&str],
+    keys: &[&str],
     wanted: Option<&Value>,
     recovery: &Path,
-) -> InventoryResult<()> {
+    operation: &str,
+) -> InventoryResult<bool> {
     safe_path(path)?;
     let before = path.exists().then(|| read_file(path)).transpose()?;
     let toml = path.extension().is_some_and(|e| e == "toml");
@@ -1980,15 +2025,34 @@ fn ensure_node(
         .clone()
         .unwrap_or_else(|| if toml { Vec::new() } else { b"{}".to_vec() });
     let current = config_value(path, &bytes)?;
-    let mut keys: Vec<String> = container.iter().map(|k| (*k).to_owned()).collect();
-    keys.push(SEARCH_MCP.to_owned());
-    let pointer = format!("/{}", keys.join("/"));
-    if current.pointer(&pointer) == wanted {
-        return Ok(());
+    let keys: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
+    if current.pointer(&format!("/{}", keys.join("/"))) == wanted {
+        return Ok(false);
     }
     let next = mutate_node(path, &bytes, &keys, None, wanted)?;
-    record_recovery(recovery, "search-mcp", path, before.as_deref())?;
-    atomic_write(path, &next, before.as_deref())
+    record_recovery(recovery, operation, path, before.as_deref())?;
+    atomic_write(path, &next, before.as_deref())?;
+    Ok(true)
+}
+/// Sets or removes one Cutokyo-owned node under the recovery directory's lock.
+pub(crate) fn replace_owned_node(
+    path: &Path,
+    keys: &[&str],
+    wanted: Option<&Value>,
+    recovery: &Path,
+    operation: &str,
+) -> InventoryResult<bool> {
+    let _lock = mutation_lock(recovery)?;
+    ensure_node(path, keys, wanted, recovery, operation)
+}
+/// Reads one node without changing anything; a missing file has no node.
+pub(crate) fn read_owned_node(path: &Path, keys: &[&str]) -> InventoryResult<Option<Value>> {
+    safe_path(path)?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    let value = config_value(path, &read_file(path)?)?;
+    Ok(value.pointer(&format!("/{}", keys.join("/"))).cloned())
 }
 
 /// Removes only the symlink itself; the directory it points to is never touched.
@@ -2113,6 +2177,7 @@ fn destination(
                     .as_ref()
                     .map_or_else(|| roots.home.join(".claude.json"), |p| p.join(".mcp.json")),
                 Harness::Codex => root.join("config.toml"),
+                Harness::Antigravity => root.join("mcp_config.json"),
                 Harness::OpenCode if e.project.is_none() && roots.opencode_config.is_some() => {
                     roots.opencode_config.clone().unwrap_or_default()
                 }
@@ -2129,7 +2194,7 @@ fn destination(
                 path,
                 vec![
                     match h {
-                        Harness::ClaudeCode => "mcpServers",
+                        Harness::ClaudeCode | Harness::Antigravity => "mcpServers",
                         Harness::Codex => "mcp_servers",
                         Harness::OpenCode => "mcp",
                     }
@@ -2208,6 +2273,9 @@ fn install_plan(
             "Already installed for {}: this harness already uses this source in this scope.",
             harness_label(h)
         ));
+    }
+    if h == Harness::Antigravity && e.item.kind == "instruction" && e.project.is_none() {
+        return Err("Antigravity reads instructions from each project's AGENTS.md and has no user-level instruction file. Copy this into a project instead.".into());
     }
     if e.item.kind == "skill" {
         if !matches!(e.source, Source::Bundle) {
@@ -2410,7 +2478,7 @@ fn validate_mcp_url(h: Harness, url: &str) -> InventoryResult<()> {
                 .any(|marker| url.contains(marker))
                 && url.contains('}')
         }
-        Harness::Codex => false,
+        Harness::Codex | Harness::Antigravity => false,
     };
     // Keep native expansion syntax without reading environment variables or files.
     // Cross-harness conversion separately refuses these expressions.

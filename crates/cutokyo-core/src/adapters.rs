@@ -2,6 +2,8 @@
 
 use cutokyo_domain::CaptureChannel;
 
+/// Antigravity CLI hook capture and its owned `hooks.json` entry.
+pub mod antigravity;
 /// Claude Code capture, setup, inventory, detection, and exact-resume adapter.
 pub mod claude_code;
 /// Native Codex integration, normalization, resume, inventory, and reversible setup.
