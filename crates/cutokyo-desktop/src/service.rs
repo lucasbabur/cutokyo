@@ -2115,12 +2115,9 @@ fn detail_timeline(detail: &SessionDetail) -> Value {
             "provenance": attribution_value(&summary.attribution),
         })));
     }
-    entries.sort_by(|left, right| {
-        left.0
-            .unix_timestamp()
-            .cmp(&right.0.unix_timestamp())
-            .then_with(|| left.1["id"].as_str().cmp(&right.1["id"].as_str()))
-    });
+    // Stable sort on the full-precision instant: events sharing an instant keep
+    // their stored order (messages, then tools and agents, each in capture order).
+    entries.sort_by_key(|entry| entry.0.unix_timestamp_nanos());
     Value::Array(entries.into_iter().map(|(_, entry)| entry).collect())
 }
 

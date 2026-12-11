@@ -42,6 +42,14 @@ impl Timestamp {
             .map_or(i64::MIN, time::OffsetDateTime::unix_timestamp)
     }
 
+    /// Returns this instant in Unix nanoseconds, keeping sub-second precision
+    /// for ordering events that share a second.
+    #[must_use]
+    pub fn unix_timestamp_nanos(&self) -> i128 {
+        OffsetDateTime::parse(&self.0, &Rfc3339)
+            .map_or(i128::MIN, time::OffsetDateTime::unix_timestamp_nanos)
+    }
+
     /// Creates a canonical UTC timestamp from a Unix timestamp.
     ///
     /// # Errors

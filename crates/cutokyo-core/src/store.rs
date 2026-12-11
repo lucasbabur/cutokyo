@@ -4952,7 +4952,7 @@ fn search_facets(connection: &Connection) -> Result<SearchFacets> {
 
 fn session_messages(connection: &Connection, session_id: &SessionId) -> Result<Vec<Message>> {
     let mut statement = connection
-        .prepare("SELECT message_id, turn_id, native_message_id, role, text, created_at, winning_observation_id, conflict FROM messages WHERE session_id=?1 ORDER BY created_at_epoch, message_id")
+        .prepare("SELECT message_id, turn_id, native_message_id, role, text, created_at, winning_observation_id, conflict FROM messages WHERE session_id=?1 ORDER BY created_at_epoch, rowid")
         .map_err(|error| sqlite_error("prepare session messages", &error))?;
     let rows = statement
         .query_map([session_id.as_str()], |row| {
@@ -5046,7 +5046,7 @@ fn merge_cross_channel_messages(mut messages: Vec<Message>) -> Vec<Message> {
 
 fn session_tool_calls(connection: &Connection, session_id: &SessionId) -> Result<Vec<ToolCall>> {
     let mut statement = connection
-        .prepare("SELECT tool_call_id, turn_id, native_tool_call_id, tool_name, skill_name, input_json, output_json, state, started_at, ended_at, winning_observation_id, conflict FROM tool_calls WHERE session_id=?1 ORDER BY started_at_epoch, tool_call_id")
+        .prepare("SELECT tool_call_id, turn_id, native_tool_call_id, tool_name, skill_name, input_json, output_json, state, started_at, ended_at, winning_observation_id, conflict FROM tool_calls WHERE session_id=?1 ORDER BY started_at_epoch, rowid")
         .map_err(|error| sqlite_error("prepare session tools", &error))?;
     let rows = statement
         .query_map([session_id.as_str()], |row| {
@@ -5097,7 +5097,7 @@ fn session_tool_calls(connection: &Connection, session_id: &SessionId) -> Result
 
 fn session_agent_runs(connection: &Connection, session_id: &SessionId) -> Result<Vec<AgentRun>> {
     let mut statement = connection
-        .prepare("SELECT agent_run_id, parent_agent_run_id, native_agent_run_id, agent_name, state, started_at, ended_at, winning_observation_id, conflict FROM agent_runs WHERE session_id=?1 ORDER BY started_at_epoch, agent_run_id")
+        .prepare("SELECT agent_run_id, parent_agent_run_id, native_agent_run_id, agent_name, state, started_at, ended_at, winning_observation_id, conflict FROM agent_runs WHERE session_id=?1 ORDER BY started_at_epoch, rowid")
         .map_err(|error| sqlite_error("prepare session agents", &error))?;
     let rows = statement
         .query_map([session_id.as_str()], |row| {
