@@ -837,7 +837,16 @@ fn scan_auxiliary(
                         ),
                     );
                 }
-                _ => notices.push("An instruction file is unsafe or unreadable".into()),
+                // Name the file and the reason, so a symlinked CLAUDE.md -> AGENTS.md is
+                // recognisable rather than a bare "unsafe" warning.
+                Ok(_) => notices.push(format!(
+                    "Skipped instruction file {}: it is not UTF-8 text",
+                    path.display()
+                )),
+                Err(reason) => notices.push(format!(
+                    "Skipped instruction file {}: {reason}",
+                    path.display()
+                )),
             }
         }
     }
