@@ -1025,10 +1025,11 @@ fn native_hook(
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| ContractError::new(ErrorCode::Internal, "capture clock is unavailable"))?;
+        // Millisecond precision keeps hooks that fire within one second in order.
         let timestamp =
-            Timestamp::from_unix_timestamp(i64::try_from(timestamp.as_secs()).map_err(|_| {
-                ContractError::new(ErrorCode::Internal, "capture clock exceeds bounds")
-            })?)?;
+            Timestamp::from_unix_timestamp_millis(i64::try_from(timestamp.as_millis()).map_err(
+                |_| ContractError::new(ErrorCode::Internal, "capture clock exceeds bounds"),
+            )?)?;
         app.capture_native_hook(paths, harness, version, &bytes, timestamp)
     })();
     if let Err(error) = result {
