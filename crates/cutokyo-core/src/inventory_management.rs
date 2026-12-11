@@ -251,8 +251,14 @@ fn read_file(path: &Path) -> InventoryResult<Vec<u8>> {
 fn text(bytes: &[u8]) -> InventoryResult<&str> {
     std::str::from_utf8(bytes).map_err(|_| "Inventory document is not UTF-8".into())
 }
+/// JSON config text, with a blank file read as an empty object: Antigravity
+/// creates `mcp_config.json` empty before anything is configured.
+fn json_text(bytes: &[u8]) -> InventoryResult<&str> {
+    let text = text(bytes)?;
+    Ok(if text.trim().is_empty() { "{}" } else { text })
+}
 fn json_value(bytes: &[u8]) -> InventoryResult<Value> {
-    let root = CstRootNode::parse(text(bytes)?, &ParseOptions::default())
+    let root = CstRootNode::parse(json_text(bytes)?, &ParseOptions::default())
         .map_err(|_| "Invalid JSON/JSONC configuration syntax")?;
     let value = root.value().ok_or("Incomplete JSON configuration")?;
     validate_unique_json_keys(&value)?;
@@ -500,6 +506,30 @@ fn scan_config_entries(
     path: &Path,
     value: &Value,
 ) -> InventoryResult<()> {
+    // Antigravity's hooks.json maps a hook name to its events: one entry per name.
+    if h == Harness::Antigravity && path.file_name().is_some_and(|n| n == "hooks.json") {
+        let named = value.as_object().ok_or("Hooks file must be an object")?;
+        for (name, events) in named {
+            add(
+                entries,
+                h,
+                project,
+                path.to_path_buf(),
+                Source::Node {
+                    keys: vec![name.clone()],
+                    index: None,
+                },
+                (
+                    "hook",
+                    name.clone(),
+                    owned(name, events),
+                    "configured",
+                    describe::antigravity_hook(events),
+                ),
+            );
+        }
+        return Ok(());
+    }
     if let Some(hooks) = value.get("hooks") {
         if let Some(events) = hooks.as_object() {
             for (event, groups) in events {
@@ -865,7 +895,7 @@ fn scan_harness(
         Harness::ClaudeCode => vec!["settings.json", "settings.local.json", "mcp.json"],
         Harness::Codex => vec!["config.toml"],
         Harness::OpenCode => vec!["opencode.json", "opencode.jsonc"],
-        Harness::Antigravity => vec!["mcp_config.json"],
+        Harness::Antigravity => vec!["mcp_config.json", "hooks.json"],
     } {
         scan_config(entries, notices, h, project, &root.join(name));
     }
@@ -1559,7 +1589,7 @@ fn mutate_node(
         }
         return Ok(doc.to_string().into_bytes());
     }
-    let root = CstRootNode::parse(text(bytes)?, &ParseOptions::default())
+    let root = CstRootNode::parse(json_text(bytes)?, &ParseOptions::default())
         .map_err(|_| "Invalid JSON/JSONC configuration")?;
     let mut object = root
         .object_value()

@@ -1528,3 +1528,59 @@ fn search_mcp_is_registered_in_every_detected_agent_and_removed_cleanly()
     }
     Ok(())
 }
+
+#[test]
+fn search_mcp_registers_into_the_empty_file_antigravity_creates()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let r = roots(temp.path());
+    let config = r.antigravity.join("mcp_config.json");
+    write(&config, b"")?;
+    let recovery = temp.path().join("recovery");
+    let command = [
+        "/bin/cutokyo".to_owned(),
+        "mcp".to_owned(),
+        "serve".to_owned(),
+    ];
+    assert!(reconcile_search_mcp(&r, &recovery, &command, true).is_empty());
+    let value = json_value(&fs::read(&config)?)?;
+    assert_eq!(
+        value["mcpServers"]["cutokyo-search"]["args"],
+        json!(["mcp", "serve"])
+    );
+    assert!(reconcile_search_mcp(&r, &recovery, &command, false).is_empty());
+    assert!(
+        json_value(&fs::read(&config)?)?["mcpServers"]
+            .get("cutokyo-search")
+            .is_none()
+    );
+    Ok(())
+}
+
+#[test]
+fn antigravity_named_hooks_are_listed_and_only_the_users_can_be_removed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let r = roots(temp.path());
+    let path = r.antigravity.join("hooks.json");
+    write(
+        &path,
+        br#"{
+  "mine": {"Stop": [{"type": "command", "command": "notify-send done"}]},
+  "cutokyo": {"PostToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "/bin/cutokyo native-hook --harness antigravity"}]}]}
+}"#,
+    )?;
+    let mine = item(&r, "hook", "mine", Harness::Antigravity)?;
+    assert!(!mine.managed_by_cutokyo);
+    assert!(mine.description.contains("Stop"), "{}", mine.description);
+    let owned = item(&r, "hook", "cutokyo", Harness::Antigravity)?;
+    assert!(owned.managed_by_cutokyo);
+    let doc = document(&r, &owned.id)?;
+    assert!(remove(&r, &temp.path().join("recovery"), &owned.id, &doc.revision).is_err());
+    let doc = document(&r, &mine.id)?;
+    remove(&r, &temp.path().join("recovery"), &mine.id, &doc.revision)?;
+    let v = json_value(&fs::read(&path)?)?;
+    assert!(v.get("mine").is_none());
+    assert!(v["cutokyo"]["PostToolUse"].is_array());
+    Ok(())
+}

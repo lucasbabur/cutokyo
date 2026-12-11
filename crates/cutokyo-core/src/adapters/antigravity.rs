@@ -111,7 +111,10 @@ pub fn capture_hook(
         captured_at: observed_at.clone(),
         native: NativeIdentity {
             event_id: event_id.clone(),
-            resume_id: None,
+            // `agy --conversation <conversationId>` resumes exactly this conversation.
+            resume_id: text(&payload, "conversationId")
+                .filter(|id| portable(id))
+                .map(str::to_owned),
             session_key: session.clone(),
             sequence: None,
         },
@@ -307,6 +310,10 @@ mod tests {
         let again = capture_hook(payload, "1.5.28", Timestamp::parse("2026-12-10T21:29:00Z")?)?;
         assert_eq!(first.observation_id, again.observation_id);
         assert_eq!(first.kind, "antigravity.hook.PostToolUse");
+        assert_eq!(
+            first.source.native.resume_id.as_deref(),
+            Some("9f527842-abfa-4325-8156-185987a7c4c9")
+        );
         Ok(())
     }
 
