@@ -189,6 +189,22 @@ impl Application {
         })
     }
 
+    /// Reports whether the installed native configuration matches `spec`, the same
+    /// check a preview's `verified` makes, without planning or snapshotting. A
+    /// preview hashes the receiver and native executables to bind confirmation;
+    /// a status read needs none of that.
+    ///
+    /// # Errors
+    /// Returns unsafe-target, invalid-spec and corrupt-state errors.
+    pub fn capture_setup_verified(&self, spec: &CaptureSetupSpec) -> Result<bool> {
+        validate_spec(spec)?;
+        match spec.harness {
+            Harness::ClaudeCode => claude_setup(spec)?.verify(),
+            Harness::Codex => codex_setup(spec)?.verify(),
+            Harness::OpenCode => opencode_setup(spec).verify(),
+        }
+    }
+
     /// Executes the exact preview and verifies native configuration after mutation.
     ///
     /// # Errors

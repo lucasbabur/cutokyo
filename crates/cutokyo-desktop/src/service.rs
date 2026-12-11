@@ -730,20 +730,14 @@ impl DesktopService {
     }
 
     pub(crate) fn onboarding_status(&self) -> Result<Value, String> {
-        // A dry-run install plan reports whether the harness config already holds
-        // verified Cutokyo capture; a harness that cannot be inspected is not ready.
+        // Whether the harness config already holds verified Cutokyo capture; a
+        // harness that cannot be inspected is not ready.
         let ready = [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode].map(|harness| {
-            self.capture_setup_spec(harness)
-                .ok()
-                .and_then(|spec| {
-                    self.application
-                        .preview_capture_setup(
-                            spec,
-                            cutokyo_core::app::CaptureSetupOperation::Install,
-                        )
-                        .ok()
-                })
-                .is_some_and(|plan| plan.preview.verified)
+            self.capture_setup_spec(harness).is_ok_and(|spec| {
+                self.application
+                    .capture_setup_verified(&spec)
+                    .unwrap_or(false)
+            })
         });
         let mut state = self.mutable()?;
         self.refresh_desktop_state(&mut state)?;
@@ -874,14 +868,11 @@ impl DesktopService {
                     return Err("Select a capture integration to install, or choose browse without installing.".to_owned());
                 }
                 for harness in &selected {
-                    let plan = self
+                    let verified = self
                         .application
-                        .preview_capture_setup(
-                            self.capture_setup_spec(*harness)?,
-                            cutokyo_core::app::CaptureSetupOperation::Install,
-                        )
+                        .capture_setup_verified(&self.capture_setup_spec(*harness)?)
                         .map_err(contract_error)?;
-                    if !plan.preview.verified {
+                    if !verified {
                         return Err(format!(
                             "{} capture is not installed and verified. Preview and install that harness, or browse without installing.",
                             harness_name(*harness)
