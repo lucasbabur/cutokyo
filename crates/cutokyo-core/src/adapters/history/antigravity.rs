@@ -536,10 +536,17 @@ mod tests {
 
     #[test]
     fn first_workspace_reads_file_uris() {
-        assert_eq!(
-            first_workspace(r#"["file:///home/me/project","file:///tmp/other"]"#).as_deref(),
-            Some("/home/me/project")
+        #[cfg(not(windows))]
+        let (uris, path) = (
+            r#"["file:///home/me/project","file:///tmp/other"]"#,
+            "/home/me/project",
         );
+        #[cfg(windows)]
+        let (uris, path) = (
+            r#"["file:///C:/Users/me/project","file:///C:/tmp/other"]"#,
+            r"C:\Users\me\project",
+        );
+        assert_eq!(first_workspace(uris).as_deref(), Some(path));
         assert_eq!(first_workspace("[]"), None);
         assert_eq!(first_workspace("not json"), None);
     }
