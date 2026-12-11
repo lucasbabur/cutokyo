@@ -42,6 +42,14 @@ impl Timestamp {
             .map_or(i64::MIN, time::OffsetDateTime::unix_timestamp)
     }
 
+    /// Returns this instant in Unix nanoseconds, keeping sub-second precision
+    /// for ordering events that share a second.
+    #[must_use]
+    pub fn unix_timestamp_nanos(&self) -> i128 {
+        OffsetDateTime::parse(&self.0, &Rfc3339)
+            .map_or(i128::MIN, time::OffsetDateTime::unix_timestamp_nanos)
+    }
+
     /// Creates a canonical UTC timestamp from a Unix timestamp.
     ///
     /// # Errors
@@ -50,6 +58,24 @@ impl Timestamp {
     pub fn from_unix_timestamp(value: i64) -> Result<Self> {
         let timestamp =
             OffsetDateTime::from_unix_timestamp(value).map_err(|_| {
+                ContractError::new(ErrorCode::InvalidInput, "Unix timestamp is out of range")
+                    .at_field("timestamp", "supported Unix timestamp", "out of range")
+            })?;
+        let formatted = timestamp
+            .format(&Rfc3339)
+            .map_err(|_| ContractError::new(ErrorCode::Internal, "timestamp formatting failed"))?;
+        Ok(Self(formatted))
+    }
+
+    /// Creates a canonical UTC timestamp from Unix milliseconds, so events that
+    /// share a second keep the order they happened in.
+    ///
+    /// # Errors
+    ///
+    /// Returns invalid input if the timestamp is outside the supported date range.
+    pub fn from_unix_timestamp_millis(value: i64) -> Result<Self> {
+        let timestamp = OffsetDateTime::from_unix_timestamp_nanos(i128::from(value) * 1_000_000)
+            .map_err(|_| {
                 ContractError::new(ErrorCode::InvalidInput, "Unix timestamp is out of range")
                     .at_field("timestamp", "supported Unix timestamp", "out of range")
             })?;
@@ -85,5 +111,15 @@ mod tests {
         assert!(Timestamp::parse("2026-09-19T10:00:00Z").is_ok());
         assert!(Timestamp::parse("yesterday").is_err());
         assert!(serde_json::from_str::<Timestamp>(r#""yesterday""#).is_err());
+    }
+
+    #[test]
+    fn millisecond_timestamps_order_within_a_second() -> crate::Result<()> {
+        let first = Timestamp::from_unix_timestamp_millis(1_796_956_557_120)?;
+        let second = Timestamp::from_unix_timestamp_millis(1_796_956_557_567)?;
+        assert_eq!(first.unix_timestamp(), second.unix_timestamp());
+        assert!(first.unix_timestamp_nanos() < second.unix_timestamp_nanos());
+        assert_eq!(second.as_str(), "2026-12-11T02:35:57.567Z");
+        Ok(())
     }
 }
