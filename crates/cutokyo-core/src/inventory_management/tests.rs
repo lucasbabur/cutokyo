@@ -754,6 +754,29 @@ fn symlink_ancestors_bundle_assets_and_nonregular_destinations_are_rejected()
     );
     Ok(())
 }
+#[cfg(unix)]
+#[test]
+fn a_skipped_instruction_file_is_named_with_its_reason() -> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir()?;
+    let r = roots(temp.path());
+    write(&r.claude.join("AGENTS.md"), b"# Shared instructions")?;
+    symlink("AGENTS.md", r.claude.join("CLAUDE.md"))?;
+    let inventory = discover(&r)?;
+    let expected = format!(
+        "Skipped instruction file {}",
+        r.claude.join("CLAUDE.md").display()
+    );
+    assert!(
+        inventory
+            .notices
+            .iter()
+            .any(|notice| notice.starts_with(&expected) && notice.contains("symlink")),
+        "{:?}",
+        inventory.notices
+    );
+    Ok(())
+}
 #[test]
 fn hidden_staging_and_trash_folders_are_not_listed_as_skills()
 -> Result<(), Box<dyn std::error::Error>> {
