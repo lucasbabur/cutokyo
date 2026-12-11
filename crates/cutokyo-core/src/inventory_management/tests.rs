@@ -755,6 +755,26 @@ fn symlink_ancestors_bundle_assets_and_nonregular_destinations_are_rejected()
     Ok(())
 }
 #[test]
+fn hidden_staging_and_trash_folders_are_not_listed_as_skills()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let r = roots(temp.path());
+    for folder in [
+        "skills/synced/a/docx",
+        "skills/synced/a/.staging/1/.replaced-1-x",
+        "skills/.trash/b/old",
+    ] {
+        write(
+            &r.claude.join(folder).join("SKILL.md"),
+            b"---\nname: docx\ndescription: Word documents\n---\n# docx",
+        )?;
+    }
+    let inventory = discover(&r)?;
+    let names: Vec<_> = inventory.items.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, vec!["docx"]);
+    Ok(())
+}
+#[test]
 fn bundle_assets_are_not_listed_travel_with_the_skill_and_ignored_dirs_stay_out()
 -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;

@@ -693,6 +693,11 @@ fn walk_dir(
             if name.to_string_lossy().starts_with(".cutokyo-") || ignored_dir(&name) {
                 continue;
             }
+            // Outside a skill, hidden folders hold sync staging and trash copies
+            // the harness does not load; inside one they are assets.
+            if !in_bundle && name.to_string_lossy().starts_with('.') {
+                continue;
+            }
             let (child_display, child_real) = (display.join(&name), real.join(&name));
             let m = fs::symlink_metadata(&child_real).map_err(|_| "Cannot inspect skill entry")?;
             if m.file_type().is_symlink() {
