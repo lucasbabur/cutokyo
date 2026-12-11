@@ -134,14 +134,22 @@ function apiCostMicros(record: UsageRecord): number | null {
 
 /**
  * Approximates what the view would cost at public API list prices. Records whose
- * model has no list price fall back to the harness-reported cost, if any.
+ * model has no list price fall back to the harness-reported cost, if any. Usage
+ * with no price at all is unknown, never $0.
  */
-export function estimateCost(sessions: readonly SessionRecord[]): number {
+export function estimateCost(
+  sessions: readonly SessionRecord[],
+): number | null {
+  const { records } = reconcileUsage(sessions);
   let micros = 0;
-  for (const record of reconcileUsage(sessions).records) {
-    micros += apiCostMicros(record) ?? record.providerCostMicros ?? 0;
+  let priced = records.length === 0;
+  for (const record of records) {
+    const cost = apiCostMicros(record) ?? record.providerCostMicros;
+    if (cost === null) continue;
+    micros += cost;
+    priced = true;
   }
-  return Math.round(micros);
+  return priced ? Math.round(micros) : null;
 }
 
 export function quotaPercent(quota: QuotaFact): number | null {

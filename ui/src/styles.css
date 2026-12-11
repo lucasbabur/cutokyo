@@ -123,6 +123,7 @@
     --series-claude: #2a78d6;
     --series-codex: #1baf7a;
     --series-opencode: #eda100;
+    --series-antigravity: #8a5cd6;
     --border: rgb(32 34 31 / 14%);
     --border-strong: rgb(32 34 31 / 24%);
     --shadow-sm: 0 1px 1px rgb(29 31 29 / 5%), 0 5px 16px rgb(29 31 29 / 5%);
@@ -203,6 +204,7 @@
     --series-claude: #3987e5;
     --series-codex: #199e70;
     --series-opencode: #c98500;
+    --series-antigravity: #9b72e2;
     --border: rgb(225 235 224 / 12%);
     --border-strong: rgb(225 235 224 / 24%);
     --shadow-sm: none;
@@ -1308,6 +1310,11 @@
   .legend-mark--opencode,
   .usage-chart__segment--opencode {
     background: var(--series-opencode);
+  }
+
+  .legend-mark--antigravity,
+  .usage-chart__segment--antigravity {
+    background: var(--series-antigravity);
   }
 
   .usage-chart {
@@ -3390,6 +3397,12 @@
       background-color: CanvasText;
     }
 
+    .usage-chart__segment--antigravity,
+    .legend-mark--antigravity {
+      background-image: radial-gradient(CanvasText 1px, Canvas 1.5px);
+      background-size: 4px 4px;
+    }
+
     .status-pill,
     .button,
     .panel,
@@ -3922,6 +3935,10 @@
 
   .tool-dot--opencode {
     background: var(--series-opencode);
+  }
+
+  .tool-dot--antigravity {
+    background: var(--series-antigravity);
   }
 
   .tool-row__none {
