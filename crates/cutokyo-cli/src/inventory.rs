@@ -45,7 +45,7 @@ pub(crate) enum InventoryCommand {
         item_id: String,
         #[arg(long)]
         revision: String,
-        #[arg(long, value_parser = ["claude_code", "codex", "opencode"])]
+        #[arg(long, value_parser = ["claude_code", "codex", "opencode", "antigravity"])]
         harness: String,
     },
 }
@@ -140,6 +140,7 @@ pub(crate) fn run(
                 "claude_code" => Harness::ClaudeCode,
                 "codex" => Harness::Codex,
                 "opencode" => Harness::OpenCode,
+                "antigravity" => Harness::Antigravity,
                 _ => return Err(error("Unknown inventory target harness".into())),
             };
             json_success(

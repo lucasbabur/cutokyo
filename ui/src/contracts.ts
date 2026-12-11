@@ -1,6 +1,14 @@
 import type { SettingsPatch } from "./generated/settings.js";
 
-export type Harness = "claude_code" | "codex" | "opencode";
+export type Harness = "claude_code" | "codex" | "opencode" | "antigravity";
+
+/** Display order of every supported harness. */
+export const HARNESS_ORDER: readonly Harness[] = [
+  "claude_code",
+  "codex",
+  "opencode",
+  "antigravity",
+];
 type CoverageState =
   "complete" | "partial" | "disabled" | "unavailable" | "unknown_version";
 type Confidence =

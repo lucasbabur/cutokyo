@@ -170,6 +170,7 @@ trademarks of their owners, are not covered by Cutokyo's licence, and `TRADEMARK
 | --- | --- | --- | --- |
 | Claude Code | `claudecode.svg` in npm `simple-icons` 16.34.0 (<https://github.com/simple-icons/simple-icons>) | CC0-1.0 (artwork); | Claude Code is a trademark of Anthropic, PBC |
 | OpenCode | `opencode.svg` in npm `simple-icons` 16.34.0; same geometry as the mark published in the MIT-licensed <https://github.com/anomalyco/opencode> repository | CC0-1.0 (artwork); | OpenCode is a project of its maintainers; mark used to identify the harness only |
+| Antigravity | Original Cutokyo glyph (an arch over a baseline), drawn for this project; no third-party artwork | Cutokyo's licence | Antigravity and Google are trademarks of Google LLC; the name is used to identify the harness only |
 | Codex | `codex.svg` in npm `@lobehub/icons-static-svg` 1.95.1 (<https://github.com/lobehub/lobe-icons>) | MIT (package); | Codex and OpenAI are trademarks of OpenAI. `simple-icons` no longer ships an OpenAI mark, so this package is the maintained source |
 
 The packages were fetched with `npm pack` only to copy the path data; neither is a runtime dependency.

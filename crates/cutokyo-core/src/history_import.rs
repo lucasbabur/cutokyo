@@ -31,8 +31,8 @@ use serde_json::Value;
 use super::{Application, LocalCore};
 use crate::{
     adapters::history::{
-        self, Discovery, ScanContext, ScanCursor, ScanOutput, ScanStatus, SourceFile, claude,
-        codex, opencode as opencode_history,
+        self, Discovery, ScanContext, ScanCursor, ScanOutput, ScanStatus, SourceFile,
+        antigravity as antigravity_history, claude, codex, opencode as opencode_history,
     },
     config::RuntimePaths,
     redaction::RedactionBoundary,
@@ -123,6 +123,8 @@ pub struct HistoryRoots {
     pub codex: PathBuf,
     /// `OpenCode` data directory (contains `opencode.db`).
     pub opencode: PathBuf,
+    /// Antigravity CLI directory (contains `brain/` and `conversation_summaries.db`).
+    pub antigravity: PathBuf,
 }
 
 impl HistoryRoots {
@@ -146,6 +148,7 @@ impl HistoryRoots {
             claude: selected("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude")),
             codex: selected("CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
             opencode: data.join("opencode"),
+            antigravity: home.join(".gemini/antigravity-cli"),
         })
     }
 }
@@ -153,7 +156,7 @@ impl HistoryRoots {
 /// Bounds and scope for one import run.
 #[derive(Clone, Debug)]
 pub struct HistoryImportOptions {
-    /// Harnesses to import; empty means all three.
+    /// Harnesses to import; empty means every supported harness.
     pub harnesses: Vec<Harness>,
     /// Stop after reading roughly this many source bytes (per harness).
     pub max_bytes: u64,
@@ -286,6 +289,43 @@ struct FileRun<'a> {
     captured_at: &'a Timestamp,
     budget: &'a mut Budget,
     titles: BTreeMap<String, String>,
+    workspaces: BTreeMap<String, String>,
+}
+
+/// Reads Antigravity's conversation index. A missing or unreadable index only costs
+/// titles, folders and subagent filtering, so it is reported as a note, not a failure.
+fn antigravity_index(
+    root: &Path,
+) -> (
+    BTreeMap<String, antigravity_history::Conversation>,
+    Vec<String>,
+) {
+    let path = root.join("conversation_summaries.db");
+    if !path.is_file() {
+        return (BTreeMap::new(), Vec::new());
+    }
+    match crate::store::antigravity_conversations(&path) {
+        Ok(rows) => (
+            rows.into_iter()
+                .map(|row| {
+                    let conversation = antigravity_history::Conversation {
+                        workspace: antigravity_history::first_workspace(&row.workspace_uris),
+                        subagent: !row.parent_id.is_empty(),
+                        title: row.title,
+                    };
+                    (row.id, conversation)
+                })
+                .collect(),
+            Vec::new(),
+        ),
+        Err(error) => (
+            BTreeMap::new(),
+            vec![format!(
+                "Antigravity conversation index could not be read ({}); titles, folders and subagent filtering are unavailable",
+                error.message
+            )],
+        ),
+    }
 }
 
 /// One file being scanned, with where its results are tallied.
@@ -350,7 +390,12 @@ impl LocalCore {
             0
         };
         let harnesses = if options.harnesses.is_empty() {
-            vec![Harness::ClaudeCode, Harness::Codex, Harness::OpenCode]
+            vec![
+                Harness::ClaudeCode,
+                Harness::Codex,
+                Harness::OpenCode,
+                Harness::Antigravity,
+            ]
         } else {
             options.harnesses.clone()
         };
@@ -375,6 +420,7 @@ impl LocalCore {
                 captured_at: &captured_at,
                 budget: &mut budget,
                 titles: BTreeMap::new(),
+                workspaces: BTreeMap::new(),
             };
             let outcome = match harness {
                 Harness::ClaudeCode => {
@@ -388,6 +434,20 @@ impl LocalCore {
                 }
                 Harness::OpenCode => {
                     self.import_opencode(roots, &policy, &captured_at, &mut budget)?
+                }
+                Harness::Antigravity => {
+                    let (index, notes) = antigravity_index(&roots.antigravity);
+                    let mut discovery = antigravity_history::discover(&roots.antigravity, &index);
+                    discovery.notes.extend(notes);
+                    for (id, conversation) in index {
+                        if !conversation.title.trim().is_empty() {
+                            run.titles.insert(id.clone(), conversation.title);
+                        }
+                        if let Some(workspace) = conversation.workspace {
+                            run.workspaces.insert(id, workspace);
+                        }
+                    }
+                    self.import_files(&mut run, discovery, antigravity_history::scan)?
                 }
             };
             report.bytes_read += outcome.1;
@@ -459,6 +519,7 @@ impl LocalCore {
             let ctx = ScanContext {
                 captured_at: run.captured_at.clone(),
                 titles: run.titles.clone(),
+                workspaces: run.workspaces.clone(),
                 budget_bytes: SCAN_BYTES.min(run.budget.bytes.max(1)),
                 max_observations: BATCH_OBSERVATIONS,
             };
@@ -641,6 +702,7 @@ impl LocalCore {
             let ctx = ScanContext {
                 captured_at: captured_at.clone(),
                 titles: BTreeMap::new(),
+                workspaces: BTreeMap::new(),
                 budget_bytes: 0,
                 max_observations: BATCH_OBSERVATIONS,
             };
@@ -877,6 +939,8 @@ fn harness_of(source: &SourceFile) -> Harness {
         Harness::Codex
     } else if source.key.starts_with("opencode:") {
         Harness::OpenCode
+    } else if source.key.starts_with("antigravity:") {
+        Harness::Antigravity
     } else {
         Harness::ClaudeCode
     }
@@ -922,6 +986,7 @@ fn format_of(harness: Harness) -> &'static str {
         Harness::ClaudeCode => "claude-jsonl",
         Harness::Codex => "codex-rollout",
         Harness::OpenCode => "opencode-sqlite",
+        Harness::Antigravity => "antigravity-transcript",
     }
 }
 

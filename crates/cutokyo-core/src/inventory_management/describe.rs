@@ -341,3 +341,32 @@ pub(super) fn plugin_script(text: &str) -> Option<String> {
     }
     None
 }
+
+/// Summarizes one named Antigravity hook: the events it handles and what it runs.
+pub(super) fn antigravity_hook(events: &Value) -> String {
+    let Some(events) = events.as_object() else {
+        return "Antigravity hook".into();
+    };
+    let command = events
+        .values()
+        .filter_map(Value::as_array)
+        .flatten()
+        .flat_map(|group| {
+            std::iter::once(group).chain(
+                group
+                    .get("hooks")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten(),
+            )
+        })
+        .find_map(|hook| hook.get("command").and_then(Value::as_str));
+    let names = events.keys().cloned().collect::<Vec<_>>().join(", ");
+    match command {
+        Some(command) => format!(
+            "Antigravity hook on {names}: runs {}",
+            command_summary(&[command.to_owned()])
+        ),
+        None => format!("Antigravity hook on {names}"),
+    }
+}

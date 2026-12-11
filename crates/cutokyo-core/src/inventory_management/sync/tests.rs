@@ -9,6 +9,7 @@ fn roots(root: &Path) -> InventoryRoots {
         claude: root.join(".claude"),
         codex: root.join(".codex"),
         opencode: root.join(".config/opencode"),
+        antigravity: root.join(".gemini/config"),
         opencode_config: None,
         opencode_global: None,
         projects: vec![],
@@ -421,7 +422,10 @@ fn project_instructions_sync_through_the_root_files_every_harness_reads() -> Tes
         .filter(|a| a.kind == "instruction")
         .collect();
     assert_eq!(instructions.len(), 1, "{:?}", plan.actions);
-    assert_eq!(instructions[0].to, vec![Harness::Codex, Harness::OpenCode]);
+    assert_eq!(
+        instructions[0].to,
+        vec![Harness::Codex, Harness::OpenCode, Harness::Antigravity]
+    );
     assert_eq!(
         Path::new(&instructions[0].destination),
         project.join("AGENTS.md")

@@ -6,7 +6,7 @@
 
 **Your AI coding sessions, on your machine: searchable, attributable, resumable.**
 
-Local history, exact resume and tool management for Claude Code, Codex and OpenCode.
+Local history, exact resume and tool management for Claude Code, Codex, OpenCode and Antigravity.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-c3f400?style=flat-square&labelColor=050607)](LICENSE)
 [![Status: pre-1.0](https://img.shields.io/badge/status-0.x%20preview-f5f4ea?style=flat-square&labelColor=050607)](#status)
@@ -124,6 +124,7 @@ action.
 | **Claude Code** | Hooks, OpenTelemetry, transcript files | `2.1.278`         |
 | **Codex**       | App Server, hooks, OpenTelemetry       | `0.153.4`         |
 | **OpenCode**    | Plugin, local app server               | `1.18.28`         |
+| **Antigravity** | Hooks, transcript files                | `1.5.27`          |
 
 > [!TIP]
 > Native hooks, documented local APIs and OTel always come first. A local proxy
@@ -240,7 +241,7 @@ health and data controls. See [desktop workflows](docs/desktop-workflows.md).
 
 ## Let your agents use it
 
-`cutokyo mcp serve` gives Claude Code, Codex and OpenCode read-only tools over
+`cutokyo mcp serve` gives Claude Code, Codex, OpenCode and Antigravity read-only tools over
 your history: session search and details, usage, coverage, inventory, resume
 targets, `cutokyo_agent_metrics` for the same numbers as the Metrics page,
 `cutokyo_inline_programs` for the throwaway scripts agents write into shell
@@ -320,5 +321,5 @@ ledger before changing product or test files.
 <br />
 
 <div align="center">
-<sub>Apache-2.0 · Claude Code, Codex, OpenCode, OpenAI, Anthropic, Tauri and SQLite are marks or names of their respective owners. See <a href="TRADEMARK.md">TRADEMARK.md</a>.</sub>
+<sub>Apache-2.0 · Claude Code, Codex, OpenCode, Antigravity, OpenAI, Anthropic, Google, Tauri and SQLite are marks or names of their respective owners. See <a href="TRADEMARK.md">TRADEMARK.md</a>.</sub>
 </div>
