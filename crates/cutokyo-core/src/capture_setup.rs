@@ -323,38 +323,7 @@ impl Application {
                 raw.payload = projection.into();
                 raw
             }
-            Harness::Codex => {
-                let payload = serde_json::from_slice(input).map_err(|_| {
-                    ContractError::new(
-                        ErrorCode::InvalidInput,
-                        "Codex native hook input must be a JSON object",
-                    )
-                })?;
-                let mut raw = codex::capture_hook_event(payload, version, observed_at)?;
-                let mut projection = serde_json::Map::new();
-                project_native_cwd(&raw.payload, &mut projection);
-                if raw
-                    .payload
-                    .get("hook_event_name")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("UserPromptSubmit")
-                    && let Some(prompt) = raw
-                        .payload
-                        .get("prompt")
-                        .and_then(serde_json::Value::as_str)
-                {
-                    projection.insert("text".into(), prompt.into());
-                    projection.insert("role".into(), "user".into());
-                }
-                raw.source.parser_version.push_str("+capture-projection-v1");
-                projection.insert(
-                    "session_id".into(),
-                    raw.source.native.session_key.clone().into(),
-                );
-                projection.insert("native_payload".into(), raw.payload);
-                raw.payload = projection.into();
-                raw
-            }
+            Harness::Codex => codex_hook_observation(input, version, observed_at)?,
             Harness::OpenCode => {
                 let payload = serde_json::from_slice(input)
                     .map_err(|_| unavailable("OpenCode native event is not valid bounded JSON"))?;
@@ -588,6 +557,60 @@ fn project_claude_transcript_line(
             projection.insert("message_created_at".into(), timestamp.into());
         }
     }
+}
+
+/// Projects a Codex hook delivery into spool evidence. Codex sends no prompt id,
+/// so a prompt takes the identity history import gives it and the two merge.
+fn codex_hook_observation(
+    input: &[u8],
+    version: &str,
+    observed_at: Timestamp,
+) -> Result<cutokyo_domain::RawObservation> {
+    let payload = serde_json::from_slice(input).map_err(|_| {
+        ContractError::new(
+            ErrorCode::InvalidInput,
+            "Codex native hook input must be a JSON object",
+        )
+    })?;
+    let mut raw = codex::capture_hook_event(payload, version, observed_at)?;
+    let mut projection = serde_json::Map::new();
+    project_native_cwd(&raw.payload, &mut projection);
+    if raw
+        .payload
+        .get("hook_event_name")
+        .and_then(serde_json::Value::as_str)
+        == Some("UserPromptSubmit")
+        && let Some(prompt) = raw
+            .payload
+            .get("prompt")
+            .and_then(serde_json::Value::as_str)
+    {
+        if let Some(turn) = raw
+            .payload
+            .get("turn_id")
+            .and_then(serde_json::Value::as_str)
+        {
+            projection.insert(
+                "message_id".into(),
+                crate::adapters::history::codex::prompt_message_id(
+                    &raw.source.native.session_key,
+                    turn,
+                    prompt,
+                )
+                .into(),
+            );
+        }
+        projection.insert("text".into(), prompt.into());
+        projection.insert("role".into(), "user".into());
+    }
+    raw.source.parser_version.push_str("+capture-projection-v1");
+    projection.insert(
+        "session_id".into(),
+        raw.source.native.session_key.clone().into(),
+    );
+    projection.insert("native_payload".into(), raw.payload);
+    raw.payload = projection.into();
+    Ok(raw)
 }
 
 fn project_native_cwd(
