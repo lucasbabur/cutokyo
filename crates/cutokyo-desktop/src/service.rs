@@ -2112,10 +2112,21 @@ fn detail_timeline(detail: &SessionDetail) -> Value {
             "provenance": attribution_value(&summary.attribution),
         })));
     }
-    // Stable sort on the full-precision instant: events sharing an instant keep
-    // their stored order (messages, then tools and agents, each in capture order).
-    entries.sort_by_key(|entry| entry.0.unix_timestamp_nanos());
+    entries.sort_by_key(|(at, entry)| timeline_order(at, entry["kind"].as_str()));
     Value::Array(entries.into_iter().map(|(_, entry)| entry).collect())
+}
+
+/// Sources stamp events at different precision (a hook in milliseconds, a
+/// transcript in whole seconds), so a second-only tool reads as `.000` and would
+/// sort before the millisecond prompt that started it. Order by second, put a
+/// user prompt first within its second, then by full precision; the sort is
+/// stable, so remaining ties keep stored (capture) order.
+fn timeline_order(at: &Timestamp, kind: Option<&str>) -> (i64, bool, i128) {
+    (
+        at.unix_timestamp(),
+        kind != Some("user"),
+        at.unix_timestamp_nanos(),
+    )
 }
 
 fn attribution_value(attribution: &Attribution) -> Value {
@@ -3260,6 +3271,32 @@ mod tests {
         assert!(runtime.contains("fn desktop_capabilities()"));
         assert!(runtime.contains("            desktop_capabilities,"));
         assert!(!runtime.contains("guard_coverage"));
+        Ok(())
+    }
+
+    #[test]
+    fn timeline_puts_a_prompt_before_its_second_only_tools()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let prompt = Timestamp::parse("2026-12-11T04:41:35.355Z")?;
+        let tool = Timestamp::parse("2026-12-11T04:41:35Z")?;
+        let later = Timestamp::parse("2026-12-11T04:41:35.900Z")?;
+        let next = Timestamp::parse("2026-12-11T04:41:36Z")?;
+        let mut keys = [
+            timeline_order(&next, Some("assistant")),
+            timeline_order(&later, Some("assistant")),
+            timeline_order(&tool, Some("tool")),
+            timeline_order(&prompt, Some("user")),
+        ];
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                timeline_order(&prompt, Some("user")),
+                timeline_order(&tool, Some("tool")),
+                timeline_order(&later, Some("assistant")),
+                timeline_order(&next, Some("assistant")),
+            ]
+        );
         Ok(())
     }
 
