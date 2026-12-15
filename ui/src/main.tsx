@@ -45,11 +45,13 @@ const container = document.querySelector<HTMLDivElement>("#root");
 if (container === null) throw new Error("Cutokyo root element is missing.");
 
 const root = createRoot(container);
-root.render(<BootScreen />);
+// A quick open skips the boot screen: the saved theme is unknown until history is open.
+const bootScreen = setTimeout(() => root.render(<BootScreen />), 300);
 
 void resolveCommandClient()
   .then(async (client) => {
     await client.waitForHistory();
+    clearTimeout(bootScreen);
     await loadAppearance(client);
     root.render(
       <StrictMode>
@@ -63,6 +65,7 @@ void resolveCommandClient()
   })
   .catch((reason: unknown) => {
     const message = reason instanceof Error ? reason.message : String(reason);
+    clearTimeout(bootScreen);
     root.unmount();
     const alert = document.createElement("div");
     alert.className = "fatal-startup";
