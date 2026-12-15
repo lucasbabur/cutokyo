@@ -3190,6 +3190,7 @@
 
   .status-pill__icon {
     display: grid;
+    flex: none;
     width: 12px;
     height: 12px;
     place-items: center;
