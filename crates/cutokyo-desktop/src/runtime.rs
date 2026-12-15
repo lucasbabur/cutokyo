@@ -355,6 +355,17 @@ fn install_inventory_item(
 
 #[expect(clippy::needless_pass_by_value, reason = "Tauri CommandArg owns State")]
 #[tauri::command]
+fn copy_skills(
+    state: tauri::State<'_, DesktopService>,
+    from: cutokyo_domain::Harness,
+    to: Vec<cutokyo_domain::Harness>,
+    apply: bool,
+) -> Result<Value, String> {
+    state.copy_skills(from, to, apply)
+}
+
+#[expect(clippy::needless_pass_by_value, reason = "Tauri CommandArg owns State")]
+#[tauri::command]
 fn set_inventory_item_enabled(
     state: tauri::State<'_, DesktopService>,
     item_id: &str,
@@ -622,6 +633,7 @@ pub(crate) fn run() -> Result<(), String> {
             save_inventory_document,
             remove_inventory_item,
             install_inventory_item,
+            copy_skills,
             set_inventory_item_enabled,
             plugin_verification,
             proxy_status,

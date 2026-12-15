@@ -39,6 +39,71 @@ async function manageSkill() {
 }
 
 describe("agent tool management", () => {
+  it("copies every skill of one agent into the chosen ones after a preview", async () => {
+    const user = userEvent.setup();
+    const client = createBrowserFixtureClient("mcp-plugin-inventory");
+    const copySkills = vi.fn(client.copySkills);
+    show({ ...client, copySkills });
+    await user.click(
+      await screen.findByRole("button", { name: "Copy skills" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Copy skills" });
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Copy from" }),
+      "opencode",
+    );
+    const antigravity = within(dialog).getByRole("checkbox", {
+      name: /Antigravity/,
+    });
+    if (!(antigravity as HTMLInputElement).checked)
+      await user.click(antigravity);
+    expect(
+      (await within(dialog).findAllByText("protocol-check")).length,
+    ).toBeGreaterThan(0);
+    expect(copySkills.mock.calls.every(([, , apply]) => !apply)).toBe(true);
+    await user.click(
+      await within(dialog).findByRole("button", { name: /^Copy \d+$/ }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(copySkills.mock.lastCall?.[2]).toBe(true);
+    expect(
+      (await screen.findAllByText(/^Copied .*Antigravity/)).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it("keeps the dialog open and names the copies that failed", async () => {
+    const user = userEvent.setup();
+    const client = createBrowserFixtureClient("mcp-plugin-inventory");
+    show({
+      ...client,
+      copySkills: async (from, to, apply) => {
+        const plan = await client.copySkills(from, to, false);
+        return apply
+          ? {
+              ...plan,
+              actions: plan.actions.map((action) => ({
+                ...action,
+                status: "failed" as const,
+                message: "Destination is read-only",
+              })),
+            }
+          : plan;
+      },
+    });
+    await user.click(
+      await screen.findByRole("button", { name: "Copy skills" }),
+    );
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Copy from" }),
+      "opencode",
+    );
+    await user.click(await screen.findByRole("button", { name: /^Copy \d+$/ }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/failed/);
+    expect(
+      screen.getAllByText("Destination is read-only").length,
+    ).toBeGreaterThan(0);
+  });
+
   it("finds installations by name and harness, with clear empty recovery", async () => {
     const user = userEvent.setup();
     show();

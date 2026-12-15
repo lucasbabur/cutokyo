@@ -474,6 +474,31 @@ export interface InventoryDocument {
   readonly notes?: readonly string[];
 }
 
+/** One skill copy a transfer would write, or wrote. */
+interface SkillCopyAction {
+  readonly name: string;
+  readonly operation: "add" | "replace";
+  readonly to: readonly Harness[];
+  readonly destination: string;
+  readonly droppedFields: readonly string[];
+  readonly status: "planned" | "applied" | "failed";
+  readonly message: string | null;
+}
+
+export interface SkillCopyPlan {
+  readonly actions: readonly SkillCopyAction[];
+  readonly conflicts: readonly {
+    readonly name: string;
+    readonly reason: string;
+  }[];
+  readonly skipped: readonly {
+    readonly name: string;
+    readonly harness: Harness;
+    readonly reason: string;
+  }[];
+  readonly inSync: number;
+}
+
 export interface PluginVerification {
   readonly itemId: string;
   readonly protocolMajor: number;
@@ -660,6 +685,12 @@ export interface CommandClient {
     revision: string,
     harness: Harness,
   ): Promise<ActionReceipt>;
+  /** Copies one harness's user-level skills into others; a preview unless `apply`. */
+  copySkills(
+    from: Harness,
+    to: readonly Harness[],
+    apply: boolean,
+  ): Promise<SkillCopyPlan>;
   /** Turns an MCP server on or off; its configuration is kept either way. */
   setInventoryItemEnabled(
     itemId: string,

@@ -1389,6 +1389,30 @@ impl DesktopService {
         .map_err(|_| "Cannot serialize inventory receipt".to_owned())
     }
 
+    /// Previews, or with `apply` writes, one harness's user-level skills into others.
+    /// Project skills are left out: copying them would write into repositories.
+    pub(crate) fn copy_skills(
+        &self,
+        from: Harness,
+        to: Vec<Harness>,
+        apply: bool,
+    ) -> Result<Value, String> {
+        let mut roots = self.inventory_roots()?;
+        roots.projects.clear();
+        let request = cutokyo_core::app::SyncRequest {
+            source: Some(from),
+            targets: to,
+            kind: Some("skill".to_owned()),
+        };
+        serde_json::to_value(self.application.sync_inventory(
+            &roots,
+            &self.root.join("inventory-recovery"),
+            &request,
+            apply,
+        )?)
+        .map_err(|_| "Cannot serialize the skill copy".to_owned())
+    }
+
     pub(crate) fn set_inventory_item_enabled(
         &self,
         item_id: &str,

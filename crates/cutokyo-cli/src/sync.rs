@@ -1,7 +1,7 @@
 //! `cutokyo sync`: one command that makes MCP servers, skills and instruction files
-//! match across Claude Code, Codex and `OpenCode`, using the inventory use case.
+//! match across harnesses, or copies them one way, using the inventory use case.
 use crate::{CommandSuccess, parse_harness, to_value};
-use cutokyo_core::app::{Application, InventoryRoots, RuntimePaths};
+use cutokyo_core::app::{Application, InventoryRoots, RuntimePaths, SyncRequest};
 use cutokyo_domain::{ContractError, ErrorCode};
 use serde_json::Value;
 use std::{fs, path::PathBuf};
@@ -10,14 +10,45 @@ fn error(message: String) -> ContractError {
     ContractError::new(ErrorCode::InvalidInput, message)
 }
 
+#[derive(Debug, clap::Args)]
+pub(crate) struct Arguments {
+    /// Harness whose copy wins when copies differ.
+    #[arg(long, value_parser = ["claude_code", "codex", "opencode", "antigravity"])]
+    from: Option<String>,
+    /// Copy only into these harnesses, and only what --from has.
+    #[arg(long, requires = "from", value_delimiter = ',', value_parser = ["claude_code", "codex", "opencode", "antigravity"])]
+    to: Vec<String>,
+    /// Copy only this kind of item.
+    #[arg(long, value_parser = ["mcp", "skill", "instruction"])]
+    only: Option<String>,
+    /// Also sync this project's native files, not only user-level ones.
+    #[arg(long)]
+    project: Option<PathBuf>,
+    /// Write the previewed changes, keeping private recovery copies.
+    #[arg(long)]
+    apply: bool,
+}
+
 pub(crate) fn run(
     app: &Application,
     paths: &RuntimePaths,
-    from: Option<&str>,
-    project: Option<&PathBuf>,
-    apply: bool,
+    arguments: Arguments,
 ) -> Result<CommandSuccess, ContractError> {
-    let source = from.map(parse_harness).transpose()?;
+    let Arguments {
+        from,
+        to,
+        only,
+        project,
+        apply,
+    } = arguments;
+    let request = SyncRequest {
+        source: from.as_deref().map(parse_harness).transpose()?,
+        targets: to
+            .iter()
+            .map(|name| parse_harness(name))
+            .collect::<Result<_, _>>()?,
+        kind: only,
+    };
     // User scope always; a project only when named, never every project ever seen.
     let projects = project
         .map(|project| {
@@ -32,7 +63,7 @@ pub(crate) fn run(
     let roots = InventoryRoots::discover(projects).map_err(error)?;
     let recovery = paths.data_dir.join("inventory-recovery");
     let report = app
-        .sync_inventory(&roots, &recovery, source, apply)
+        .sync_inventory(&roots, &recovery, &request, apply)
         .map_err(error)?;
     let failed = report.actions.iter().any(|a| a.status == "failed");
     Ok(CommandSuccess {

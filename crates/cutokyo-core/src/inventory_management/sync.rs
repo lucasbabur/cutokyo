@@ -21,6 +21,17 @@ fn harnesses(roots: &InventoryRoots) -> Vec<Harness> {
     harnesses
 }
 
+/// What a sync covers. The default makes every item match in every harness.
+#[derive(Clone, Debug, Default)]
+pub struct SyncRequest {
+    /// Harness whose copy wins when copies differ.
+    pub source: Option<Harness>,
+    /// Harnesses to write to. When set, only items `source` has are copied, one way;
+    /// when empty, every harness gets what it is missing.
+    pub targets: Vec<Harness>,
+    /// Only this kind: `mcp`, `skill` or `instruction`.
+    pub kind: Option<String>,
+}
 /// What `cutokyo sync` would change, or changed, to make the harnesses match.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -275,6 +286,7 @@ fn scope(e: &Entry) -> String {
 fn groups(
     roots: &InventoryRoots,
     entries: &[Entry],
+    only: Option<&str>,
     notices: &mut Vec<String>,
 ) -> BTreeMap<(Option<PathBuf>, String, String), Vec<Copy>> {
     let mut groups: BTreeMap<_, Vec<Copy>> = BTreeMap::new();
@@ -285,7 +297,7 @@ fn groups(
             "instruction" => destination(roots, e, e.harness).0 == e.path,
             _ => false,
         };
-        if !synced || e.item.managed_by_cutokyo {
+        if !synced || only.is_some_and(|only| only != kind) || e.item.managed_by_cutokyo {
             continue;
         }
         match snapshot(e) {
@@ -352,6 +364,7 @@ fn action(src: &Copy, operation: &str, details: (String, Vec<Harness>, String)) 
 struct Planner<'a> {
     roots: &'a InventoryRoots,
     entries: &'a [Entry],
+    targets: &'a [Harness],
     planned: Vec<Planned>,
     report: SyncPlan,
 }
@@ -423,6 +436,9 @@ impl Planner<'_> {
                 .collect()
         };
         let authoritative = source.is_some_and(|f| !covering(f).is_empty());
+        if !self.targets.is_empty() && !authoritative {
+            return;
+        }
         let pool = match source {
             Some(f) if authoritative => covering(f),
             _ => copies.iter().collect(),
@@ -442,7 +458,12 @@ impl Planner<'_> {
             covered.push(Harness::OpenCode);
         }
         let mut replaced: Vec<&str> = Vec::new();
-        for h in harnesses(self.roots) {
+        let targets = if self.targets.is_empty() {
+            harnesses(self.roots)
+        } else {
+            self.targets.to_vec()
+        };
+        for h in targets {
             if !covered.contains(&h) {
                 self.add(src, h, &mut covered);
                 continue;
@@ -462,13 +483,18 @@ impl Planner<'_> {
 }
 fn plan(
     roots: &InventoryRoots,
-    source: Option<Harness>,
+    request: &SyncRequest,
 ) -> InventoryResult<(Vec<Planned>, SyncPlan)> {
+    let source = request.source;
+    if source.is_none() && !request.targets.is_empty() {
+        return Err("Choose which harness to copy from".into());
+    }
     let (entries, mut notices) = discover_entries(roots)?;
-    let groups = groups(roots, &entries, &mut notices);
+    let groups = groups(roots, &entries, request.kind.as_deref(), &mut notices);
     let mut planner = Planner {
         roots,
         entries: &entries,
+        targets: &request.targets,
         planned: Vec::new(),
         report: SyncPlan {
             source,
@@ -492,21 +518,18 @@ fn plan(
     Ok((planned, report))
 }
 /// Lists every copy sync would add or replace, without writing anything.
-pub(crate) fn preview(
-    roots: &InventoryRoots,
-    source: Option<Harness>,
-) -> InventoryResult<SyncPlan> {
-    Ok(plan(roots, source)?.1)
+pub(crate) fn preview(roots: &InventoryRoots, request: &SyncRequest) -> InventoryResult<SyncPlan> {
+    Ok(plan(roots, request)?.1)
 }
 /// Writes the planned copies one at a time, each re-read from disk just before it is
 /// written, and reports every outcome; one failure does not stop the others.
 pub(crate) fn apply(
     roots: &InventoryRoots,
     recovery: &Path,
-    source: Option<Harness>,
+    request: &SyncRequest,
 ) -> InventoryResult<SyncPlan> {
     let _lock = mutation_lock(recovery)?;
-    let (planned, mut report) = plan(roots, source)?;
+    let (planned, mut report) = plan(roots, request)?;
     report.applied = true;
     report.actions = planned
         .into_iter()

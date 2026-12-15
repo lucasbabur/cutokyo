@@ -2349,6 +2349,53 @@
     font-size: var(--font-size-md);
   }
 
+  .copy-skills {
+    display: grid;
+    gap: 16px;
+  }
+
+  .copy-skills__route,
+  .copy-skills__route fieldset {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 18px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  .copy-skills__route legend {
+    float: left;
+    padding: 0;
+  }
+
+  .copy-skills__route fieldset label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .copy-skills__list {
+    max-height: 320px;
+    overflow-y: auto;
+  }
+
+  .copy-skills__list table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .copy-skills__list :is(th, td) {
+    padding: 6px 10px 6px 0;
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .copy-skills__list small {
+    display: block;
+  }
+
   .note-list {
     display: grid;
     gap: 4px;
