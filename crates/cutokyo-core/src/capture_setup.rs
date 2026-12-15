@@ -856,7 +856,7 @@ fn codex_setup(spec: &CaptureSetupSpec) -> Result<CodexSetup> {
     let mut native = CodexSetupSpec::for_home(
         &spec.roots.home,
         &spec.paths.data_dir.join("capture-setup"),
-        hook_command(spec)?,
+        codex_hook_command(spec)?,
     );
     native.hooks_path = spec.roots.codex.join("hooks.json");
     native.user_config_path = spec.roots.codex.join("config.toml");
@@ -867,7 +867,7 @@ fn codex_setup(spec: &CaptureSetupSpec) -> Result<CodexSetup> {
 /// uses. Returns the issue to show when Codex still will not run them.
 fn trust_codex_hooks(spec: &CaptureSetupSpec) -> Option<String> {
     const APPROVE: &str = "Codex has not trusted Cutokyo's hooks yet, so it will not run them. Open Codex, run /hooks and trust the Cutokyo entries; capture starts after that.";
-    let trusted = hook_command(spec).and_then(|command| {
+    let trusted = codex_hook_command(spec).and_then(|command| {
         let mut client = codex::CodexAppServerClient::spawn_stdio(
             spec.native_executable.as_os_str(),
             spec.version.clone(),
@@ -917,7 +917,7 @@ fn hook_argv(spec: &CaptureSetupSpec) -> Result<Vec<String>> {
     Ok(args.into_iter().map(str::to_owned).collect())
 }
 /// A command string for the harness's hook shell: POSIX `sh` quoting on macOS
-/// and Linux, `cmd.exe` quoting on Windows (Codex runs hooks with `cmd /C`).
+/// and Linux, `cmd.exe` quoting on Windows.
 fn hook_command(spec: &CaptureSetupSpec) -> Result<String> {
     let argv = hook_argv(spec)?;
     if cfg!(windows) {
@@ -926,6 +926,27 @@ fn hook_command(spec: &CaptureSetupSpec) -> Result<String> {
         shlex::try_join(argv.iter().map(String::as_str))
             .map_err(|_| unavailable("Native hook receiver command could not be safely quoted"))
     }
+}
+/// Codex on Windows runs hooks in the user's shell, usually PowerShell, and falls
+/// back to `cmd /C`.
+fn codex_hook_command(spec: &CaptureSetupSpec) -> Result<String> {
+    if cfg!(windows) {
+        windows_shell_join(&hook_argv(spec)?)
+    } else {
+        hook_command(spec)
+    }
+}
+/// One command line that both PowerShell and `cmd.exe` run. PowerShell reads a
+/// leading quoted path as a string, not a program, and needs `&` before it; `cmd`
+/// allows `&` only after another command. `popd` with nothing pushed is silent in
+/// both, and `;` ends it in PowerShell and is whitespace in `cmd`.
+fn windows_shell_join(argv: &[String]) -> Result<String> {
+    if argv.iter().any(|arg| arg.contains(['$', '`'])) {
+        return Err(unavailable(
+            "Native hook paths contain a dollar sign or backtick, which PowerShell cannot pass safely. Move the Cutokyo data directory and try again.",
+        ));
+    }
+    Ok(format!("popd ; & {}", cmd_join(argv)?))
 }
 /// Quotes every argument for `cmd.exe`. Inside double quotes cmd treats `&`, `|`,
 /// `<`, `>`, `^` and spaces literally; `"` cannot be escaped and `%` still
