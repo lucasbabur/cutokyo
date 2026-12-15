@@ -3275,13 +3275,12 @@ fn ingest_observation_cursor_tx(
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .map_err(|error| sqlite_error("verify duplicate observation", &error))?;
-        if existing
-            != (
-                observation.harness.as_str().to_owned(),
-                observation.kind.clone(),
-                payload_json,
-                session_id.as_str().to_owned(),
-            )
+        let stored: Value = serde_json::from_str(&existing.2)
+            .map_err(|error| serialization_error("read stored payload", &error))?;
+        if existing.0 != observation.harness.as_str()
+            || existing.1 != observation.kind
+            || existing.3 != session_id.as_str()
+            || native_evidence(&stored) != native_evidence(&observation.payload)
         {
             return Err(ContractError::new(
                 ErrorCode::InvalidContract,
@@ -3308,6 +3307,12 @@ fn ingest_observation_cursor_tx(
         cursor_advanced: true,
         session_id,
     })
+}
+
+/// What the harness itself recorded. The fields Cutokyo projects beside it, such as
+/// the project folder, may differ between two readings of the same native line.
+fn native_evidence(payload: &Value) -> &Value {
+    payload.get("native_payload").unwrap_or(payload)
 }
 
 fn projected_session_id(observation: &RawObservation) -> Result<SessionId> {

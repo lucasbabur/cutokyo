@@ -298,6 +298,43 @@ fn a_refused_event_is_quarantined_and_the_rest_still_drain()
     Ok(())
 }
 
+/// The same native line read twice is one event, even when the fields Cutokyo
+/// projects beside it changed in between.
+#[test]
+fn a_repeated_native_event_with_new_projections_is_a_duplicate()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let core = Application::new().open_local(
+        directory.path().join("cutokyo.db"),
+        directory.path().join("spool"),
+        owner("desktop")?,
+    )?;
+    for (folder, text, expected) in [
+        ("/synthetic/one", "same line", (1, 0, 0)),
+        ("/synthetic/two", "same line", (0, 1, 0)),
+        ("/synthetic/two", "another line", (0, 0, 1)),
+    ] {
+        core.capture(&observation(
+            "obs:repeat",
+            "session:repeat",
+            Harness::ClaudeCode,
+            CaptureChannel::HookOrPlugin,
+            "2026-09-19T10:00:00Z",
+            json!({
+                "session_id": "session:repeat",
+                "project_path": folder,
+                "native_payload": {"text": text},
+            }),
+        )?)?;
+        let report = core.drain()?;
+        assert_eq!(
+            (report.inserted, report.duplicates, report.quarantined),
+            expected
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn dashboard_reconciles() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
