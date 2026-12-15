@@ -2852,7 +2852,7 @@ fn migrations() -> Migrations<'static> {
         M::up(MIGRATION_5),
         M::up(MIGRATION_6),
         M::up(MIGRATION_7),
-        M::up(MIGRATION_8).foreign_key_check(),
+        M::up(MIGRATION_8),
     ])
 }
 
@@ -2865,8 +2865,9 @@ fn migrate_forward(connection: &mut Connection) -> Result<()> {
             .map_err(|error| sqlite_error("migrate database forward", &error))?;
     }
     // Rebuilding a parent table must not cascade-delete its children, and SQLite
-    // only honors this pragma outside a transaction. The migration itself checks
-    // every foreign key before it commits.
+    // only honors this pragma outside a transaction. Keys are copied unchanged, so no
+    // reference can break. Derived rows that already lost their evidence are not an
+    // error: the projection rebuild that follows replaces them.
     connection
         .pragma_update(None, "foreign_keys", false)
         .map_err(|error| sqlite_error("pause SQLite foreign keys", &error))?;

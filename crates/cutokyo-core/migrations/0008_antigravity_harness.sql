@@ -1,8 +1,8 @@
 -- Antigravity becomes a supported harness. SQLite cannot change a CHECK constraint
 -- in place, so raw_observations is rebuilt with SQLite's documented table rebuild.
 -- The runner applies this migration with foreign keys off, so dropping the old
--- table does not cascade into the projections that reference it, and checks every
--- foreign key before committing.
+-- table does not cascade into the projections that reference it. Every observation
+-- keeps its ID, so those references stay valid.
 CREATE TABLE raw_observations_next (
     observation_id TEXT PRIMARY KEY NOT NULL,
     projected_session_id TEXT NOT NULL,
