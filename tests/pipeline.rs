@@ -268,6 +268,36 @@ fn installed_infrastructure_is_attributable_and_uses_source_precedence()
     Ok(())
 }
 
+/// One event the store refuses must not stop the events queued behind it.
+#[test]
+fn a_refused_event_is_quarantined_and_the_rest_still_drain()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let core = Application::new().open_local(
+        directory.path().join("cutokyo.db"),
+        directory.path().join("spool"),
+        owner("desktop")?,
+    )?;
+    let event = |id: &str, text: &str| {
+        observation(
+            id,
+            "session:queue",
+            Harness::ClaudeCode,
+            CaptureChannel::HookOrPlugin,
+            "2026-09-19T10:00:00Z",
+            json!({"session_id": "session:queue", "message_id": id, "text": text}),
+        )
+    };
+    core.capture(&event("obs:queue:one", "original")?)?;
+    core.drain()?;
+    core.capture(&event("obs:queue:one", "same ID, different evidence")?)?;
+    core.capture(&event("obs:queue:two", "waiting behind it")?)?;
+    let report = core.drain()?;
+    assert_eq!((report.quarantined, report.inserted), (1, 1));
+    assert_eq!(report.status.pending_entries, 0);
+    Ok(())
+}
+
 #[test]
 fn dashboard_reconciles() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;

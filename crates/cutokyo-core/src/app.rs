@@ -1068,6 +1068,22 @@ impl LocalCore {
     ///
     /// Same as [`LocalCore::drain`].
     pub fn drain_batch(&self, max_entries: usize) -> Result<DrainReport> {
+        self.drain_in_batches(max_entries, usize::MAX, || {})
+    }
+
+    /// Drains at most `max_entries`, calling `between` after every `batch` events so a
+    /// frontend can yield. The spool is listed once, not once per batch: listing a
+    /// large backlog costs more than ingesting a batch of it.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`LocalCore::drain`].
+    pub fn drain_in_batches(
+        &self,
+        max_entries: usize,
+        batch: usize,
+        mut between: impl FnMut(),
+    ) -> Result<DrainReport> {
         // Reconcile the crash window where a raw file was renamed into quarantine
         // but its cursor transaction had not yet committed.
         for entry in self.spool.quarantined_entries()? {
@@ -1080,37 +1096,54 @@ impl LocalCore {
         let mut inserted = 0_u64;
         let mut duplicates = 0_u64;
         let mut quarantined = 0_u64;
-        for entry in &pending {
-            match self
+        for (index, entry) in pending.iter().enumerate() {
+            if index > 0 && index % batch == 0 {
+                between();
+            }
+            let rejected = match self
                 .spool
                 .read_entry(entry)
                 .and_then(capture_setup::project_native_spool)
             {
-                Ok(observation) => {
-                    let outcome = self
-                        .store
-                        .ingest_observation(&entry.entry_key, &observation)?;
-                    self.spool.delete_fully_ingested(entry)?;
-                    if outcome.inserted {
-                        inserted = inserted.saturating_add(1);
-                    } else {
-                        duplicates = duplicates.saturating_add(1);
+                Ok(observation) => match self
+                    .store
+                    .ingest_observation(&entry.entry_key, &observation)
+                {
+                    Ok(outcome) => {
+                        self.spool.delete_fully_ingested(entry)?;
+                        if outcome.inserted {
+                            inserted = inserted.saturating_add(1);
+                        } else {
+                            duplicates = duplicates.saturating_add(1);
+                        }
+                        continue;
                     }
-                }
-                Err(error) => {
-                    let category = quarantine_category(error.code);
-                    let quarantined_entry = self.spool.quarantine(entry, category)?;
-                    // This operation can fail, but the bytes are already durable and
-                    // startup reconciliation retries without losing the evidence.
-                    self.store.record_quarantine(
-                        &quarantined_entry.entry_key,
-                        &quarantined_entry.category,
-                        quarantined_entry.bytes,
-                        None,
-                    )?;
-                    quarantined = quarantined.saturating_add(1);
-                }
-            }
+                    // The store refused this event's content, and will every time. Left
+                    // in place it would block every later event.
+                    Err(error)
+                        if matches!(
+                            error.code,
+                            ErrorCode::InvalidContract | ErrorCode::InvalidInput
+                        ) =>
+                    {
+                        error
+                    }
+                    Err(error) => return Err(error),
+                },
+                Err(error) => error,
+            };
+            let quarantined_entry = self
+                .spool
+                .quarantine(entry, quarantine_category(rejected.code))?;
+            // This operation can fail, but the bytes are already durable and
+            // startup reconciliation retries without losing the evidence.
+            self.store.record_quarantine(
+                &quarantined_entry.entry_key,
+                &quarantined_entry.category,
+                quarantined_entry.bytes,
+                None,
+            )?;
+            quarantined = quarantined.saturating_add(1);
         }
         let status = self.spool.status_at(SystemTime::now())?;
         self.persist_spool_status(&status)?;
