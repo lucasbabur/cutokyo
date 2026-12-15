@@ -650,7 +650,7 @@ fn preview_antigravity(
                 .push("Record the original file, then remove only the \"cutokyo\" entry".into());
             Ok(AdapterPlan::Antigravity(None))
         }
-        CaptureSetupOperation::Install if preview.verified => {
+        CaptureSetupOperation::Install if installed.as_ref() == Some(&wanted) => {
             preview.actions.push("Leave hooks.json unchanged".into());
             Ok(AdapterPlan::Noop)
         }

@@ -76,7 +76,14 @@ fn capture_setup_survives_a_harness_update() -> TestResult {
         assert!(!verified("1.0.0")?);
         assert!(run("1.0.0", CaptureSetupOperation::Install)?.verified);
         assert!(verified("2.0.0")?, "{harness:?}");
-        assert!(run("2.0.0", CaptureSetupOperation::Install)?.verified);
+        let refreshed = run("2.0.0", CaptureSetupOperation::Install)?;
+        assert!(refreshed.verified);
+        // The OpenCode plugin names the tested version, whichever one is installed.
+        assert_eq!(
+            refreshed.changed,
+            harness != Harness::OpenCode,
+            "{harness:?}"
+        );
         assert!(
             run("3.0.0", CaptureSetupOperation::Uninstall)?.changed,
             "{harness:?}"
