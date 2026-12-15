@@ -62,7 +62,7 @@ describe("agent tool management", () => {
     ).toBeGreaterThan(0);
     expect(copySkills.mock.calls.every(([, , apply]) => !apply)).toBe(true);
     await user.click(
-      await within(dialog).findByRole("button", { name: /^Copy \d+$/ }),
+      await within(dialog).findByRole("button", { name: /^Copy \d+ skills?$/ }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(copySkills.mock.lastCall?.[2]).toBe(true);
@@ -97,7 +97,9 @@ describe("agent tool management", () => {
       screen.getByRole("combobox", { name: "Copy from" }),
       "opencode",
     );
-    await user.click(await screen.findByRole("button", { name: /^Copy \d+$/ }));
+    await user.click(
+      await screen.findByRole("button", { name: /^Copy \d+ skills?$/ }),
+    );
     expect((await screen.findByRole("alert")).textContent).toMatch(/failed/);
     expect(
       screen.getAllByText("Destination is read-only").length,

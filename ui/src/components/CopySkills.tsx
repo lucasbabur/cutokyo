@@ -23,6 +23,24 @@ const names = (harnesses: readonly Harness[]) =>
 const failures = (plan: SkillCopyPlan) =>
   plan.actions.filter((action) => action.status === "failed");
 
+/** Joins entries that differ only in their destination agent, keeping order. */
+function merge<T extends { readonly to: readonly Harness[] }>(
+  entries: readonly T[],
+  key: (entry: T) => string,
+): T[] {
+  const merged = new Map<string, T>();
+  for (const entry of entries) {
+    const previous = merged.get(key(entry));
+    merged.set(
+      key(entry),
+      previous === undefined
+        ? entry
+        : { ...previous, to: [...previous.to, ...entry.to] },
+    );
+  }
+  return [...merged.values()];
+}
+
 /** Copies every user-level skill of one agent into others, after a preview. */
 export function CopySkills({
   present,
@@ -55,7 +73,7 @@ export function CopySkills({
   );
   const plan = preview.data?.key === key ? preview.data.plan : null;
   const shown = result ?? plan;
-  const total = plan?.actions.length ?? 0;
+  const total = new Set(plan?.actions.map((action) => action.name)).size;
 
   const copy = async () => {
     setBusy(true);
@@ -105,7 +123,11 @@ export function CopySkills({
               onClick={() => void copy()}
             >
               <Copy aria-hidden="true" />
-              {busy ? "Copying…" : total === 0 ? "Copy" : `Copy ${total}`}
+              {busy
+                ? "Copying…"
+                : total === 0
+                  ? "Copy"
+                  : `Copy ${skills(total)}`}
             </Button>
           ) : null}
         </>
@@ -136,14 +158,19 @@ export function CopySkills({
                 ))}
               </select>
             </label>
-            <fieldset disabled={busy}>
-              <legend>To</legend>
+            <div
+              className="copy-skills__targets"
+              role="group"
+              aria-label="Copy to"
+            >
+              <span aria-hidden="true">To</span>
               {HARNESS_ORDER.filter((harness) => harness !== from).map(
                 (harness) => (
                   <label key={harness}>
                     <input
                       type="checkbox"
                       checked={chosen.has(harness)}
+                      disabled={busy}
                       onChange={(event) => {
                         const next = new Set(chosen);
                         if (event.currentTarget.checked) next.add(harness);
@@ -155,7 +182,7 @@ export function CopySkills({
                   </label>
                 ),
               )}
-            </fieldset>
+            </div>
           </div>
         ) : (
           <p className="form-error" role="alert">
@@ -182,13 +209,22 @@ export function CopySkills({
 }
 
 function PlanDetails({ plan }: { readonly plan: SkillCopyPlan }) {
-  const left = [
-    ...plan.conflicts.map((entry) => ({ ...entry, where: "" })),
-    ...plan.skipped.map((entry) => ({
-      ...entry,
-      where: ` in ${HARNESS_NAMES[entry.harness]}`,
-    })),
-  ];
+  const copies = merge(plan.actions, (action) =>
+    JSON.stringify([
+      action.name,
+      action.operation,
+      action.status,
+      action.message,
+      action.droppedFields,
+    ]),
+  );
+  const left = merge(
+    [
+      ...plan.conflicts.map((entry) => ({ ...entry, to: [] })),
+      ...plan.skipped.map((entry) => ({ ...entry, to: [entry.harness] })),
+    ],
+    (entry) => `${entry.name}:${entry.reason}`,
+  );
   return (
     <>
       {plan.actions.length === 0 ? (
@@ -213,7 +249,7 @@ function PlanDetails({ plan }: { readonly plan: SkillCopyPlan }) {
               </tr>
             </thead>
             <tbody>
-              {plan.actions.map((action) => (
+              {copies.map((action) => (
                 <tr key={action.destination}>
                   <td title={action.destination}>
                     <strong>{action.name}</strong>
@@ -243,12 +279,10 @@ function PlanDetails({ plan }: { readonly plan: SkillCopyPlan }) {
           <h3>Not copied</h3>
           <ul className="note-list">
             {left.map((entry) => (
-              <li key={`${entry.name}${entry.where}`}>
-                <strong>
-                  {entry.name}
-                  {entry.where}
-                </strong>
-                : {entry.reason}
+              <li key={`${entry.name}:${entry.reason}`}>
+                <strong>{entry.name}</strong>
+                {entry.to.length === 0 ? "" : ` (${names(entry.to)})`}:{" "}
+                {entry.reason}
               </li>
             ))}
           </ul>
