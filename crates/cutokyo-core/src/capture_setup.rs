@@ -148,9 +148,10 @@ impl Application {
         let executable = self.capture_harness_executable(harness)?;
         let output = claude_code::SystemCommandRunner.run(&executable, &["--version"])?;
         if output.exit_code != Some(0) {
-            return Err(unavailable(
-                "The native harness version probe failed. Check its installation; no configuration changed.",
-            ));
+            return Err(unavailable(format!(
+                "{} is installed but `--version` failed. Reinstall it and try again; no configuration changed.",
+                crate::executables::display_name(&executable)
+            )));
         }
         let text = std::str::from_utf8(&output.stdout)
             .map_err(|_| unavailable("Native harness version output is not valid UTF-8"))?;
