@@ -269,16 +269,18 @@ impl ClaudeSetup {
             SetupStateHealth::Restored => issues.push(SetupIssue::PriorCompletedRestore),
             SetupStateHealth::Installed => {}
         }
-        let managed = config
+        let mut managed = config
             .bytes()
             .and_then(|bytes| parse_settings_or_empty(bytes).ok())
             .map_or_else(Vec::new, |root| {
-                find_owned_hooks(
-                    &root,
-                    &self.command_prefix,
-                    state.as_ref().map(|s| s.install_id),
-                )
+                find_owned_hooks(&root, &self.command_prefix, None)
             });
+        // An install with hooks left from another agent version has work to do.
+        if operation == SetupOperation::Install && managed.iter().any(|hook| self.is_stale(hook)) {
+            managed.clear();
+        } else if let Some(state) = &state {
+            managed.retain(|hook| hook.install_id == state.install_id);
+        }
         if (state_health == SetupStateHealth::Installed && managed.len() != MANAGED_EVENTS.len())
             || (state_snapshot.is_regular() && matches!(&config, FileSnapshot::Missing))
         {
@@ -466,8 +468,9 @@ impl ClaudeSetup {
             ));
         }
         let current_root = parse_settings_or_empty(current.bytes().unwrap_or_default())?;
+        let replaced = self.remove_stale_hooks(&current_root, &state);
         let added = add_managed_hooks(&current_root, &state, self.exec.as_ref())?;
-        if added > 0 {
+        if added > 0 || replaced > 0 {
             let rendered = render_settings(&current_root);
             atomic_write_checked(
                 &self.config_path,
@@ -496,7 +499,7 @@ impl ClaudeSetup {
         }
         Ok(SetupOutcome {
             operation: SetupOperation::Install,
-            changed: added > 0 || prior_health != SetupStateHealth::Installed,
+            changed: added > 0 || replaced > 0 || prior_health != SetupStateHealth::Installed,
             recovered,
             actions,
             issues: plan.issues,
@@ -651,6 +654,21 @@ impl ClaudeSetup {
         Ok(())
     }
 
+    /// Whether an owned hook was installed for another version of the agent.
+    fn is_stale(&self, hook: &FoundOwnedHook) -> bool {
+        !hook
+            .command
+            .starts_with(&format!("{} ", self.command_prefix))
+    }
+
+    fn remove_stale_hooks(&self, root: &CstRootNode, state: &PersistedState) -> usize {
+        let hooks = find_owned_hooks(root, &self.command_prefix, None)
+            .into_iter()
+            .filter(|hook| self.is_stale(hook))
+            .collect::<Vec<_>>();
+        remove_managed_hooks(root, state, &hooks)
+    }
+
     fn read_state_from_snapshot(
         &self,
         snapshot: &FileSnapshot,
@@ -666,7 +684,6 @@ impl ClaudeSetup {
         };
         if state.schema_version != SETUP_STATE_VERSION
             || state.config_path_sha256 != path_digest(&self.config_path)
-            || state.command_prefix_sha256 != sha256(self.command_prefix.as_bytes())
             || !state.validate()
             || state.owned_hooks.iter().any(|hook| {
                 extract_owned_command(&hook.command, &self.command_prefix).is_none_or(|owned| {
@@ -1414,18 +1431,24 @@ fn find_owned_hooks(
     found
 }
 
+/// `command` without the agent version it was installed for. Agents update often,
+/// and their hooks stay Cutokyo's when they do.
+fn without_version(command: &str) -> String {
+    const FLAG: &str = " --version ";
+    match command.rsplit_once(FLAG) {
+        Some((before, after)) => {
+            let rest = after.find(' ').map_or("", |end| &after[end..]);
+            format!("{before}{rest}")
+        }
+        None => command.to_owned(),
+    }
+}
+
 fn extract_owned_command(command: &str, command_prefix: &str) -> Option<FoundOwnedHook> {
-    let expected_prefix = if command_prefix.is_empty() {
-        " --cutokyo-owner=".to_owned()
-    } else {
-        format!("{command_prefix} --cutokyo-owner=")
-    };
-    let rest = if command_prefix.is_empty() {
-        let (_, rest) = command.split_once(&expected_prefix)?;
-        rest
-    } else {
-        command.strip_prefix(&expected_prefix)?
-    };
+    let (prefix, rest) = command.split_once(" --cutokyo-owner=")?;
+    if !command_prefix.is_empty() && without_version(prefix) != without_version(command_prefix) {
+        return None;
+    }
     let rest = rest.strip_prefix(OWNERSHIP_PREFIX)?;
     let (install_id, event) = rest.split_once(" --event=")?;
     if event.contains(' ') || !is_managed_event(event) {
@@ -1792,6 +1815,47 @@ mod tests {
         assert!(plan.would_change);
         assert!(plan.issues.contains(&SetupIssue::MissingConfig));
         assert!(!temporary.path().join("home").exists());
+        Ok(())
+    }
+
+    /// Agents update themselves, so every later setup call sees another version.
+    #[test]
+    fn hooks_from_another_agent_version_are_replaced_and_removed()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temporary = tempdir()?;
+        let config = config_path(temporary.path());
+        fs::create_dir_all(config.parent().ok_or("missing parent")?)?;
+        let other = "/other/cutokyo native-hook --version 1.0.0 --cutokyo-owner=cutokyo-claude-v1:60f7d6cc-86b8-482b-94dc-542ada7bcc90 --event=Stop";
+        fs::write(
+            &config,
+            format!(
+                r#"{{"hooks":{{"Stop":[{{"hooks":[{{"type":"command","command":"{other}"}}]}}]}}}}"#
+            ),
+        )?;
+        let version = |version: &str| {
+            ClaudeSetup::new(
+                &config,
+                temporary.path().join("state"),
+                format!("/synthetic/cutokyo native-hook --version {version}"),
+            )
+        };
+        let count = |needle: &str| -> std::io::Result<usize> {
+            Ok(fs::read_to_string(&config)?.matches(needle).count())
+        };
+        version("1.0.0")?.apply()?;
+        assert!(!version("2.0.0")?.verify()?);
+        assert!(version("2.0.0")?.apply()?.changed);
+        assert!(version("2.0.0")?.verify()?);
+        assert_eq!(count("/synthetic/cutokyo native-hook --version 1.0.0")?, 0);
+        assert_eq!(
+            count("/synthetic/cutokyo native-hook --version 2.0.0")?,
+            super::MANAGED_EVENTS.len()
+        );
+        assert!(!version("2.0.0")?.apply()?.changed);
+
+        version("3.0.0")?.uninstall()?;
+        assert_eq!(count("/synthetic/cutokyo")?, 0);
+        assert_eq!(count(other)?, 1, "another installation's hook is not ours");
         Ok(())
     }
 

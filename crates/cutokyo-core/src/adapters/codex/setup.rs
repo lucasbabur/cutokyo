@@ -232,7 +232,7 @@ impl CodexSetup {
         Ok(CodexSetupPlan {
             actions,
             phase: SetupPhase::Planned,
-            spec_fingerprint: self.spec_fingerprint(),
+            spec_fingerprint: self.spec_fingerprint(&self.spec.hook_command),
             hooks,
             otel,
             hooks_ownership,
@@ -251,7 +251,9 @@ impl CodexSetup {
     /// specifications, and config ownership conflicts.
     pub fn apply(&self, plan: &CodexSetupPlan) -> Result<SetupOutcome> {
         self.spec.validate()?;
-        if plan.phase != SetupPhase::Planned || plan.spec_fingerprint != self.spec_fingerprint() {
+        if plan.phase != SetupPhase::Planned
+            || plan.spec_fingerprint != self.spec_fingerprint(&self.spec.hook_command)
+        {
             return Err(ContractError::new(
                 ErrorCode::InvalidInput,
                 "Codex setup plan does not match this setup specification",
@@ -273,6 +275,12 @@ impl CodexSetup {
                 SetupPhase::Active => {
                     self.require_matching_state(&state)?;
                     self.validate_active_state(&state)?;
+                    // Installed for another Codex version or an older command form.
+                    if state.hook_command()? != self.spec.hook_command {
+                        self.verify_plan_baselines(plan)?;
+                        self.uninstall()?;
+                        return self.apply(&self.dry_run()?);
+                    }
                     return Ok(SetupOutcome {
                         phase: SetupPhase::Active,
                         changed: false,
@@ -471,7 +479,7 @@ impl CodexSetup {
         Ok(SetupState {
             state_version: SETUP_STATE_VERSION,
             phase: SetupPhase::Applying,
-            spec_fingerprint: self.spec_fingerprint(),
+            spec_fingerprint: self.spec_fingerprint(&self.spec.hook_command),
             hooks,
             otel,
             cleanup_gaps: Vec::new(),
@@ -722,7 +730,7 @@ impl CodexSetup {
     }
 
     fn require_matching_state(&self, state: &SetupState) -> Result<()> {
-        if state.spec_fingerprint != self.spec_fingerprint() {
+        if state.spec_fingerprint != self.spec_fingerprint(state.hook_command()?) {
             return Err(ContractError::new(
                 ErrorCode::WriterAlreadyOwned,
                 "Codex setup state belongs to a different setup specification",
@@ -731,14 +739,16 @@ impl CodexSetup {
         Ok(())
     }
 
-    fn spec_fingerprint(&self) -> String {
+    /// Identifies the files this setup owns. A recorded setup is checked with its own
+    /// command, which changes whenever Codex updates.
+    fn spec_fingerprint(&self, hook_command: &str) -> String {
         let mut hasher = Sha256::new();
         hasher.update(b"cutokyo-codex-setup-v1\0");
         hasher.update(self.spec.hooks_path.as_os_str().as_encoded_bytes());
         hasher.update(b"\0");
         hasher.update(self.spec.user_config_path.as_os_str().as_encoded_bytes());
         hasher.update(b"\0");
-        hasher.update(self.spec.hook_command.as_bytes());
+        hasher.update(hook_command.as_bytes());
         hasher.update(b"\0");
         hasher.update([u8::from(self.spec.enable_otel)]);
         if let Some(endpoint) = &self.spec.otel_http_endpoint {
@@ -886,6 +896,18 @@ struct HooksOwnership {
     created_hooks_object: bool,
     created_event_keys: Vec<String>,
     command: String,
+}
+
+impl SetupState {
+    fn hook_command(&self) -> Result<&str> {
+        match &self.hooks.ownership {
+            SurfaceOwnership::Hooks(ownership) => Ok(&ownership.command),
+            SurfaceOwnership::Otel(_) => Err(ContractError::new(
+                ErrorCode::InvalidContract,
+                "Codex hooks state has the wrong ownership type",
+            )),
+        }
+    }
 }
 
 impl HooksOwnership {
@@ -1872,6 +1894,32 @@ mod tests {
         spec.enable_otel = otel;
         spec.otel_http_endpoint = otel.then(|| "http://127.0.0.1:4318/v1/logs".to_owned());
         CodexSetup::new(spec)
+    }
+
+    /// Codex updates often, and its version is part of the hook command.
+    #[test]
+    fn hooks_from_another_codex_version_are_replaced_and_removed() -> cutokyo_domain::Result<()> {
+        let temp = TempDir::new().map_err(io_error)?;
+        let version = |version: &str| {
+            let mut setup = setup(&temp, false);
+            setup.spec.hook_command = format!("/synthetic/cutokyo native-hook --version {version}");
+            setup
+        };
+        let hooks = || fs::read_to_string(&version("0").spec.hooks_path).map_err(io_error);
+        let old = version("1.0.0");
+        old.apply(&old.dry_run()?)?;
+        let new = version("2.0.0");
+        assert!(!new.verify()?);
+        assert!(new.apply(&new.dry_run()?)?.changed);
+        assert!(new.verify()?);
+        assert_eq!(hooks()?.matches("--version 1.0.0").count(), 0);
+        assert_eq!(
+            hooks()?.matches("--version 2.0.0").count(),
+            super::MANAGED_HOOK_EVENTS.len()
+        );
+        assert!(version("3.0.0").uninstall()?.changed);
+        assert!(!hooks().is_ok_and(|text| text.contains("/synthetic/cutokyo")));
+        Ok(())
     }
 
     #[test]
