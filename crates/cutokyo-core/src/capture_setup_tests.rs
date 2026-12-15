@@ -48,6 +48,44 @@ fn spec(root: &Path, harness: Harness) -> std::result::Result<CaptureSetupSpec, 
     })
 }
 
+/// Harnesses update themselves between any two setup calls.
+#[test]
+fn capture_setup_survives_a_harness_update() -> TestResult {
+    let app = Application::new();
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
+        let root = tempfile::tempdir()?;
+        let at = |version: &str| -> std::result::Result<_, Box<dyn std::error::Error>> {
+            let mut spec = spec(root.path(), harness)?;
+            spec.version = version.to_owned();
+            Ok(spec)
+        };
+        let run =
+            |version: &str, operation| -> std::result::Result<_, Box<dyn std::error::Error>> {
+                let plan = app.preview_capture_setup(at(version)?, operation)?;
+                Ok(app.execute_capture_setup(&plan)?)
+            };
+        let verified = |version: &str| -> std::result::Result<_, Box<dyn std::error::Error>> {
+            let plan = app.preview_capture_setup(at(version)?, CaptureSetupOperation::Install)?;
+            Ok(plan.preview.verified)
+        };
+        assert!(!verified("1.0.0")?);
+        assert!(run("1.0.0", CaptureSetupOperation::Install)?.verified);
+        assert!(verified("2.0.0")?, "{harness:?}");
+        assert!(run("2.0.0", CaptureSetupOperation::Install)?.verified);
+        assert!(
+            run("3.0.0", CaptureSetupOperation::Uninstall)?.changed,
+            "{harness:?}"
+        );
+        assert!(!verified("3.0.0")?, "{harness:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn capture_setup_installs_verifies_and_restores_only_owned_native_configuration() -> TestResult {
     let app = Application::new();

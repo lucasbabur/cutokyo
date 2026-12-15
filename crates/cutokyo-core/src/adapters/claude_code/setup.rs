@@ -318,8 +318,12 @@ impl ClaudeSetup {
     /// # Errors
     /// Refuses unsafe targets and unreadable configuration or state.
     pub fn verify(&self) -> Result<bool> {
-        let plan = self.dry_run(SetupOperation::Install)?;
-        Ok(plan.state_health == SetupStateHealth::Installed && plan.actions == [SetupAction::Noop])
+        // Hooks installed for another agent version still capture, so this does not
+        // ask whether an install would refresh them.
+        let plan = self.dry_run(SetupOperation::Uninstall)?;
+        Ok(plan.state_health == SetupStateHealth::Installed
+            && !plan.issues.contains(&SetupIssue::CorruptConfig)
+            && !plan.issues.contains(&SetupIssue::PartialSubsystemCleanup))
     }
 
     /// Plans and installs managed hooks.
@@ -415,9 +419,9 @@ impl ClaudeSetup {
         let active_prior = prior_state
             .as_ref()
             .filter(|state| state.phase != PersistedPhase::Restored);
-        let preferred_install_id = active_prior.map(|state| state.install_id);
-        let existing_owned = find_owned_hooks(&root, &self.command_prefix, preferred_install_id);
-        let install_id = preferred_install_id
+        let prior_id = active_prior.map(|state| state.install_id);
+        let existing_owned = find_owned_hooks(&root, &self.command_prefix, prior_id);
+        let install_id = prior_id
             .or_else(|| existing_owned.first().map(|owned| owned.install_id))
             .unwrap_or_else(Uuid::new_v4);
         let created_hooks_root = active_prior.map_or_else(
@@ -471,10 +475,9 @@ impl ClaudeSetup {
         let replaced = self.remove_stale_hooks(&current_root, &state);
         let added = add_managed_hooks(&current_root, &state, self.exec.as_ref())?;
         if added > 0 || replaced > 0 {
-            let rendered = render_settings(&current_root);
             atomic_write_checked(
                 &self.config_path,
-                rendered.as_bytes(),
+                render_settings(&current_root).as_bytes(),
                 current.mode().unwrap_or(private_mode()),
                 &current,
                 CONFIG_MAX_BYTES,
@@ -1431,22 +1434,11 @@ fn find_owned_hooks(
     found
 }
 
-/// `command` without the agent version it was installed for. Agents update often,
-/// and their hooks stay Cutokyo's when they do.
-fn without_version(command: &str) -> String {
-    const FLAG: &str = " --version ";
-    match command.rsplit_once(FLAG) {
-        Some((before, after)) => {
-            let rest = after.find(' ').map_or("", |end| &after[end..]);
-            format!("{before}{rest}")
-        }
-        None => command.to_owned(),
-    }
-}
-
 fn extract_owned_command(command: &str, command_prefix: &str) -> Option<FoundOwnedHook> {
     let (prefix, rest) = command.split_once(" --cutokyo-owner=")?;
-    if !command_prefix.is_empty() && without_version(prefix) != without_version(command_prefix) {
+    if !command_prefix.is_empty()
+        && super::super::without_version(prefix) != super::super::without_version(command_prefix)
+    {
         return None;
     }
     let rest = rest.strip_prefix(OWNERSHIP_PREFIX)?;
@@ -1843,7 +1835,7 @@ mod tests {
             Ok(fs::read_to_string(&config)?.matches(needle).count())
         };
         version("1.0.0")?.apply()?;
-        assert!(!version("2.0.0")?.verify()?);
+        assert!(version("2.0.0")?.verify()?, "an update keeps capture on");
         assert!(version("2.0.0")?.apply()?.changed);
         assert!(version("2.0.0")?.verify()?);
         assert_eq!(count("/synthetic/cutokyo native-hook --version 1.0.0")?, 0);

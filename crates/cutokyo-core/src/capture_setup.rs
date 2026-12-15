@@ -613,7 +613,8 @@ fn antigravity_installed(spec: &CaptureSetupSpec) -> Result<Option<serde_json::V
 }
 
 fn antigravity_verified(spec: &CaptureSetupSpec) -> Result<bool> {
-    Ok(antigravity_installed(spec)? == Some(antigravity_wanted(spec)?))
+    let command = hook_command(spec)?;
+    Ok(antigravity_installed(spec)?.is_some_and(|entry| antigravity::owns_hooks(&entry, &command)))
 }
 
 /// Antigravity hooks live under one named entry that Cutokyo owns whole, so every
@@ -625,7 +626,7 @@ fn preview_antigravity(
 ) -> Result<AdapterPlan> {
     let installed = antigravity_installed(spec)?;
     let wanted = antigravity_wanted(spec)?;
-    preview.verified = installed.as_ref() == Some(&wanted);
+    preview.verified = antigravity_verified(spec)?;
     preview
         .targets
         .push("Antigravity user hooks.json (the \"cutokyo\" hook entry only)".into());

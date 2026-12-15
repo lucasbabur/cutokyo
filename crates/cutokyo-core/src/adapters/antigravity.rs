@@ -44,6 +44,18 @@ pub fn owned_hooks(command: &str) -> Value {
     Value::Object(hooks)
 }
 
+/// Whether `installed` is the entry for `command`, for any harness version.
+#[must_use]
+pub fn owns_hooks(installed: &Value, command: &str) -> bool {
+    installed
+        .pointer("/Stop/0/command")
+        .and_then(Value::as_str)
+        .is_some_and(|found| {
+            super::without_version(found) == super::without_version(command)
+                && *installed == owned_hooks(found)
+        })
+}
+
 fn text<'a>(payload: &'a Value, name: &str) -> Option<&'a str> {
     payload.get(name).and_then(Value::as_str)
 }

@@ -426,7 +426,15 @@ impl CodexSetup {
         self.validate_active_state(&state)?;
         let current = read_regular_or_missing(&self.spec.hooks_path, "Codex hooks config")?;
         let root = parse_hooks(&current.bytes)?;
-        let desired = managed_hook_entry(&self.spec.hook_command);
+        // Hooks installed for another Codex version still capture. Any other
+        // difference, such as an older command form, needs a reinstall.
+        let installed = state.hook_command()?;
+        if super::super::without_version(installed)
+            != super::super::without_version(&self.spec.hook_command)
+        {
+            return Ok(false);
+        }
+        let desired = managed_hook_entry(installed);
         Ok(MANAGED_HOOK_EVENTS.iter().all(|event| {
             root.get("hooks")
                 .and_then(JsonValue::as_object)
@@ -1909,7 +1917,10 @@ mod tests {
         let old = version("1.0.0");
         old.apply(&old.dry_run()?)?;
         let new = version("2.0.0");
-        assert!(!new.verify()?);
+        assert!(new.verify()?, "an update keeps capture on");
+        let mut other_form = version("1.0.0");
+        other_form.spec.hook_command.insert_str(0, "popd ; & ");
+        assert!(!other_form.verify()?);
         assert!(new.apply(&new.dry_run()?)?.changed);
         assert!(new.verify()?);
         assert_eq!(hooks()?.matches("--version 1.0.0").count(), 0);
