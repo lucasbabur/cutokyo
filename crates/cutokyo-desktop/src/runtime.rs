@@ -1,6 +1,6 @@
-use std::io;
 #[cfg(feature = "native-e2e")]
 use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
 use cutokyo_core::{app::Application, config::RuntimePaths};
 use cutokyo_domain::SettingsPatch;
@@ -52,7 +52,9 @@ const SPOOL_DRAIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs
 const SPOOL_DRAIN_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
 
 fn spawn_history_import(app: &tauri::AppHandle) {
-    if !app.state::<DesktopService>().begin_history_import() {
+    // A focused window asks for an import even while history is still opening.
+    let opened = app.try_state::<DesktopService>();
+    if !opened.is_some_and(|service| service.begin_history_import()) {
         return;
     }
     let app = app.clone();
@@ -504,6 +506,55 @@ fn desktop_paths() -> Result<RuntimePaths, String> {
     paths.map_err(|error| format!("Cutokyo desktop failed: {}", error.message))
 }
 
+/// Outcome of opening local history. Every other command needs the managed service, so
+/// the window calls `wait_for_history` before any of them.
+#[derive(Clone, Default)]
+struct Startup(Arc<OnceLock<Result<(), String>>>);
+
+#[tauri::command]
+async fn wait_for_history(startup: tauri::State<'_, Startup>) -> Result<(), String> {
+    let startup = startup.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || startup.0.wait().clone())
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn open_history(app: &tauri::AppHandle, paths: RuntimePaths) -> Result<(), String> {
+    let service = DesktopService::open(paths)?;
+    #[cfg(feature = "native-e2e")]
+    if let Ok(fixture) = std::env::var("CUTOKYO_DESKTOP_TEST_FIXTURE") {
+        service.seed_native_test_fixture(&fixture)?;
+    }
+    service.reconcile_search_mcp();
+    app.manage(service);
+    spawn_history_import(app);
+    // Without capture hooks, new sessions only exist in each harness's own
+    // history; re-import on a timer so they appear without a restart.
+    // Unchanged transcripts are skipped by their cursors, so a quiet run is cheap.
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(HISTORY_REFRESH);
+            spawn_history_import(&handle);
+        }
+    });
+    // Hooks keep spooling while the window is open; ingest them in short
+    // batches so new prompts appear without a restart.
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(SPOOL_DRAIN_INTERVAL);
+            let service = handle.state::<DesktopService>();
+            if let Ok(inserted) = service.drain_spool(SPOOL_DRAIN_PAUSE)
+                && inserted > 0
+            {
+                let _ = handle.emit(HISTORY_IMPORTED, inserted);
+            }
+        }
+    });
+    Ok(())
+}
+
 pub(crate) fn run() -> Result<(), String> {
     let paths = desktop_paths()?;
     // Before the builder, so a native toolkit initialization panic is recorded too.
@@ -524,39 +575,13 @@ pub(crate) fn run() -> Result<(), String> {
 
     builder
         .setup(move |app| {
-            let service = DesktopService::open(paths).map_err(io::Error::other)?;
-            #[cfg(feature = "native-e2e")]
-            if let Ok(fixture) = std::env::var("CUTOKYO_DESKTOP_TEST_FIXTURE") {
-                service
-                    .seed_native_test_fixture(&fixture)
-                    .map_err(io::Error::other)?;
-            }
-            service.reconcile_search_mcp();
-            app.manage(service);
-            spawn_history_import(app.handle());
-            // Without capture hooks, new sessions only exist in each harness's own
-            // history; re-import on a timer so they appear without a restart.
-            // Unchanged transcripts are skipped by their cursors, so a quiet run is cheap.
+            // Opening can upgrade a large history for minutes. Off the main thread, the
+            // window paints and says so instead of staying black.
+            let startup = Startup::default();
+            app.manage(startup.clone());
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                loop {
-                    std::thread::sleep(HISTORY_REFRESH);
-                    spawn_history_import(&handle);
-                }
-            });
-            // Hooks keep spooling while the window is open; ingest them in short
-            // batches so new prompts appear without a restart.
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                loop {
-                    std::thread::sleep(SPOOL_DRAIN_INTERVAL);
-                    let service = handle.state::<DesktopService>();
-                    if let Ok(inserted) = service.drain_spool(SPOOL_DRAIN_PAUSE)
-                        && inserted > 0
-                    {
-                        let _ = handle.emit(HISTORY_IMPORTED, inserted);
-                    }
-                }
+                let _ = startup.0.set(open_history(&handle, paths));
             });
             Ok(())
         })
@@ -567,6 +592,7 @@ pub(crate) fn run() -> Result<(), String> {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            wait_for_history,
             contract_snapshot,
             desktop_capabilities,
             desktop_bootstrap,

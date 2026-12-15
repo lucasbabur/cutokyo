@@ -6,6 +6,7 @@ import { initializeAppearance, loadAppearance } from "./appearance.js";
 import { CommandProvider } from "./commands/context.js";
 import { createTauriCommandClient } from "./commands/tauri.js";
 import { AnnouncementProvider } from "./components/Announcer.js";
+import { BootScreen } from "./components/BootScreen.js";
 import { trackInputModality } from "./inputModality.js";
 import type { CommandClient } from "./contracts.js";
 import "./styles.css";
@@ -43,10 +44,14 @@ trackInputModality(document.documentElement);
 const container = document.querySelector<HTMLDivElement>("#root");
 if (container === null) throw new Error("Cutokyo root element is missing.");
 
+const root = createRoot(container);
+root.render(<BootScreen />);
+
 void resolveCommandClient()
   .then(async (client) => {
+    await client.waitForHistory();
     await loadAppearance(client);
-    createRoot(container).render(
+    root.render(
       <StrictMode>
         <CommandProvider client={client}>
           <AnnouncementProvider>
@@ -58,7 +63,7 @@ void resolveCommandClient()
   })
   .catch((reason: unknown) => {
     const message = reason instanceof Error ? reason.message : String(reason);
-    container.innerHTML = "";
+    root.unmount();
     const alert = document.createElement("div");
     alert.className = "fatal-startup";
     alert.setAttribute("role", "alert");

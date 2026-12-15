@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 
 import { useCommands, useCommandResource } from "./commands/context.js";
 import { AppShell } from "./components/AppShell.js";
-import { ErrorState, LoadingState } from "./components/Primitives.js";
+import { BootScreen } from "./components/BootScreen.js";
+import { ErrorState } from "./components/Primitives.js";
 import { DashboardPage } from "./pages/DashboardPage.js";
 import { DataControlsPage } from "./pages/DataControlsPage.js";
 import { HealthPage } from "./pages/HealthPage.js";
@@ -12,7 +13,6 @@ import { SessionsPage } from "./pages/SessionsPage.js";
 import { SettingsPage } from "./pages/SettingsPage.js";
 import { MetricsPage } from "./pages/MetricsPage.js";
 import { navigate, useAppLocation } from "./router.js";
-import { BrandMark } from "./components/BrandMark.js";
 
 export function App() {
   const commands = useCommands();
@@ -44,14 +44,7 @@ export function App() {
   }, [bootstrap, location.page, setupCompletedLocally]);
 
   if (bootstrap.state === "loading" && bootstrap.data === null) {
-    return (
-      <div className="boot-screen">
-        <div className="boot-screen__mark" aria-hidden="true">
-          <BrandMark />
-        </div>
-        <LoadingState label="Opening the local Cutokyo core" />
-      </div>
-    );
+    return <BootScreen />;
   }
   if (bootstrap.state === "error" && bootstrap.data === null) {
     return (

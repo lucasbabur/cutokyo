@@ -715,6 +715,13 @@
     margin: 0 auto;
   }
 
+  .boot-screen__note {
+    max-width: 44ch;
+    margin: 0 auto;
+    color: var(--text-muted);
+    text-align: center;
+  }
+
   .boot-screen__mark svg {
     width: 48px;
     height: 48px;
