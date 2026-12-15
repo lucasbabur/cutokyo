@@ -33,3 +33,7 @@ CREATE INDEX raw_observations_session_idx
     ON raw_observations(projected_session_id, observed_at_epoch);
 CREATE INDEX raw_observations_capture_idx
     ON raw_observations(captured_at_epoch);
+
+-- One winner per projected fact. Replacing it must not scan every losing row.
+CREATE INDEX projection_sources_winner_idx
+    ON projection_sources(projection_kind, projection_key) WHERE selected = 1;

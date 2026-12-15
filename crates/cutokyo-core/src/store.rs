@@ -47,6 +47,8 @@ pub const MIN_SAFE_SQLITE_VERSION_NUMBER: u32 = 3_053_002;
 pub const DELETION_DISCLOSURE: &str = "Deletion removes selected rows and search projections transactionally. It is not physical secure erasure from SQLite WAL history, SSD flash translation layers, filesystem snapshots, or existing backups.";
 /// Exact destructive confirmation phrase used by the core use case.
 pub const DELETE_ALL_CONFIRMATION: &str = "DELETE ALL LOCAL HISTORY";
+/// Writer page cache: 256 MiB, as a negative KiB count. Memory is only used as needed.
+const WRITE_CACHE_KIB: i64 = -262_144;
 
 const PROXY_STATE_META_KEY: &str = "proxy_lifecycle_state_v1";
 const MAX_PROXY_STATE_BYTES: usize = 1_024;
@@ -2950,6 +2952,10 @@ fn configure_connection(connection: &Connection, write: bool) -> Result<()> {
             .pragma_update(None, "wal_autocheckpoint", WAL_AUTOCHECKPOINT_PAGES)
             .map_err(|error| sqlite_error("set SQLite automatic checkpoint policy", &error))?;
         connection
+            .pragma_update(None, "cache_size", WRITE_CACHE_KIB)
+            .map_err(|error| sqlite_error("set SQLite page cache", &error))?;
+        connection.set_prepared_statement_cache_capacity(64);
+        connection
             .pragma_update(None, "secure_delete", "FAST")
             .map_err(|error| sqlite_error("set SQLite best-effort secure delete", &error))?;
     } else {
@@ -3343,6 +3349,33 @@ fn projected_session_id(observation: &RawObservation) -> Result<SessionId> {
         )
 }
 
+/// Reuses prepared statements. Deriving runs the same dozen statements for every
+/// observation, and parsing them each time dominates a rebuild of a large history.
+trait CachedSql {
+    fn execute_cached(&self, sql: &str, params: impl rusqlite::Params) -> rusqlite::Result<usize>;
+    fn query_row_cached<T>(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+        read: impl FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T>;
+}
+
+impl CachedSql for Connection {
+    fn execute_cached(&self, sql: &str, params: impl rusqlite::Params) -> rusqlite::Result<usize> {
+        self.prepare_cached(sql)?.execute(params)
+    }
+
+    fn query_row_cached<T>(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+        read: impl FnOnce(&rusqlite::Row<'_>) -> rusqlite::Result<T>,
+    ) -> rusqlite::Result<T> {
+        self.prepare_cached(sql)?.query_row(params, read)
+    }
+}
+
 fn derive_observation_tx(
     transaction: &Transaction<'_>,
     observation: &RawObservation,
@@ -3421,7 +3454,7 @@ fn upsert_session_tx(
     facts: &SessionFacts<'_>,
 ) -> Result<()> {
     let session_inserted = transaction
-        .execute(
+        .execute_cached(
             "INSERT OR IGNORE INTO sessions(session_id, harness, account_id, project_id, native_session_key, native_resume_id, branch, title, started_at, started_at_epoch, ended_at, ended_at_epoch, state, winning_observation_id, source_priority, captured_at_epoch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 session_id.as_str(), observation.harness.as_str(), facts.account_id,
@@ -3436,13 +3469,13 @@ fn upsert_session_tx(
         .map_err(|error| sqlite_error("derive session", &error))?
         == 1;
     transaction
-        .execute(
+        .execute_cached(
             "UPDATE sessions SET started_at = ?2, started_at_epoch = ?3 WHERE session_id = ?1 AND ?3 < started_at_epoch",
             params![session_id.as_str(), facts.started_at.as_str(), facts.started_at.unix_timestamp()],
         )
         .map_err(|error| sqlite_error("reconcile out-of-order session start", &error))?;
     let current = transaction
-        .query_row(
+        .query_row_cached(
             "SELECT source_priority, captured_at_epoch, winning_observation_id, branch, title, native_resume_id FROM sessions WHERE session_id = ?1",
             [session_id.as_str()],
             |row| {
@@ -3475,7 +3508,7 @@ fn upsert_session_tx(
             ));
     if wins {
         transaction
-            .execute(
+            .execute_cached(
                 "UPDATE sessions SET harness=?2, account_id=COALESCE(?3, account_id), project_id=COALESCE(?4, project_id), native_session_key=?5, native_resume_id=COALESCE(?6, native_resume_id), branch=COALESCE(?7, branch), title=COALESCE(?8, title), ended_at=COALESCE(?9, ended_at), ended_at_epoch=COALESCE(?10, ended_at_epoch), state=CASE WHEN ?11='unknown' THEN state ELSE ?11 END, winning_observation_id=?12, source_priority=?13, captured_at_epoch=?14 WHERE session_id=?1",
                 params![
                     session_id.as_str(), observation.harness.as_str(), facts.account_id,
@@ -3489,7 +3522,7 @@ fn upsert_session_tx(
             .map_err(|error| sqlite_error("select winning session source", &error))?;
     }
     transaction
-        .execute(
+        .execute_cached(
             "UPDATE sessions SET account_id=COALESCE(account_id, ?2), project_id=COALESCE(project_id, ?3), native_resume_id=COALESCE(native_resume_id, ?4), branch=COALESCE(branch, ?5), title=COALESCE(title, ?6), ended_at=COALESCE(ended_at, ?7), ended_at_epoch=COALESCE(ended_at_epoch, ?8), state=CASE WHEN state='unknown' AND ?9<>'unknown' THEN ?9 ELSE state END WHERE session_id=?1",
             params![
                 session_id.as_str(), facts.account_id, facts.project_id.as_deref(),
@@ -3538,7 +3571,7 @@ fn derive_project_tx(
     let priority = i64::from(observation.source.channel.priority());
     let captured = observation.source.captured_at.unix_timestamp();
     let existing = transaction
-        .query_row(
+        .query_row_cached(
             "SELECT native_project_id, name, path FROM projects WHERE project_id=?1",
             [&project_id],
             |row| {
@@ -3557,19 +3590,19 @@ fn derive_project_tx(
             || known_values_conflict(current.2.as_deref(), path)
     });
     transaction
-        .execute(
+        .execute_cached(
             "INSERT INTO projects(project_id, native_project_id, name, path, winning_observation_id, source_priority, captured_at_epoch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(project_id) DO UPDATE SET native_project_id=COALESCE(excluded.native_project_id, projects.native_project_id), name=COALESCE(excluded.name, projects.name), path=COALESCE(excluded.path, projects.path), winning_observation_id=excluded.winning_observation_id, source_priority=excluded.source_priority, captured_at_epoch=excluded.captured_at_epoch WHERE excluded.source_priority < projects.source_priority OR (excluded.source_priority = projects.source_priority AND (excluded.captured_at_epoch > projects.captured_at_epoch OR (excluded.captured_at_epoch = projects.captured_at_epoch AND excluded.winning_observation_id < projects.winning_observation_id)))",
             params![project_id, native, name, path, observation.observation_id.as_str(), priority, captured],
         )
         .map_err(|error| sqlite_error("derive project", &error))?;
     transaction
-        .execute(
+        .execute_cached(
             "UPDATE projects SET native_project_id=COALESCE(native_project_id, ?2), name=COALESCE(name, ?3), path=COALESCE(path, ?4) WHERE project_id=?1",
             params![project_id, native, name, path],
         )
         .map_err(|error| sqlite_error("fill unknown project facts", &error))?;
     let winner: String = transaction
-        .query_row(
+        .query_row_cached(
             "SELECT winning_observation_id FROM projects WHERE project_id=?1",
             [&project_id],
             |row| row.get(0),
@@ -3609,13 +3642,13 @@ fn derive_account_tx(transaction: &Transaction<'_>, observation: &RawObservation
     let priority = i64::from(observation.source.channel.priority());
     let captured = observation.source.captured_at.unix_timestamp();
     transaction
-        .execute(
+        .execute_cached(
             "INSERT INTO accounts(account_id, harness, native_account_id, display_name, winning_observation_id, source_priority, captured_at_epoch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(account_id) DO UPDATE SET harness=excluded.harness, native_account_id=COALESCE(excluded.native_account_id, accounts.native_account_id), display_name=COALESCE(excluded.display_name, accounts.display_name), winning_observation_id=excluded.winning_observation_id, source_priority=excluded.source_priority, captured_at_epoch=excluded.captured_at_epoch WHERE excluded.source_priority < accounts.source_priority OR (excluded.source_priority = accounts.source_priority AND (excluded.captured_at_epoch > accounts.captured_at_epoch OR (excluded.captured_at_epoch = accounts.captured_at_epoch AND excluded.winning_observation_id < accounts.winning_observation_id)))",
             params![account_id, observation.harness.as_str(), native, display, observation.observation_id.as_str(), priority, captured],
         )
         .map_err(|error| sqlite_error("derive account", &error))?;
     transaction
-        .execute(
+        .execute_cached(
             "UPDATE accounts SET native_account_id=COALESCE(native_account_id, ?2), display_name=COALESCE(display_name, ?3) WHERE account_id=?1",
             params![account_id, native, display],
         )
@@ -3649,13 +3682,13 @@ fn derive_turn_tx(
         .get("native_turn_id")
         .and_then(Value::as_str);
     transaction
-        .execute(
+        .execute_cached(
             "INSERT INTO turns(turn_id, session_id, native_turn_id, sequence, started_at, started_at_epoch, ended_at, ended_at_epoch, winning_observation_id, source_priority, captured_at_epoch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT(turn_id) DO UPDATE SET session_id=excluded.session_id, native_turn_id=COALESCE(excluded.native_turn_id, turns.native_turn_id), sequence=COALESCE(excluded.sequence, turns.sequence), started_at=CASE WHEN excluded.started_at_epoch < turns.started_at_epoch THEN excluded.started_at ELSE turns.started_at END, started_at_epoch=MIN(turns.started_at_epoch, excluded.started_at_epoch), ended_at=COALESCE(excluded.ended_at, turns.ended_at), ended_at_epoch=COALESCE(excluded.ended_at_epoch, turns.ended_at_epoch), winning_observation_id=excluded.winning_observation_id, source_priority=excluded.source_priority, captured_at_epoch=excluded.captured_at_epoch WHERE excluded.source_priority < turns.source_priority OR (excluded.source_priority = turns.source_priority AND (excluded.captured_at_epoch > turns.captured_at_epoch OR (excluded.captured_at_epoch = turns.captured_at_epoch AND excluded.winning_observation_id < turns.winning_observation_id)))",
             params![turn_id, session_id.as_str(), native_turn_id, sequence, started.as_str(), started.unix_timestamp(), ended.as_ref().map(Timestamp::as_str), ended.as_ref().map(Timestamp::unix_timestamp), observation.observation_id.as_str(), priority, captured],
         )
         .map_err(|error| sqlite_error("derive turn", &error))?;
     transaction
-        .execute(
+        .execute_cached(
             "UPDATE turns SET native_turn_id=COALESCE(native_turn_id, ?2), sequence=COALESCE(sequence, ?3), started_at=CASE WHEN ?5 < started_at_epoch THEN ?4 ELSE started_at END, started_at_epoch=MIN(started_at_epoch, ?5), ended_at=COALESCE(ended_at, ?6), ended_at_epoch=COALESCE(ended_at_epoch, ?7) WHERE turn_id=?1",
             params![turn_id, native_turn_id, sequence, started.as_str(), started.unix_timestamp(), ended.as_ref().map(Timestamp::as_str), ended.as_ref().map(Timestamp::unix_timestamp)],
         )
@@ -3674,7 +3707,7 @@ fn known_native_message_id(
         return Ok(None);
     };
     transaction
-        .query_row(
+        .query_row_cached(
             "SELECT message_id FROM messages WHERE session_id=?1 AND native_message_id=?2 ORDER BY message_id LIMIT 1",
             params![session_id.as_str(), native],
             |row| row.get::<_, String>(0),
@@ -3707,7 +3740,7 @@ fn known_same_text_message_id(
     let created = payload_timestamp(payload, "message_created_at")
         .unwrap_or_else(|| observation.observed_at.clone());
     transaction
-        .query_row(
+        .query_row_cached(
             "SELECT message_id FROM messages
              WHERE session_id=?1 AND text=?2
                AND (role=?3 OR role='unknown' OR ?3='unknown')
@@ -3784,7 +3817,7 @@ fn derive_message_tx(
     let priority = i64::from(observation.source.channel.priority());
     let captured = observation.source.captured_at.unix_timestamp();
     let existing = transaction
-        .query_row(
+        .query_row_cached(
             "SELECT source_priority, captured_at_epoch, winning_observation_id, text FROM messages WHERE message_id = ?1",
             [&message_id],
             |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?, row.get::<_, Option<String>>(3)?)),
@@ -3805,28 +3838,28 @@ fn derive_message_tx(
         .as_ref()
         .is_some_and(|current| known_values_conflict(current.3.as_deref(), text));
     transaction
-        .execute(
+        .execute_cached(
             "INSERT OR IGNORE INTO messages(message_id, session_id, turn_id, native_message_id, role, text, created_at, created_at_epoch, winning_observation_id, source_priority, captured_at_epoch, conflict) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![message_id, session_id.as_str(), observation.payload.get("turn_id").and_then(Value::as_str), observation.payload.get("native_message_id").and_then(Value::as_str), role, text, created.as_str(), created.unix_timestamp(), observation.observation_id.as_str(), priority, captured, i64::from(conflict)],
         )
         .map_err(|error| sqlite_error("derive message", &error))?;
     if wins && existing.is_some() {
         transaction
-            .execute(
+            .execute_cached(
                 "UPDATE messages SET session_id=?2, turn_id=COALESCE(?3, turn_id), native_message_id=COALESCE(?4, native_message_id), role=CASE WHEN ?5='unknown' THEN role ELSE ?5 END, text=COALESCE(?6, text), created_at=?7, created_at_epoch=?8, winning_observation_id=?9, source_priority=?10, captured_at_epoch=?11, conflict=conflict OR ?12 WHERE message_id=?1",
                 params![message_id, session_id.as_str(), observation.payload.get("turn_id").and_then(Value::as_str), observation.payload.get("native_message_id").and_then(Value::as_str), role, text, created.as_str(), created.unix_timestamp(), observation.observation_id.as_str(), priority, captured, i64::from(conflict)],
             )
             .map_err(|error| sqlite_error("select winning message source", &error))?;
     } else if conflict {
         transaction
-            .execute(
+            .execute_cached(
                 "UPDATE messages SET conflict=1 WHERE message_id=?1",
                 [&message_id],
             )
             .map_err(|error| sqlite_error("mark message conflict", &error))?;
     }
     transaction
-        .execute(
+        .execute_cached(
             "UPDATE messages SET turn_id=COALESCE(turn_id, ?2), native_message_id=COALESCE(native_message_id, ?3), role=CASE WHEN role='unknown' AND ?4<>'unknown' THEN ?4 ELSE role END, text=COALESCE(text, ?5) WHERE message_id=?1",
             params![message_id, observation.payload.get("turn_id").and_then(Value::as_str), observation.payload.get("native_message_id").and_then(Value::as_str), role, text],
         )
@@ -3904,13 +3937,13 @@ fn derive_tool_call_tx(
         .get("skill_name")
         .and_then(Value::as_str);
     transaction
-        .execute(
+        .execute_cached(
             "INSERT INTO tool_calls(tool_call_id, session_id, turn_id, native_tool_call_id, tool_name, skill_name, input_json, output_json, state, started_at, started_at_epoch, ended_at, ended_at_epoch, winning_observation_id, source_priority, captured_at_epoch, conflict) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 0) ON CONFLICT(tool_call_id) DO UPDATE SET session_id=excluded.session_id, turn_id=COALESCE(excluded.turn_id, tool_calls.turn_id), native_tool_call_id=COALESCE(excluded.native_tool_call_id, tool_calls.native_tool_call_id), tool_name=excluded.tool_name, skill_name=COALESCE(excluded.skill_name, tool_calls.skill_name), input_json=COALESCE(excluded.input_json, tool_calls.input_json), output_json=COALESCE(excluded.output_json, tool_calls.output_json), state=CASE WHEN excluded.state='unknown' THEN tool_calls.state ELSE excluded.state END, started_at=CASE WHEN tool_calls.started_at_epoch < excluded.started_at_epoch THEN tool_calls.started_at ELSE excluded.started_at END, started_at_epoch=MIN(tool_calls.started_at_epoch, excluded.started_at_epoch), ended_at=COALESCE(excluded.ended_at, tool_calls.ended_at), ended_at_epoch=COALESCE(excluded.ended_at_epoch, tool_calls.ended_at_epoch), winning_observation_id=excluded.winning_observation_id, source_priority=excluded.source_priority, captured_at_epoch=excluded.captured_at_epoch, conflict=tool_calls.conflict OR tool_calls.tool_name <> excluded.tool_name WHERE excluded.source_priority < tool_calls.source_priority OR (excluded.source_priority = tool_calls.source_priority AND (excluded.captured_at_epoch > tool_calls.captured_at_epoch OR (excluded.captured_at_epoch = tool_calls.captured_at_epoch AND excluded.winning_observation_id < tool_calls.winning_observation_id)))",
             params![tool_call_id, session_id.as_str(), turn_id, native_tool_call_id, tool_name, skill_name, input_json, output_json, state, started.as_str(), started.unix_timestamp(), ended.as_ref().map(Timestamp::as_str), ended.as_ref().map(Timestamp::unix_timestamp), observation.observation_id.as_str(), priority, captured],
         )
         .map_err(|error| sqlite_error("derive tool call", &error))?;
     transaction
-        .execute(
+        .execute_cached(
             "UPDATE tool_calls SET turn_id=COALESCE(turn_id, ?2), native_tool_call_id=COALESCE(native_tool_call_id, ?3), skill_name=COALESCE(skill_name, ?4), input_json=COALESCE(input_json, ?5), output_json=COALESCE(output_json, ?6), state=CASE WHEN state='unknown' AND ?7<>'unknown' THEN ?7 ELSE state END, ended_at=COALESCE(ended_at, ?8), ended_at_epoch=COALESCE(ended_at_epoch, ?9), conflict=conflict OR tool_name<>?10, started_at=CASE WHEN ?11 < started_at_epoch THEN ?12 ELSE started_at END, started_at_epoch=MIN(started_at_epoch, ?11) WHERE tool_call_id=?1",
             params![tool_call_id, turn_id, native_tool_call_id, skill_name, input_json, output_json, state, ended.as_ref().map(Timestamp::as_str), ended.as_ref().map(Timestamp::unix_timestamp), tool_name, started.unix_timestamp(), started.as_str()],
         )
@@ -3967,13 +4000,13 @@ fn derive_agent_run_tx(
         .get("parent_agent_run_id")
         .and_then(Value::as_str);
     transaction
-        .execute(
+        .execute_cached(
             "INSERT INTO agent_runs(agent_run_id, session_id, parent_agent_run_id, native_agent_run_id, agent_name, state, started_at, started_at_epoch, ended_at, ended_at_epoch, winning_observation_id, source_priority, captured_at_epoch, conflict) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0) ON CONFLICT(agent_run_id) DO UPDATE SET session_id=excluded.session_id, parent_agent_run_id=COALESCE(excluded.parent_agent_run_id, agent_runs.parent_agent_run_id), native_agent_run_id=COALESCE(excluded.native_agent_run_id, agent_runs.native_agent_run_id), agent_name=COALESCE(excluded.agent_name, agent_runs.agent_name), state=CASE WHEN excluded.state='unknown' THEN agent_runs.state ELSE excluded.state END, started_at=excluded.started_at, started_at_epoch=excluded.started_at_epoch, ended_at=COALESCE(excluded.ended_at, agent_runs.ended_at), ended_at_epoch=COALESCE(excluded.ended_at_epoch, agent_runs.ended_at_epoch), winning_observation_id=excluded.winning_observation_id, source_priority=excluded.source_priority, captured_at_epoch=excluded.captured_at_epoch, conflict=agent_runs.conflict OR (agent_runs.agent_name IS NOT NULL AND excluded.agent_name IS NOT NULL AND agent_runs.agent_name <> excluded.agent_name) WHERE excluded.source_priority < agent_runs.source_priority OR (excluded.source_priority = agent_runs.source_priority AND (excluded.captured_at_epoch > agent_runs.captured_at_epoch OR (excluded.captured_at_epoch = agent_runs.captured_at_epoch AND excluded.winning_observation_id < agent_runs.winning_observation_id)))",
             params![agent_run_id, session_id.as_str(), parent_agent_run_id, native_id, agent_name, state, started.as_str(), started.unix_timestamp(), ended.as_ref().map(Timestamp::as_str), ended.as_ref().map(Timestamp::unix_timestamp), observation.observation_id.as_str(), priority, captured],
         )
         .map_err(|error| sqlite_error("derive agent run", &error))?;
     transaction
-        .execute(
+        .execute_cached(
             "UPDATE agent_runs SET parent_agent_run_id=COALESCE(parent_agent_run_id, ?2), native_agent_run_id=COALESCE(native_agent_run_id, ?3), agent_name=COALESCE(agent_name, ?4), state=CASE WHEN state='unknown' AND ?5<>'unknown' THEN ?5 ELSE state END, ended_at=COALESCE(ended_at, ?6), ended_at_epoch=COALESCE(ended_at_epoch, ?7), conflict=conflict OR (agent_name IS NOT NULL AND ?4 IS NOT NULL AND agent_name<>?4) WHERE agent_run_id=?1",
             params![agent_run_id, parent_agent_run_id, native_id, agent_name, state, ended.as_ref().map(Timestamp::as_str), ended.as_ref().map(Timestamp::unix_timestamp)],
         )
@@ -4036,7 +4069,7 @@ fn derive_usage_tx(
         };
         let value = u64_to_i64(value)?;
         let existing = transaction
-            .query_row(
+            .query_row_cached(
                 "SELECT value, source_priority, captured_at_epoch, winning_observation_id FROM usage_values WHERE session_id=?1 AND native_usage_key=?2 AND metric=?3",
                 params![session_id.as_str(), usage_key, metric],
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, i64>(2)?, row.get::<_, String>(3)?)),
@@ -4055,21 +4088,21 @@ fn derive_usage_tx(
             )
         });
         transaction
-            .execute(
+            .execute_cached(
                 "INSERT OR IGNORE INTO usage_values(session_id, native_usage_key, metric, value, model, billing_basis, occurred_at, occurred_at_epoch, winning_observation_id, source_priority, captured_at_epoch, conflict) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![session_id.as_str(), usage_key, metric, value, model, billing_basis, observation.observed_at.as_str(), observation.observed_at.unix_timestamp(), observation.observation_id.as_str(), priority, captured, i64::from(conflict)],
             )
             .map_err(|error| sqlite_error("derive usage metric", &error))?;
         if wins && existing.is_some() {
             transaction
-                .execute(
+                .execute_cached(
                     "UPDATE usage_values SET value=?4, model=?5, billing_basis=?6, occurred_at=?7, occurred_at_epoch=?8, winning_observation_id=?9, source_priority=?10, captured_at_epoch=?11, conflict=?12 WHERE session_id=?1 AND native_usage_key=?2 AND metric=?3",
                     params![session_id.as_str(), usage_key, metric, value, model, billing_basis, observation.observed_at.as_str(), observation.observed_at.unix_timestamp(), observation.observation_id.as_str(), priority, captured, i64::from(conflict)],
                 )
                 .map_err(|error| sqlite_error("select winning usage source", &error))?;
         } else if conflict {
             transaction
-                .execute(
+                .execute_cached(
                     "UPDATE usage_values SET conflict=1 WHERE session_id=?1 AND native_usage_key=?2 AND metric=?3",
                     params![session_id.as_str(), usage_key, metric],
                 )
@@ -4111,13 +4144,13 @@ fn derive_context_tx(
         .into_iter()
         .collect::<Result<Vec<_>>>()?;
     transaction
-        .execute(
+        .execute_cached(
             "INSERT INTO context_breakdowns(session_id, instructions_tokens, user_tokens, assistant_tokens, tool_tokens, cache_tokens, remaining_tokens, winning_observation_id, source_priority, captured_at_epoch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT(session_id) DO UPDATE SET instructions_tokens=COALESCE(excluded.instructions_tokens, context_breakdowns.instructions_tokens), user_tokens=COALESCE(excluded.user_tokens, context_breakdowns.user_tokens), assistant_tokens=COALESCE(excluded.assistant_tokens, context_breakdowns.assistant_tokens), tool_tokens=COALESCE(excluded.tool_tokens, context_breakdowns.tool_tokens), cache_tokens=COALESCE(excluded.cache_tokens, context_breakdowns.cache_tokens), remaining_tokens=COALESCE(excluded.remaining_tokens, context_breakdowns.remaining_tokens), winning_observation_id=excluded.winning_observation_id, source_priority=excluded.source_priority, captured_at_epoch=excluded.captured_at_epoch WHERE excluded.source_priority < context_breakdowns.source_priority OR (excluded.source_priority = context_breakdowns.source_priority AND (excluded.captured_at_epoch > context_breakdowns.captured_at_epoch OR (excluded.captured_at_epoch = context_breakdowns.captured_at_epoch AND excluded.winning_observation_id < context_breakdowns.winning_observation_id)))",
             params![session_id.as_str(), values[0], values[1], values[2], values[3], values[4], values[5], observation.observation_id.as_str(), priority, captured],
         )
         .map_err(|error| sqlite_error("derive context breakdown", &error))?;
     transaction
-        .execute(
+        .execute_cached(
             "UPDATE context_breakdowns SET instructions_tokens=COALESCE(instructions_tokens, ?2), user_tokens=COALESCE(user_tokens, ?3), assistant_tokens=COALESCE(assistant_tokens, ?4), tool_tokens=COALESCE(tool_tokens, ?5), cache_tokens=COALESCE(cache_tokens, ?6), remaining_tokens=COALESCE(remaining_tokens, ?7) WHERE session_id=?1",
             params![session_id.as_str(), values[0], values[1], values[2], values[3], values[4], values[5]],
         )
@@ -4150,13 +4183,13 @@ fn derive_installation_tx(
         .unwrap_or_else(|| observation.observed_at.clone());
     let priority = i64::from(observation.source.channel.priority());
     transaction
-        .execute(
+        .execute_cached(
             "INSERT INTO installation_snapshots(snapshot_id, harness, captured_at, captured_at_epoch, winning_observation_id, source_priority) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(snapshot_id) DO UPDATE SET harness=excluded.harness, captured_at=excluded.captured_at, captured_at_epoch=excluded.captured_at_epoch, winning_observation_id=excluded.winning_observation_id, source_priority=excluded.source_priority WHERE excluded.source_priority < installation_snapshots.source_priority OR (excluded.source_priority = installation_snapshots.source_priority AND (excluded.captured_at_epoch > installation_snapshots.captured_at_epoch OR (excluded.captured_at_epoch = installation_snapshots.captured_at_epoch AND excluded.winning_observation_id < installation_snapshots.winning_observation_id)))",
             params![snapshot_id, observation.harness.as_str(), captured_at.as_str(), captured_at.unix_timestamp(), observation.observation_id.as_str(), priority],
         )
         .map_err(|error| sqlite_error("derive installation snapshot", &error))?;
     let winner: String = transaction
-        .query_row(
+        .query_row_cached(
             "SELECT winning_observation_id FROM installation_snapshots WHERE snapshot_id=?1",
             [snapshot_id],
             |row| row.get(0),
@@ -4166,7 +4199,7 @@ fn derive_installation_tx(
         return Ok(());
     }
     transaction
-        .execute(
+        .execute_cached(
             "DELETE FROM config_items WHERE snapshot_id=?1",
             [snapshot_id],
         )
@@ -4203,7 +4236,7 @@ fn derive_installation_tx(
             continue;
         };
         transaction
-            .execute(
+            .execute_cached(
                 "INSERT INTO config_items(config_item_id, snapshot_id, kind, native_id, state, scope, origin, winning_observation_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT(config_item_id) DO UPDATE SET snapshot_id=excluded.snapshot_id, kind=excluded.kind, native_id=excluded.native_id, state=excluded.state, scope=excluded.scope, origin=excluded.origin, winning_observation_id=excluded.winning_observation_id",
                 params![config_item_id, snapshot_id, kind, native_id, state, scope, origin, observation.observation_id.as_str()],
             )
@@ -4266,13 +4299,13 @@ fn derive_price_tx(transaction: &Transaction<'_>, observation: &RawObservation) 
         .into_iter()
         .collect::<Result<Vec<_>>>()?;
     transaction
-        .execute(
+        .execute_cached(
             "INSERT INTO price_snapshots(price_snapshot_id, provider, model, currency, valid_from, valid_from_epoch, valid_until, valid_until_epoch, input_micros_per_million, output_micros_per_million, cache_read_micros_per_million, cache_write_micros_per_million, winning_observation_id, source_priority, captured_at_epoch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15) ON CONFLICT(price_snapshot_id) DO UPDATE SET provider=excluded.provider, model=excluded.model, currency=excluded.currency, valid_from=excluded.valid_from, valid_from_epoch=excluded.valid_from_epoch, valid_until=excluded.valid_until, valid_until_epoch=excluded.valid_until_epoch, input_micros_per_million=COALESCE(excluded.input_micros_per_million, price_snapshots.input_micros_per_million), output_micros_per_million=COALESCE(excluded.output_micros_per_million, price_snapshots.output_micros_per_million), cache_read_micros_per_million=COALESCE(excluded.cache_read_micros_per_million, price_snapshots.cache_read_micros_per_million), cache_write_micros_per_million=COALESCE(excluded.cache_write_micros_per_million, price_snapshots.cache_write_micros_per_million), winning_observation_id=excluded.winning_observation_id, source_priority=excluded.source_priority, captured_at_epoch=excluded.captured_at_epoch WHERE excluded.source_priority < price_snapshots.source_priority OR (excluded.source_priority = price_snapshots.source_priority AND (excluded.captured_at_epoch > price_snapshots.captured_at_epoch OR (excluded.captured_at_epoch = price_snapshots.captured_at_epoch AND excluded.winning_observation_id < price_snapshots.winning_observation_id)))",
             params![price_id, provider, model, currency, valid_from.as_str(), valid_from.unix_timestamp(), valid_until.as_ref().map(Timestamp::as_str), valid_until.as_ref().map(Timestamp::unix_timestamp), values[0], values[1], values[2], values[3], observation.observation_id.as_str(), priority, captured],
         )
         .map_err(|error| sqlite_error("derive price snapshot", &error))?;
     transaction
-        .execute(
+        .execute_cached(
             "UPDATE price_snapshots SET input_micros_per_million=COALESCE(input_micros_per_million, ?2), output_micros_per_million=COALESCE(output_micros_per_million, ?3), cache_read_micros_per_million=COALESCE(cache_read_micros_per_million, ?4), cache_write_micros_per_million=COALESCE(cache_write_micros_per_million, ?5) WHERE price_snapshot_id=?1",
             params![price_id, values[0], values[1], values[2], values[3]],
         )
@@ -4321,13 +4354,13 @@ fn derive_quota_tx(transaction: &Transaction<'_>, observation: &RawObservation) 
     let used = optional_u64_to_i64(used)?;
     let remaining = optional_u64_to_i64(remaining)?;
     transaction
-        .execute(
+        .execute_cached(
             "INSERT INTO quota_windows(quota_window_id, account_id, quota_name, starts_at, starts_at_epoch, resets_at, resets_at_epoch, quota_limit, used, remaining, winning_observation_id, source_priority, captured_at_epoch) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) ON CONFLICT(quota_window_id) DO UPDATE SET account_id=COALESCE(excluded.account_id, quota_windows.account_id), quota_name=excluded.quota_name, starts_at=COALESCE(excluded.starts_at, quota_windows.starts_at), starts_at_epoch=COALESCE(excluded.starts_at_epoch, quota_windows.starts_at_epoch), resets_at=COALESCE(excluded.resets_at, quota_windows.resets_at), resets_at_epoch=COALESCE(excluded.resets_at_epoch, quota_windows.resets_at_epoch), quota_limit=COALESCE(excluded.quota_limit, quota_windows.quota_limit), used=COALESCE(excluded.used, quota_windows.used), remaining=COALESCE(excluded.remaining, quota_windows.remaining), winning_observation_id=excluded.winning_observation_id, source_priority=excluded.source_priority, captured_at_epoch=excluded.captured_at_epoch WHERE excluded.source_priority < quota_windows.source_priority OR (excluded.source_priority = quota_windows.source_priority AND (excluded.captured_at_epoch > quota_windows.captured_at_epoch OR (excluded.captured_at_epoch = quota_windows.captured_at_epoch AND excluded.winning_observation_id < quota_windows.winning_observation_id)))",
             params![quota_id, account_id, quota_name, starts_at.as_ref().map(Timestamp::as_str), starts_at.as_ref().map(Timestamp::unix_timestamp), resets_at.as_ref().map(Timestamp::as_str), resets_at.as_ref().map(Timestamp::unix_timestamp), limit, used, remaining, observation.observation_id.as_str(), priority, captured],
         )
         .map_err(|error| sqlite_error("derive quota window", &error))?;
     transaction
-        .execute(
+        .execute_cached(
             "UPDATE quota_windows SET account_id=COALESCE(account_id, ?2), starts_at=COALESCE(starts_at, ?3), starts_at_epoch=COALESCE(starts_at_epoch, ?4), resets_at=COALESCE(resets_at, ?5), resets_at_epoch=COALESCE(resets_at_epoch, ?6), quota_limit=COALESCE(quota_limit, ?7), used=COALESCE(used, ?8), remaining=COALESCE(remaining, ?9) WHERE quota_window_id=?1",
             params![quota_id, account_id, starts_at.as_ref().map(Timestamp::as_str), starts_at.as_ref().map(Timestamp::unix_timestamp), resets_at.as_ref().map(Timestamp::as_str), resets_at.as_ref().map(Timestamp::unix_timestamp), limit, used, remaining],
         )
@@ -4366,13 +4399,17 @@ fn insert_fts_evidence_tx(
         .and_then(Value::as_str)
         .unwrap_or("");
     transaction
-        .execute(
+        .execute_cached(
             "INSERT INTO message_fts(message_id, session_id, text, project, branch, harness, tool, skill, agent) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![observation.observation_id.as_str(), session_id.as_str(), text, project, branch, observation.harness.as_str(), tool, skill, agent],
         )
         .map_err(|error| sqlite_error("index attributable FTS evidence", &error))?;
     Ok(())
 }
+
+/// `selected=1` lets SQLite use the partial index on winners. Without it every event
+/// scans all the evidence of its project, which is quadratic over a large history.
+const CLEAR_PROJECTION_WINNER: &str = "UPDATE projection_sources SET selected=0 WHERE projection_kind=?1 AND projection_key=?2 AND selected=1";
 
 fn record_projection_source(
     transaction: &Transaction<'_>,
@@ -4385,14 +4422,11 @@ fn record_projection_source(
 ) -> Result<()> {
     if selected {
         transaction
-            .execute(
-                "UPDATE projection_sources SET selected=0 WHERE projection_kind=?1 AND projection_key=?2",
-                params![kind, key],
-            )
+            .execute_cached(CLEAR_PROJECTION_WINNER, params![kind, key])
             .map_err(|error| sqlite_error("clear previous projection winner", &error))?;
     }
     transaction
-        .execute(
+        .execute_cached(
             "INSERT INTO projection_sources(projection_kind, projection_key, observation_id, selected, source_priority, conflict) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(projection_kind, projection_key, observation_id) DO UPDATE SET selected=excluded.selected, source_priority=excluded.source_priority, conflict=excluded.conflict",
             params![kind, key, observation.observation_id.as_str(), i64::from(selected), priority, i64::from(conflict)],
         )
@@ -6580,6 +6614,23 @@ mod tests {
                 source: raw.source,
             },
         })
+    }
+
+    #[test]
+    fn replacing_a_winner_does_not_scan_the_losers() -> Result<()> {
+        let directory = tempfile::tempdir()
+            .map_err(|error| ContractError::new(ErrorCode::Internal, error.to_string()))?;
+        let path = directory.path().join("plan.db");
+        drop(WriterStore::open(&path, owner("plan")?)?);
+        let plan: String = open_write_connection(&path)?
+            .query_row(
+                &format!("EXPLAIN QUERY PLAN {CLEAR_PROJECTION_WINNER}"),
+                params!["project", "project:any"],
+                |row| row.get(3),
+            )
+            .map_err(|error| sqlite_error("explain winner update", &error))?;
+        assert!(plan.contains("projection_sources_winner_idx"), "{plan}");
+        Ok(())
     }
 
     #[test]
