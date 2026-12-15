@@ -1525,6 +1525,7 @@ fn doctor_report(
         ("harness_claude_code", "claude"),
         ("harness_codex", "codex"),
         ("harness_opencode", "opencode"),
+        ("harness_antigravity", "agy"),
     ] {
         findings.checks.push(harness_version_check(id, executable));
     }
@@ -2118,10 +2119,11 @@ fn parse_harness(value: &str) -> Result<Harness> {
         "claude_code" | "claude" => Ok(Harness::ClaudeCode),
         "codex" => Ok(Harness::Codex),
         "opencode" => Ok(Harness::OpenCode),
+        "antigravity" => Ok(Harness::Antigravity),
         _ => Err(
             ContractError::new(ErrorCode::InvalidInput, "unknown harness filter").at_field(
                 "harness",
-                "claude_code, codex, or opencode",
+                "claude_code, codex, opencode, or antigravity",
                 "unknown",
             ),
         ),
@@ -2147,6 +2149,10 @@ fn resume_plan_from_result(result: &SearchResult) -> Result<ResumePlan> {
         Harness::OpenCode => (
             "opencode".to_owned(),
             vec!["--session".to_owned(), native_resume_id.clone()],
+        ),
+        Harness::Antigravity => (
+            "agy".to_owned(),
+            vec!["--conversation".to_owned(), native_resume_id.clone()],
         ),
     };
     Ok(ResumePlan {

@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use cutokyo_domain::{CoverageState, Harness};
+use cutokyo_domain::{CoverageState, Harness, RunState};
 use serde_json::{Value, json};
 
 use super::{Application, HistoryImportOptions, HistoryRoots, LocalCore};
@@ -39,6 +39,7 @@ fn world() -> Result<World, Box<dyn Error>> {
         claude: root.path().join("claude"),
         codex: root.path().join("codex"),
         opencode: root.path().join("opencode"),
+        antigravity: root.path().join("antigravity"),
     };
     let core = Application::new().open_local(
         root.path().join("data/cutokyo.db"),
@@ -250,6 +251,90 @@ fn opencode_add(
 
 // --- helpers -------------------------------------------------------------------------
 
+// --- Antigravity builder (agy transcript_full.jsonl + conversation_summaries.db) -------
+
+const AGY_ID: &str = "9f527842-abfa-4325-8156-185987a7c4c9";
+const AGY_SUBAGENT_ID: &str = "0b0b0b0b-abfa-4325-8156-185987a7c4c9";
+
+fn agy_transcript(world: &World, id: &str, lines: &[Value]) -> TestResult {
+    let path = world
+        .roots
+        .antigravity
+        .join("brain")
+        .join(id)
+        .join(crate::adapters::history::antigravity::TRANSCRIPT);
+    fs::create_dir_all(path.parent().ok_or("parent")?)?;
+    fs::write(&path, jsonl(lines))?;
+    settle(&path)
+}
+
+fn agy_index(world: &World) -> TestResult {
+    let db = rusqlite::Connection::open(world.roots.antigravity.join("conversation_summaries.db"))?;
+    db.execute_batch(
+        "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', workspace_uris TEXT NOT NULL DEFAULT '[]', parent_conversation_id TEXT NOT NULL DEFAULT '', last_modified_time INTEGER NOT NULL DEFAULT 0)",
+    )?;
+    let workspace = serde_json::to_string(&[format!("file://{}", world.project.display())])?;
+    db.execute(
+        "INSERT INTO conversation_summaries (conversation_id, workspace_uris) VALUES (?1, ?2)",
+        rusqlite::params![AGY_ID, workspace],
+    )?;
+    db.execute(
+        "INSERT INTO conversation_summaries (conversation_id, parent_conversation_id) VALUES (?1, ?2)",
+        rusqlite::params![AGY_SUBAGENT_ID, AGY_ID],
+    )?;
+    Ok(())
+}
+
+fn agy_lines() -> Vec<Value> {
+    let step = |index: u64, kind: &str, extra: Value| {
+        let mut line = json!({
+            "step_index": index, "source": "SYSTEM", "type": kind, "status": "DONE",
+            "created_at": format!("2026-12-10T21:28:{:02}-03:00", 40 + index),
+        });
+        if let (Some(line), Some(extra)) = (line.as_object_mut(), extra.as_object()) {
+            line.extend(extra.clone());
+        }
+        line
+    };
+    vec![
+        step(
+            0,
+            "USER_INPUT",
+            json!({"content": "<USER_REQUEST>\nList the agyfixture files\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>"}),
+        ),
+        step(
+            1,
+            "PLANNER_RESPONSE",
+            json!({
+                "content": "", "model": "gemini-4-hydrogen-low",
+                "input_tokens": 100, "cache_read_tokens": 900, "output_tokens": 20,
+                "tool_calls": [
+                    {"name": "run_command", "args": {"CommandLine": "ls"}},
+                    {"name": "run_command", "args": {"CommandLine": "ls /missing"}},
+                ],
+            }),
+        ),
+        step(
+            2,
+            "GENERIC",
+            json!({"content": "Created At: now\nCompleted At: now\nCommand exited with code 0.\n\nCommand output:\na.txt"}),
+        ),
+        step(
+            3,
+            "GENERIC",
+            json!({"content": "Created At: now\nCompleted At: now\nCommand exited with code 2.\n\nCommand output:\nls: no"}),
+        ),
+        step(
+            4,
+            "PLANNER_RESPONSE",
+            json!({
+                "content": "Found agyfixture a.txt", "model": "gemini-4-hydrogen-low",
+                "input_tokens": 50, "output_tokens": 5,
+            }),
+        ),
+    ]
+}
+
 fn run(world: &World, harnesses: &[Harness]) -> Result<super::HistoryImportReport, Box<dyn Error>> {
     Ok(world.core.import_native_history(
         &world.roots,
@@ -388,6 +473,7 @@ fn first_import_projects_all_three_harnesses_searchable_and_resumable() -> TestR
             Harness::ClaudeCode => CLAUDE_ID,
             Harness::Codex => CODEX_ID,
             Harness::OpenCode => OPENCODE_ID,
+            Harness::Antigravity => AGY_ID,
         };
         assert_eq!(session.native_resume_id.as_deref(), Some(expected));
         let plan = world.core.resume_plan(session.session_id.as_str())?;
@@ -649,7 +735,10 @@ fn unknown_versions_reduce_coverage_and_never_guess() -> TestResult {
         1_790_000_001_000,
     )?;
     drop(bad);
-    let report = run(&world, &[])?;
+    let report = run(
+        &world,
+        &[Harness::ClaudeCode, Harness::Codex, Harness::OpenCode],
+    )?;
     let sessions = all(&world)?;
     for session in &sessions {
         assert_eq!(
@@ -1652,5 +1741,83 @@ fn an_untitled_opencode_session_is_named_by_its_first_prompt() -> TestResult {
     let sessions = all(&world)?;
     assert_eq!(sessions.len(), 1);
     assert_eq!(sessions[0].title.as_deref(), Some("Count the files"));
+    Ok(())
+}
+
+#[test]
+fn antigravity_conversations_import_prompts_replies_tools_usage_and_folders() -> TestResult {
+    let world = world()?;
+    agy_transcript(&world, AGY_ID, &agy_lines())?;
+    agy_transcript(&world, AGY_SUBAGENT_ID, &agy_lines()[..1])?;
+    agy_index(&world)?;
+    let report = run(&world, &[Harness::Antigravity])?;
+    assert!(report.complete);
+    let sessions = all(&world)?;
+    assert_eq!(
+        sessions.len(),
+        1,
+        "subagent conversations stay out of the list"
+    );
+    let session = &sessions[0];
+    assert_eq!(session.harness, Harness::Antigravity);
+    assert_eq!(session.native_resume_id.as_deref(), Some(AGY_ID));
+    assert_eq!(session.title.as_deref(), Some("List the agyfixture files"));
+    assert_eq!(
+        session.project_name.as_deref(),
+        Some("synthetic-project"),
+        "the folder comes from the conversation index"
+    );
+    let plan = world.core.resume_plan(session.session_id.as_str())?;
+    assert_eq!(plan.executable, "agy");
+    assert_eq!(plan.arguments, ["--conversation", AGY_ID]);
+    assert_eq!(find(&world, "agyfixture")?.len(), 1);
+
+    let detail = world
+        .core
+        .session_detail(session.session_id.as_str())?
+        .ok_or("detail")?;
+    let texts: Vec<_> = detail
+        .messages
+        .iter()
+        .filter_map(|m| m.text.as_deref())
+        .collect();
+    assert_eq!(
+        texts,
+        ["List the agyfixture files", "Found agyfixture a.txt"]
+    );
+    let mut calls: Vec<_> = detail
+        .tool_calls
+        .iter()
+        .map(|c| (c.native_tool_call_id.clone(), c.tool_name.clone(), c.state))
+        .collect();
+    calls.sort_by(|left, right| left.0.cmp(&right.0));
+    assert_eq!(
+        calls,
+        [
+            (Some("2".into()), "run_command".into(), RunState::Succeeded),
+            (Some("3".into()), "run_command".into(), RunState::Failed),
+        ]
+    );
+    let db = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
+    let usage: Vec<(String, i64)> = db
+        .prepare("SELECT metric, SUM(value) FROM usage_values GROUP BY metric ORDER BY metric")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    assert_eq!(
+        usage,
+        [
+            ("cache_read_tokens".to_owned(), 900),
+            ("input_tokens".to_owned(), 1050),
+            ("output_tokens".to_owned(), 25),
+        ],
+        "input is fresh plus cache reads, with cache reads as its breakdown"
+    );
+
+    let again = run(&world, &[Harness::Antigravity])?;
+    assert_eq!(
+        totals(&again).0,
+        0,
+        "unchanged transcripts import nothing new"
+    );
     Ok(())
 }

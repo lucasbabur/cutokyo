@@ -484,6 +484,7 @@ fn doctor_reports_every_expected_unavailable_check() -> Result<(), Box<dyn std::
         "harness_claude_code",
         "harness_codex",
         "harness_opencode",
+        "harness_antigravity",
         "plugins",
     ] {
         assert!(

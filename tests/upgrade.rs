@@ -121,8 +121,8 @@ fn initial_version_surfaces_are_independent() {
     assert_eq!(snapshot.database_schema_version, DATABASE_SCHEMA_VERSION);
     assert_eq!(snapshot.derive_version, DERIVE_VERSION);
     assert_eq!(snapshot.spool_format_version, CURRENT_SPOOL_FORMAT);
-    assert_eq!(DATABASE_SCHEMA_VERSION, 7);
-    assert_eq!(DERIVE_VERSION, 5);
+    assert_eq!(DATABASE_SCHEMA_VERSION, 8);
+    assert_eq!(DERIVE_VERSION, 6);
     assert_eq!(CURRENT_SPOOL_FORMAT, 1);
     assert_eq!(OLDEST_SPOOL_FORMAT, 1);
 }
@@ -233,6 +233,41 @@ fn migrates_every_released_database_fixture_and_rebuilds_derived_rows()
         retention.summaries, 1,
         "summary source links must survive rebuild"
     );
+    Ok(())
+}
+
+/// Deleting evidence with another SQLite tool, where foreign keys are off by default,
+/// leaves derived rows behind. They are rebuilt anyway, so they must not block an upgrade.
+#[test]
+fn a_derived_row_without_its_evidence_does_not_block_the_upgrade()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("orphan.db");
+    create_v1_fixture(&path)?;
+    let connection = Connection::open(&path)?;
+    connection.pragma_update(None, "foreign_keys", false)?;
+    connection.execute(
+        "INSERT INTO projection_sources(projection_kind, projection_key, observation_id, selected, source_priority, conflict) VALUES ('project', 'project:gone', 'obs:gone', 0, 5, 0)",
+        [],
+    )?;
+    connection.close().map_err(|(_, error)| error)?;
+    let store = WriterStore::open(&path, owner("orphan")?)?;
+    assert_eq!(
+        store
+            .search(&SearchQuery {
+                text: Some("migrated v1 evidence".to_owned()),
+                ..SearchQuery::default()
+            })?
+            .len(),
+        1
+    );
+    drop(store);
+    let violations: i64 = Connection::open(&path)?.query_row(
+        "SELECT count(*) FROM pragma_foreign_key_check",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(violations, 0);
     Ok(())
 }
 

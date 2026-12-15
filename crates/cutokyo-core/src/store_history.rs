@@ -578,6 +578,82 @@ pub struct OpenCodePartRow {
     pub data: Value,
 }
 
+/// Opens another program's live `SQLite` database read-only. Its WAL is honoured so
+/// concurrent writes stay visible; a database whose WAL is empty may fall back to an
+/// immutable snapshot. The connection is query-only, so it cannot disturb the owner.
+fn open_native_read_only(path: &std::path::Path, owner: &str) -> Result<rusqlite::Connection> {
+    let what = format!("open {owner} database read-only");
+    let flags =
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let connection = match rusqlite::Connection::open_with_flags(path, flags) {
+        Ok(connection) => connection,
+        Err(first) => {
+            let wal = std::path::PathBuf::from(format!("{}-wal", path.to_string_lossy()));
+            let quiescent = std::fs::metadata(&wal).map_or(true, |meta| meta.len() == 0);
+            if !quiescent {
+                return Err(sqlite_error(&what, &first));
+            }
+            let encoded = path
+                .to_string_lossy()
+                .replace('%', "%25")
+                .replace('?', "%3f");
+            let uri = format!("file:{encoded}?immutable=1");
+            rusqlite::Connection::open_with_flags(uri, flags | rusqlite::OpenFlags::SQLITE_OPEN_URI)
+                .map_err(|error| sqlite_error(&what, &error))?
+        }
+    };
+    connection
+        .busy_timeout(std::time::Duration::from_millis(2_000))
+        .map_err(|error| sqlite_error(&format!("configure {owner} read connection"), &error))?;
+    connection
+        .pragma_update(None, "query_only", true)
+        .map_err(|error| {
+            sqlite_error(&format!("force {owner} read connection query-only"), &error)
+        })?;
+    Ok(connection)
+}
+
+/// One row of Antigravity's conversation index (`conversation_summaries.db`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AntigravityConversationRow {
+    /// Conversation ID, the exact resume target.
+    pub id: String,
+    /// Native title; often empty.
+    pub title: String,
+    /// JSON array of `file://` workspace URIs.
+    pub workspace_uris: String,
+    /// Conversation that started this one as a subagent; empty for top level.
+    pub parent_id: String,
+}
+
+/// Reads Antigravity's conversation index read-only.
+///
+/// # Errors
+///
+/// Returns an error when the index cannot be opened or its layout is not understood.
+pub fn antigravity_conversations(
+    path: &std::path::Path,
+) -> Result<Vec<AntigravityConversationRow>> {
+    let connection = open_native_read_only(path, "Antigravity")?;
+    let mut statement = connection
+        .prepare(
+            "SELECT conversation_id, title, workspace_uris, parent_conversation_id FROM conversation_summaries",
+        )
+        .map_err(|error| sqlite_error("read Antigravity conversation index", &error))?;
+    statement
+        .query_map([], |row| {
+            Ok(AntigravityConversationRow {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                workspace_uris: row.get(2)?,
+                parent_id: row.get(3)?,
+            })
+        })
+        .map_err(|error| sqlite_error("read Antigravity conversation index", &error))?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|error| sqlite_error("read Antigravity conversation index", &error))
+}
+
 /// Read-only handle to an `OpenCode` database.
 pub struct OpenCodeDatabase {
     connection: rusqlite::Connection,
@@ -625,35 +701,9 @@ impl OpenCodeDatabase {
     ///
     /// Returns an error when the file cannot be opened read-only.
     pub fn open(path: &std::path::Path) -> Result<Self> {
-        let flags =
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-        let connection = match rusqlite::Connection::open_with_flags(path, flags) {
-            Ok(connection) => connection,
-            Err(first) => {
-                let wal = std::path::PathBuf::from(format!("{}-wal", path.to_string_lossy()));
-                let quiescent = std::fs::metadata(&wal).map_or(true, |meta| meta.len() == 0);
-                if !quiescent {
-                    return Err(sqlite_error("open OpenCode database read-only", &first));
-                }
-                let encoded = path
-                    .to_string_lossy()
-                    .replace('%', "%25")
-                    .replace('?', "%3f");
-                let uri = format!("file:{encoded}?immutable=1");
-                rusqlite::Connection::open_with_flags(
-                    uri,
-                    flags | rusqlite::OpenFlags::SQLITE_OPEN_URI,
-                )
-                .map_err(|error| sqlite_error("open OpenCode database read-only", &error))?
-            }
-        };
-        connection
-            .busy_timeout(std::time::Duration::from_millis(2_000))
-            .map_err(|error| sqlite_error("configure OpenCode read connection", &error))?;
-        connection
-            .pragma_update(None, "query_only", true)
-            .map_err(|error| sqlite_error("force OpenCode read connection query-only", &error))?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection: open_native_read_only(path, "OpenCode")?,
+        })
     }
 
     /// Returns the first missing table or column, or `None` when the layout matches

@@ -11,11 +11,12 @@ import {
 import { useEffect, useId, useRef, useState } from "react";
 
 import { useCommands, useCommandResource } from "../commands/context.js";
-import type {
-  DeletionPreview,
-  ResumePreview,
-  SessionFilters,
-  SessionRecord,
+import {
+  HARNESS_ORDER,
+  type DeletionPreview,
+  type ResumePreview,
+  type SessionFilters,
+  type SessionRecord,
 } from "../contracts.js";
 import { useAnnounce } from "../components/Announcer.js";
 import {
@@ -67,11 +68,7 @@ function retainedFilters(): SessionFilters {
     ] as const) {
       if (typeof fields[name] === "string") values[name] = fields[name];
     }
-    if (
-      ["all", "claude_code", "codex", "opencode"].includes(
-        String(fields.harness),
-      )
-    )
+    if (["all", ...HARNESS_ORDER].includes(String(fields.harness)))
       values.harness = fields.harness as SessionFilters["harness"];
     if (["all", "today", "7d", "30d", "90d"].includes(String(fields.dateRange)))
       values.dateRange = fields.dateRange as SessionFilters["dateRange"];
