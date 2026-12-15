@@ -231,6 +231,8 @@ pub struct PendingEntry {
     path: PathBuf,
     /// Byte size captured during enumeration.
     pub bytes: u64,
+    /// Last change captured during enumeration.
+    modified: SystemTime,
 }
 
 /// A malformed file that has already crossed the durable quarantine boundary.
@@ -351,6 +353,9 @@ impl Spool {
 
     /// Enumerates finalized pending events in stable filename order.
     ///
+    /// Hooks list the spool while another process drains it, so an entry that
+    /// disappears after it was listed has been ingested and is skipped.
+    ///
     /// # Errors
     ///
     /// Returns an internal error when the spool cannot be read.
@@ -361,23 +366,25 @@ impl Spool {
         {
             let item =
                 item.map_err(|error| internal_error("read spool directory entry", &error))?;
-            let file_type = item
-                .file_type()
-                .map_err(|error| internal_error("inspect spool entry type", &error))?;
-            if !file_type.is_file() {
-                continue;
-            }
             let name = item.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') || name.strip_suffix(".jsonl").is_none() {
                 continue;
             }
-            let metadata = item
-                .metadata()
-                .map_err(|error| internal_error("inspect spool entry", &error))?;
+            let metadata = match item.metadata() {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(internal_error("inspect spool entry", &error)),
+            };
+            if !metadata.is_file() {
+                continue;
+            }
             entries.push(PendingEntry {
                 entry_key: name,
                 path: item.path(),
                 bytes: metadata.len(),
+                modified: metadata
+                    .modified()
+                    .map_err(|error| internal_error("inspect spool entry age", &error))?,
             });
         }
         entries.sort_by(|left, right| left.entry_key.cmp(&right.entry_key));
@@ -554,15 +561,10 @@ impl Spool {
 
     fn current_status_at(&self, now: SystemTime) -> Result<SpoolStatus> {
         let entries = self.pending_entries()?;
-        let mut bytes = 0_u64;
-        let mut oldest: Option<SystemTime> = None;
-        for entry in &entries {
-            bytes = bytes.saturating_add(entry.bytes);
-            let modified = fs::metadata(&entry.path)
-                .and_then(|metadata| metadata.modified())
-                .map_err(|error| internal_error("inspect spool entry age", &error))?;
-            oldest = Some(oldest.map_or(modified, |current| current.min(modified)));
-        }
+        let bytes = entries
+            .iter()
+            .fold(0_u64, |total, entry| total.saturating_add(entry.bytes));
+        let oldest = entries.iter().map(|entry| entry.modified).min();
         let lag = oldest.and_then(|value| now.duration_since(value).ok());
         let cap_reason = if bytes >= self.limits.max_bytes {
             Some(SpoolCapReason::Bytes)
@@ -1098,6 +1100,36 @@ mod tests {
         fs::write(&protected, b"must remain")?;
         assert!(spool.remove_quarantine("../protected").is_err());
         assert_eq!(fs::read(&protected)?, b"must remain");
+        Ok(())
+    }
+
+    /// A hook measures the spool before it writes, while the app empties it.
+    #[test]
+    fn ingest_accepts_events_while_another_process_drains() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let directory = tempfile::tempdir()?;
+        let spool = Spool::open(directory.path())?;
+        let append = |index: usize| {
+            spool.append_at(&observation(json!({ "index": index }))?, SystemTime::now())
+        };
+        // A backlog, so every append lists files that are being removed.
+        for index in 0..600 {
+            append(index)?;
+        }
+        let other = Spool::open(directory.path())?;
+        let drain = thread::spawn(move || -> cutokyo_domain::Result<()> {
+            for entry in other.pending_entries()? {
+                other.delete_fully_ingested(&entry)?;
+            }
+            Ok(())
+        });
+        let mut appended = 600;
+        while !drain.is_finished() {
+            append(appended)?;
+            appended += 1;
+        }
+        drain.join().map_err(|_| "drain panicked")??;
+        assert!(spool.pending_entries()?.len() >= appended - 600);
         Ok(())
     }
 
