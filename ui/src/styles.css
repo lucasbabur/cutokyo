@@ -765,6 +765,7 @@
     font-size: var(--font-size-sm);
     font-weight: 700;
     line-height: 1.25;
+    overflow-wrap: break-word;
     text-decoration: none;
   }
 
@@ -1383,7 +1384,12 @@
     color: var(--text-muted);
     font-size: var(--font-size-2xs);
     letter-spacing: 0.05em;
+    overflow-wrap: normal;
     text-transform: uppercase;
+  }
+
+  .data-table .harness-label {
+    white-space: nowrap;
   }
 
   .data-table tfoot th,
