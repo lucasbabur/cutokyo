@@ -1554,7 +1554,7 @@ impl DesktopService {
                 json!({
                     "name": dimension.dimension.replace('_', " "),
                     "state": health_status(dimension.status),
-                    "detail": dimension.detail.as_deref().unwrap_or("No bounded detail is available."),
+                    "detail": crate::health_binding::dimension_detail(dimension),
                 })
             })
             .collect::<Vec<_>>();

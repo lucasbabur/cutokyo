@@ -684,7 +684,7 @@
     box-shadow: var(--shadow-lg);
   }
 
-  .toast > * {
+  .toast > .success-message {
     margin: 0;
   }
 

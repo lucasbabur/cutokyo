@@ -38,12 +38,12 @@ pub use crate::{
     store::{
         BackupInfo, BackupManifest, BackupRestorePlan, CheckpointMode, CheckpointResult,
         ConnectionEvidence, DELETE_ALL_CONFIRMATION, DELETION_DISCLOSURE, DeletionReceipt,
-        DiagnosticRowCounts, HarnessMetrics, HealthSnapshot, HealthStatus, InlineProgramPage,
-        InlineProgramQuery, LockOwner, McpServerMetrics, MetricsWindow, ModelUsage, ProjectUsage,
-        RepeatFailure, RestoreReceipt, RetentionPlan, SearchMode, SearchPage, SearchQuery,
-        SearchResult, SearchSort, SessionDetail, SetupMetrics, SqlQueryResult, ToolCallFilter,
-        ToolCallOutcome, ToolCallSample, ToolCallSamplePage, ToolCallSampleQuery, ToolCallStat,
-        UsageTotals, unused_names,
+        DiagnosticRowCounts, HarnessMetrics, HealthDimension, HealthSnapshot, HealthStatus,
+        InlineProgramPage, InlineProgramQuery, LockOwner, McpServerMetrics, MetricsWindow,
+        ModelUsage, ProjectUsage, RepeatFailure, RestoreReceipt, RetentionPlan, SearchMode,
+        SearchPage, SearchQuery, SearchResult, SearchSort, SessionDetail, SetupMetrics,
+        SqlQueryResult, ToolCallFilter, ToolCallOutcome, ToolCallSample, ToolCallSamplePage,
+        ToolCallSampleQuery, ToolCallStat, UsageTotals, unused_names,
     },
 };
 

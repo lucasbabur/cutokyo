@@ -178,6 +178,22 @@ describe("health recovery and diagnostic exports", () => {
     expect(screen.queryByText("Ready")).toBeNull();
   });
 
+  it("reports no problems when only a backup has never been made", async () => {
+    const base = createBrowserFixtureClient("populated-dashboard");
+    const health = await base.getHealth();
+    show({
+      ...base,
+      getHealth: async () => ({
+        ...health,
+        dimensions: health.dimensions.map((dimension) => ({
+          ...dimension,
+          state: dimension.id === "backup" ? "unknown" : "healthy",
+        })),
+      }),
+    });
+    await screen.findByText("No problems found");
+  });
+
   it("cancels a bundle preview without creating an export", async () => {
     const base = createBrowserFixtureClient("health-degraded");
     const create = vi.fn(() => base.createBundle());

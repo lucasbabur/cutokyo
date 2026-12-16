@@ -510,39 +510,62 @@ fn backup_path_entries_require_trusted_owner_and_private_or_sticky_directories()
     use UnsafeBackupPathEntry::{ForeignOwner, WritableByOthers};
     let me = Some(1000);
     // Own home, root-owned system directories, and sticky shared temp are accepted.
-    assert_eq!(unsafe_backup_path_entry(true, 0o40755, 1000, me), None);
-    assert_eq!(unsafe_backup_path_entry(true, 0o40700, 1000, me), None);
-    assert_eq!(unsafe_backup_path_entry(true, 0o40755, 0, me), None);
-    assert_eq!(unsafe_backup_path_entry(true, 0o41777, 0, me), None);
-    assert_eq!(unsafe_backup_path_entry(false, 0o100_666, 1000, me), None);
+    assert_eq!(
+        unsafe_backup_path_entry(true, 0o40755, (1000, 100), me),
+        None
+    );
+    assert_eq!(
+        unsafe_backup_path_entry(true, 0o40700, (1000, 100), me),
+        None
+    );
+    assert_eq!(unsafe_backup_path_entry(true, 0o40755, (0, 100), me), None);
+    assert_eq!(unsafe_backup_path_entry(true, 0o41777, (0, 100), me), None);
+    assert_eq!(
+        unsafe_backup_path_entry(false, 0o100_666, (1000, 100), me),
+        None
+    );
     // A non-writable directory created by another user under sticky /tmp is refused.
     assert_eq!(
-        unsafe_backup_path_entry(true, 0o40755, 1001, me),
+        unsafe_backup_path_entry(true, 0o40755, (1001, 100), me),
         Some(ForeignOwner {
             owner: 1001,
             current: 1000
         })
     );
     assert_eq!(
-        unsafe_backup_path_entry(false, 0o100_600, 1001, me),
+        unsafe_backup_path_entry(false, 0o100_600, (1001, 100), me),
         Some(ForeignOwner {
             owner: 1001,
             current: 1000
         })
     );
     // Root running Cutokyo trusts only root-owned entries.
-    assert!(unsafe_backup_path_entry(true, 0o40700, 1000, Some(0)).is_some());
+    assert!(unsafe_backup_path_entry(true, 0o40700, (1000, 100), Some(0)).is_some());
     assert_eq!(
-        unsafe_backup_path_entry(true, 0o40777, 1000, me),
+        unsafe_backup_path_entry(true, 0o40777, (1000, 100), me),
         Some(WritableByOthers { mode: 0o777 })
     );
     assert_eq!(
-        unsafe_backup_path_entry(true, 0o40775, 0, me),
+        unsafe_backup_path_entry(true, 0o40775, (0, 100), me),
         Some(WritableByOthers { mode: 0o775 })
     );
+    // The user's own private group (Ubuntu, Fedora) is not another user; a shared one is.
+    assert_eq!(
+        unsafe_backup_path_entry(true, 0o40775, (1000, 1000), me),
+        None
+    );
+    for (mode, owner) in [(0o777, (1000, 1000)), (0o775, (1000, 20)), (0o775, (0, 0))] {
+        assert_eq!(
+            unsafe_backup_path_entry(true, 0o40000 | mode, owner, me),
+            Some(WritableByOthers { mode })
+        );
+    }
     // Without an effective user ID only the owner check is skipped.
-    assert_eq!(unsafe_backup_path_entry(true, 0o40755, 1001, None), None);
-    assert!(unsafe_backup_path_entry(true, 0o40757, 1001, None).is_some());
+    assert_eq!(
+        unsafe_backup_path_entry(true, 0o40755, (1001, 100), None),
+        None
+    );
+    assert!(unsafe_backup_path_entry(true, 0o40757, (1001, 100), None).is_some());
 
     let error = unsafe_backup_path_error(
         Path::new("/tmp/planted"),

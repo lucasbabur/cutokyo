@@ -5667,7 +5667,7 @@ fn refuse_symlink_components(path: &Path) -> Result<()> {
                 if let Some(refusal) = unsafe_backup_path_entry(
                     metadata.is_dir(),
                     metadata.mode(),
-                    metadata.uid(),
+                    (metadata.uid(), metadata.gid()),
                     current_uid,
                 ) {
                     return Err(unsafe_backup_path_error(&prefix, refusal));
@@ -5692,11 +5692,15 @@ enum UnsafeBackupPathEntry {
 
 /// Decides whether one existing path entry is unsafe. `current_uid` is `None`
 /// where the effective user ID is unavailable, which skips only the owner check.
+///
+/// Debian, Ubuntu and Fedora give each user a private group numbered like the user,
+/// and create directories that group can write to. That group is the user alone, so
+/// its write permission is not another user's.
 #[cfg(unix)]
 fn unsafe_backup_path_entry(
     is_dir: bool,
     mode: u32,
-    owner: u32,
+    (owner, group): (u32, u32),
     current_uid: Option<u32>,
 ) -> Option<UnsafeBackupPathEntry> {
     if let Some(current) = current_uid
@@ -5705,7 +5709,9 @@ fn unsafe_backup_path_entry(
     {
         return Some(UnsafeBackupPathEntry::ForeignOwner { owner, current });
     }
-    if is_dir && mode & 0o022 != 0 && mode & 0o1000 == 0 {
+    let private_group = current_uid == Some(owner) && owner == group && owner != 0;
+    let others = if private_group { 0o002 } else { 0o022 };
+    if is_dir && mode & others != 0 && mode & 0o1000 == 0 {
         return Some(UnsafeBackupPathEntry::WritableByOthers {
             mode: mode & 0o7777,
         });

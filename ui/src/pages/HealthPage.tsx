@@ -18,6 +18,19 @@ import {
 } from "../components/Primitives.js";
 import { RouteNotice } from "../components/Notices.js";
 
+/** Checks with nothing to report until something happens: not a missing check. */
+const EVENT_CHECKS: ReadonlySet<string> = new Set([
+  "backup",
+  "restore",
+  "health_persistence",
+]);
+
+const DOCTOR_SUMMARY = {
+  healthy: "All checks passed",
+  unknown: "No problems found",
+  degraded: "Problems found",
+} as const;
+
 export function HealthPage({
   onHealthChange,
 }: {
@@ -55,6 +68,10 @@ export function HealthPage({
   const allHealthy =
     data.dimensions.length > 0 &&
     data.dimensions.every((dimension) => dimension.state === "healthy");
+  const allRan = data.dimensions.every(
+    (dimension) =>
+      dimension.state !== "unknown" || EVENT_CHECKS.has(dimension.id),
+  );
 
   const retry = async (dimensionId: string) => {
     if (retryInFlight.current) return;
@@ -105,6 +122,7 @@ export function HealthPage({
     try {
       const result = await commands.runDoctor();
       if (doctorRequest.current === request) setDoctor(result);
+      resource.reload();
     } catch (reason) {
       if (doctorRequest.current !== request) return;
       setDoctor(null);
@@ -185,7 +203,9 @@ export function HealthPage({
         {attention.length === 0
           ? allHealthy
             ? "All systems healthy"
-            : "Some checks have not run yet"
+            : allRan
+              ? "No problems found"
+              : "Some checks have not run yet"
           : `${attention.length} ${attention.length === 1 ? "issue" : "issues"}`}
       </p>
 
@@ -312,12 +332,14 @@ export function HealthPage({
           ) : (
             <div>
               <StatusPill state={doctor.overall}>
-                Overall {doctor.overall}
+                {DOCTOR_SUMMARY[doctor.overall]}
               </StatusPill>
               <ul className="doctor-list">
                 {doctor.checks.map((check) => (
                   <li key={check.name}>
-                    <StatusPill state={check.state}>{check.state}</StatusPill>
+                    <StatusPill state={check.state}>
+                      {check.state === "unknown" ? "None yet" : check.state}
+                    </StatusPill>
                     <div>
                       <strong>{check.name}</strong>
                       <span>{check.detail}</span>
