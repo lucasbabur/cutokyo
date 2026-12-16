@@ -1674,3 +1674,32 @@ fn antigravity_named_hooks_are_listed_and_only_the_users_can_be_removed()
     assert!(v["cutokyo"]["PostToolUse"].is_array());
     Ok(())
 }
+
+#[test]
+fn codex_hooks_are_listed_and_read_only() -> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let r = roots(temp.path());
+    let path = r.codex.join("hooks.json");
+    write(
+        &path,
+        br#"{"hooks": {"Stop": [
+  {"hooks": [{"type": "command", "command": "notify-send done"}]},
+  {"hooks": [{"type": "command", "command": "/bin/cutokyo --data-dir /data native-hook --harness codex --version 0.177.0"}]},
+  {"hooks": [{"type": "command", "command": "popd ; & \"C:/Apps/cutokyo.exe\" \"native-hook\" \"--harness\" \"codex\""}]}
+]}}"#,
+    )?;
+    let before = fs::read(&path)?;
+    for (name, managed) in [
+        ("Stop · notify-send", false),
+        ("Stop · cutokyo", true),
+        ("Stop · cutokyo.exe", true),
+    ] {
+        let hook = item(&r, "hook", name, Harness::Codex)?;
+        assert_eq!(hook.managed_by_cutokyo, managed, "{name}");
+        let doc = document(&r, &hook.id)?;
+        assert!(!doc.editable && !doc.removable && doc.unavailable_reason.is_some());
+        assert!(remove(&r, &temp.path().join("recovery"), &hook.id, &doc.revision).is_err());
+    }
+    assert_eq!(fs::read(&path)?, before);
+    Ok(())
+}
