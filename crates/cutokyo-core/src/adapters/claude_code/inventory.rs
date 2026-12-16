@@ -866,7 +866,11 @@ fn discover_skill_manifests(root: &Path) -> Result<Vec<PathBuf>> {
                         "Claude skill discovery exceeded 10000 manifests",
                     ));
                 }
-            } else if metadata.is_dir() && depth < MAX_SKILL_DEPTH {
+            } else if metadata.is_dir()
+                && depth < MAX_SKILL_DEPTH
+                // Hidden folders hold sync staging and trash copies Claude does not load.
+                && !entry.file_name().to_string_lossy().starts_with('.')
+            {
                 pending.push((path, depth.saturating_add(1)));
             }
         }
@@ -1068,6 +1072,31 @@ mod tests {
             .add_skill_root(temporary.path(), "project", "project_skills")?
             .finish()?;
         assert!(evidence.snapshot.items.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_staging_and_trash_folders_are_not_skills() -> Result<(), Box<dyn std::error::Error>> {
+        let temporary = tempdir()?;
+        for folder in [
+            "synced/a/docx",
+            "synced/a/.staging/1/.replaced-1-x",
+            ".trash/b/docx",
+        ] {
+            let skill = temporary.path().join(folder);
+            fs::create_dir_all(&skill)?;
+            fs::write(skill.join("SKILL.md"), "instructions")?;
+        }
+        let evidence = ClaudeInventoryBuilder::new(timestamp()?)
+            .add_skill_root(temporary.path(), "project", "project_skills")?
+            .finish()?;
+        let names: Vec<&str> = evidence
+            .snapshot
+            .items
+            .iter()
+            .map(|item| item.native_id.as_str())
+            .collect();
+        assert_eq!(names, ["docx"]);
         Ok(())
     }
 }
