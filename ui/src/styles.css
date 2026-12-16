@@ -3953,6 +3953,8 @@
     color: var(--link);
     font-size: var(--font-size-xs);
     font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .tool-row__title .quiet-badge {

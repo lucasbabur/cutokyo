@@ -29,6 +29,39 @@ fn item(
         .ok_or_else(|| "missing test inventory item".into())
 }
 #[test]
+fn antigravity_receives_skills_and_mcp_servers() -> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let r = roots(temp.path());
+    let recovery = temp.path().join("recovery");
+    write(
+        &r.claude.join("skills/tide/SKILL.md"),
+        b"---\nname: tide\ndescription: Reads tides\n---\n# Tide",
+    )?;
+    write(
+        &r.home.join(".claude.json"),
+        br#"{"mcpServers":{"harbour":{"type":"stdio","command":"npx","args":["harbour"]}}}"#,
+    )?;
+    for (kind, name) in [("skill", "tide"), ("mcp", "harbour")] {
+        let source = item(&r, kind, name, Harness::ClaudeCode)?;
+        let doc = document(&r, &source.id)?;
+        let target = doc
+            .install_targets
+            .iter()
+            .find(|target| target.harness == Harness::Antigravity)
+            .ok_or("Antigravity is not offered")?;
+        assert!(target.available, "{:?}", target.reason);
+        install(
+            &r,
+            &recovery,
+            &source.id,
+            &doc.revision,
+            Harness::Antigravity,
+        )?;
+        item(&r, kind, name, Harness::Antigravity)?;
+    }
+    Ok(())
+}
+#[test]
 fn shared_skill_name_blocks_install_from_independent_copy() -> Result<(), Box<dyn std::error::Error>>
 {
     let temp = tempfile::tempdir()?;
@@ -50,7 +83,12 @@ fn shared_skill_name_blocks_install_from_independent_copy() -> Result<(), Box<dy
     )?;
     let copied = item(&r, "skill", "research", Harness::Codex)?;
     let doc = document(&r, &copied.id)?;
-    assert!(doc.install_targets.iter().all(|target| !target.available));
+    // Only Antigravity, which has no copy yet, can still receive one.
+    assert!(
+        doc.install_targets
+            .iter()
+            .all(|target| target.available == (target.harness == Harness::Antigravity))
+    );
     assert!(
         install(
             &r,
