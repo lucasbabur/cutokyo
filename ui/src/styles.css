@@ -593,6 +593,8 @@
 
   .page-header h1 {
     display: -webkit-box;
+    /* Room for descenders: Segoe UI on Windows needs 1.33. */
+    line-height: 1.35;
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
@@ -2953,7 +2955,7 @@
 
   .doctor-list li {
     display: grid;
-    grid-template-columns: 80px minmax(0, 1fr);
+    grid-template-columns: 104px minmax(0, 1fr);
     align-items: start;
     gap: 10px;
     border-top: 1px solid var(--border);
@@ -3202,6 +3204,7 @@
 
   .status-pill__icon {
     display: grid;
+    flex: none;
     width: 12px;
     height: 12px;
     place-items: center;
