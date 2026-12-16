@@ -1826,12 +1826,15 @@ impl DesktopService {
         let now = OffsetDateTime::now_utc();
         let harness = harness_filter(filters.harness.as_deref())?;
         let from = date_filter_start(&filters.date_range, filters.today_start.as_deref(), now)?;
+        let roots = self.inventory_roots()?;
+        let opencode_servers = roots.opencode_servers();
         let queries = self.core()?.queries()?;
         let current = queries
             .setup_metrics(&MetricsWindow {
                 from: from.clone(),
                 to: None,
                 harness,
+                opencode_servers: opencode_servers.clone(),
             })
             .map_err(contract_error)?;
         let previous = match &from {
@@ -1844,6 +1847,7 @@ impl DesktopService {
                             from: Some(earlier),
                             to: Some(start.clone()),
                             harness,
+                            opencode_servers: opencode_servers.clone(),
                         })
                         .map_err(contract_error)?,
                 )
@@ -1851,9 +1855,7 @@ impl DesktopService {
             None => None,
         };
         let mut notices = Vec::new();
-        let (unused_skills, unused_mcp_servers) = match self
-            .application
-            .discover_inventory(&self.inventory_roots()?)
+        let (unused_skills, unused_mcp_servers) = match self.application.discover_inventory(&roots)
         {
             Ok(live) => {
                 notices.extend(live.notices);

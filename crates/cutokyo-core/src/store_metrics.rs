@@ -188,6 +188,9 @@ pub struct MetricsWindow {
     pub to: Option<Timestamp>,
     /// Exact harness.
     pub harness: Option<Harness>,
+    /// MCP servers installed in `OpenCode`. It joins server and tool as
+    /// `server_tool`, so only a known name tells where the server ends.
+    pub opencode_servers: Vec<String>,
 }
 
 /// Metrics for one harness in a window.
@@ -515,6 +518,52 @@ pub fn mcp_server(tool_name: &str) -> Option<&str> {
     (!server.is_empty()).then_some(server)
 }
 
+/// Names the installed MCP server in an `OpenCode` (`server_tool`) tool name,
+/// where `OpenCode` writes other characters than letters, digits, `_` and `-` as `_`.
+#[must_use]
+fn opencode_server<'a>(tool_name: &str, installed: &'a [String]) -> Option<&'a str> {
+    installed
+        .iter()
+        .filter(|server| {
+            tool_name
+                .strip_prefix(&native_name(server))
+                .is_some_and(|rest| rest.starts_with('_'))
+        })
+        .max_by_key(|server| server.len())
+        .map(String::as_str)
+}
+
+/// Skills whose `SKILL.md` a tool input names. Codex, `OpenCode` and Antigravity
+/// load a skill by reading that file.
+#[must_use]
+fn skills_read(input: &str) -> BTreeSet<String> {
+    let mut parts = input.split("SKILL.md").collect::<Vec<_>>();
+    parts.pop();
+    parts
+        .into_iter()
+        .filter_map(|before| {
+            let folder = before.trim_end_matches(['/', '\\']);
+            let name = folder
+                .rsplit(|c: char| !(c.is_alphanumeric() || matches!(c, '-' | '_' | '.')))
+                .next()?;
+            (folder.len() < before.len() && !name.is_empty()).then(|| name.to_owned())
+        })
+        .collect()
+}
+
+/// A skill or server name as agents write it inside tool names.
+fn native_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 fn median(values: &mut [u64]) -> Option<u64> {
     if values.is_empty() {
         return None;
@@ -636,7 +685,12 @@ impl ReadStore {
         let bounds = Bounds::new(window);
         let mut harnesses = BTreeMap::<String, HarnessAccumulator>::new();
         read_sessions(&transaction, &bounds, &mut harnesses)?;
-        let calls = read_calls(&transaction, &bounds, &mut harnesses)?;
+        let calls = read_calls(
+            &transaction,
+            &bounds,
+            &window.opencode_servers,
+            &mut harnesses,
+        )?;
         read_messages(&transaction, &bounds, &mut harnesses)?;
         let UsageRanking {
             mut projects,
@@ -745,20 +799,20 @@ struct CallTally {
     session_calls: HashMap<String, u64>,
 }
 
-/// Walks every call in session order: outcome counts and the warm-up curve per
-/// harness, plus the per-project, per-program, per-server and per-skill tallies.
-fn read_calls(
-    transaction: &Tx<'_>,
-    bounds: &Bounds,
-    harnesses: &mut BTreeMap<String, HarnessAccumulator>,
-) -> Result<CallTally> {
-    let mut statement = transaction
-        .prepare(&format!(
+/// Every call of the window in session order, with the facts `read_calls` tallies.
+fn calls_sql() -> String {
+    format!(
             "SELECT s.harness, s.session_id, s.project_id, t.native_tool_call_id, t.tool_name,
                     t.skill_name, t.state, {blocked}, {output_error},
                     CASE WHEN t.tool_name IN ({shell}) THEN substr({COMMAND_SQL}, 1, {COMMAND_PREFIX_CHARS}) END,
                     CASE WHEN t.state = 'failed' THEN {kind} END,
-                    CASE WHEN t.state = 'failed' THEN substr({OUTPUT_TEXT_SQL}, 1, {FAILURE_OUTPUT_CHARS}) END
+                    CASE WHEN t.state = 'failed' THEN substr({OUTPUT_TEXT_SQL}, 1, {FAILURE_OUTPUT_CHARS}) END,
+                    CASE WHEN s.harness = 'antigravity' AND t.tool_name = 'call_mcp_tool'
+                         THEN json_extract(t.input_json, '$.ServerName') END,
+                    CASE WHEN s.harness = 'opencode' AND t.tool_name = 'skill'
+                         THEN json_extract(t.input_json, '$.name') END,
+                    CASE WHEN s.harness <> 'claude_code' AND instr(t.input_json, 'SKILL.md') > 0
+                         THEN t.input_json END
              FROM sessions s CROSS JOIN tool_calls t
              WHERE t.session_id = s.session_id AND t.started_at_epoch >= ?1 AND t.started_at_epoch < ?2
                AND (?3 IS NULL OR s.harness = ?3)
@@ -767,7 +821,19 @@ fn read_calls(
             output_error = output_error_sql(),
             shell = shell_tools_sql(),
             kind = failure_kind_sql(),
-        ))
+        )
+}
+
+/// Walks every call in session order: outcome counts and the warm-up curve per
+/// harness, plus the per-project, per-program, per-server and per-skill tallies.
+fn read_calls(
+    transaction: &Tx<'_>,
+    bounds: &Bounds,
+    opencode_servers: &[String],
+    harnesses: &mut BTreeMap<String, HarnessAccumulator>,
+) -> Result<CallTally> {
+    let mut statement = transaction
+        .prepare(&calls_sql())
         .map_err(|error| sqlite_error("prepare metrics calls", &error))?;
     let mut rows = statement
         .query(bounds.params())
@@ -796,12 +862,21 @@ fn read_calls(
         let command = row.get::<_, Option<String>>(9).map_err(field)?;
         let kind = row.get::<_, Option<String>>(10).map_err(field)?;
         let output = row.get::<_, Option<String>>(11).map_err(field)?;
+        let antigravity_server = row.get::<_, Option<String>>(12).map_err(field)?;
+        let opencode_skill = row.get::<_, Option<String>>(13).map_err(field)?;
+        let skill_read = row.get::<_, Option<String>>(14).map_err(field)?;
         let failed = state == "failed";
-        if let Some(skill) = skill {
+        let read = skill_read.as_deref().map(skills_read).unwrap_or_default();
+        for skill in skill.into_iter().chain(opencode_skill).chain(read) {
             *tally.skills.entry(skill).or_default() += 1;
         }
-        if let Some(server) = mcp_server(&tool) {
-            let entry = tally.servers.entry(server.to_owned()).or_default();
+        let server = match harness.as_str() {
+            "antigravity" => antigravity_server,
+            "opencode" => opencode_server(&tool, opencode_servers).map(str::to_owned),
+            _ => mcp_server(&tool).map(str::to_owned),
+        };
+        if let Some(server) = server {
+            let entry = tally.servers.entry(server).or_default();
             entry.0 += 1;
             entry.1 += u64::from(failed);
         }
@@ -1189,24 +1264,13 @@ pub fn unused_names<'a>(
     installed: impl IntoIterator<Item = &'a str>,
     used: &BTreeSet<String>,
 ) -> Vec<String> {
-    let normalize = |name: &str| {
-        name.chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect::<String>()
-    };
     let used = used
         .iter()
-        .map(|name| normalize(name.rsplit(':').next().unwrap_or(name)))
+        .map(|name| native_name(name.rsplit(':').next().unwrap_or(name)))
         .collect::<BTreeSet<_>>();
     installed
         .into_iter()
-        .filter(|name| !used.contains(&normalize(name)))
+        .filter(|name| !used.contains(&native_name(name)))
         .map(str::to_owned)
         .collect::<BTreeSet<_>>()
         .into_iter()

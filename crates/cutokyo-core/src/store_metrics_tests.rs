@@ -418,7 +418,7 @@ fn october() -> std::result::Result<MetricsWindow, Box<dyn std::error::Error>> {
     Ok(MetricsWindow {
         from: Some(Timestamp::parse("2026-10-01T00:00:00Z")?),
         to: Some(Timestamp::parse("2026-11-01T00:00:00Z")?),
-        harness: None,
+        ..MetricsWindow::default()
     })
 }
 
@@ -664,7 +664,7 @@ fn previous_window_and_harness_filter_bound_every_fact() -> TestResult {
     let september = MetricsWindow {
         from: Some(Timestamp::parse("2026-09-01T00:00:00Z")?),
         to: Some(Timestamp::parse("2026-10-01T00:00:00Z")?),
-        harness: None,
+        ..MetricsWindow::default()
     };
     let metrics = store.reader().setup_metrics(&september)?;
     assert_eq!(metrics.harnesses.len(), 1);
@@ -932,7 +932,7 @@ fn inverted_window_is_rejected() -> TestResult {
     let window = MetricsWindow {
         from: Some(Timestamp::parse("2026-10-02T00:00:00Z")?),
         to: Some(Timestamp::parse("2026-10-01T00:00:00Z")?),
-        harness: None,
+        ..MetricsWindow::default()
     };
     let Err(error) = store.reader().setup_metrics(&window) else {
         return Err("inverted window was accepted".into());
@@ -965,6 +965,82 @@ fn command_program_skips_cd_steps_and_assignments() {
     for (command, expected) in cases {
         assert_eq!(command_program(command).as_deref(), expected, "{command:?}");
     }
+}
+
+#[test]
+fn skills_and_servers_count_for_every_agent() -> TestResult {
+    let (_root, store) = world()?;
+    let at = "2026-10-20T10:00:00Z";
+    let calls = [
+        (
+            "oc1",
+            Harness::OpenCode,
+            "my_notes_search",
+            json!({"q": "a"}),
+        ),
+        ("oc2", Harness::OpenCode, "bash", json!({"command": "ls"})),
+        ("oc3", Harness::OpenCode, "skill", json!({"name": "pdf"})),
+        (
+            "ag1",
+            Harness::Antigravity,
+            "call_mcp_tool",
+            json!({"ServerName": "tickets", "ToolName": "list"}),
+        ),
+        (
+            "ag2",
+            Harness::Antigravity,
+            "view_file",
+            json!({"AbsolutePath": "C:\\Users\\me\\.gemini\\config\\skills\\tidy-notes\\SKILL.md"}),
+        ),
+        (
+            "cx1",
+            Harness::Codex,
+            "shell",
+            json!({"command": ["/bin/bash", "-lc", "cat ~/.codex/skills/fleet/SKILL.md"]}),
+        ),
+    ];
+    for (id, harness, name, input) in calls {
+        let session = format!("session:{id}");
+        message(
+            &store,
+            &format!("{id}m"),
+            harness,
+            &session,
+            "user",
+            "go",
+            at,
+        )?;
+        tool(&store, id, harness, &session, name, "succeeded", &input, at)?;
+    }
+    let metrics = store.reader().setup_metrics(&MetricsWindow {
+        from: Some(Timestamp::parse("2026-10-20T00:00:00Z")?),
+        opencode_servers: vec!["my".to_owned(), "my.notes".to_owned()],
+        ..MetricsWindow::default()
+    })?;
+    assert_eq!(
+        metrics
+            .mcp_servers
+            .iter()
+            .map(|row| (row.server.as_str(), row.calls))
+            .collect::<Vec<_>>(),
+        vec![("my.notes", 1), ("tickets", 1)]
+    );
+    assert_eq!(
+        metrics.skills_used.keys().collect::<Vec<_>>(),
+        vec!["fleet", "pdf", "tidy-notes"]
+    );
+    Ok(())
+}
+
+#[test]
+fn skills_read_names_the_folder_of_each_skill_file() {
+    let names = |input| skills_read(input).into_iter().collect::<Vec<_>>();
+    assert_eq!(
+        names("cat '/a/skills/pdf/SKILL.md' ~/b/jev-qa/SKILL.md"),
+        ["jev-qa", "pdf"]
+    );
+    assert!(names("cat SKILL.md").is_empty());
+    assert!(names("ls skills").is_empty());
 }
 
 #[test]
