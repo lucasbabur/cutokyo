@@ -313,6 +313,31 @@ describe("agent tool management", () => {
     expect(editor.value).toBe("# Keep my unsaved instructions");
   });
 
+  it("asks before another page drops unsaved content", async () => {
+    globalThis.location.hash = "#/inventory";
+    show();
+    const panel = await manageSkill();
+    fireEvent.change(
+      within(panel).getByRole("textbox", { name: "Source content" }),
+      { target: { value: "# Unsaved content" } },
+    );
+    globalThis.location.hash = "#/dashboard";
+    await userEvent.click(
+      within(
+        await screen.findByRole("dialog", { name: "Discard unsaved changes?" }),
+      ).getByRole("button", { name: "Keep editing" }),
+    );
+    expect(globalThis.location.hash).toBe("#/inventory");
+    expect(screen.getByDisplayValue("# Unsaved content")).toBeTruthy();
+
+    globalThis.location.hash = "#/dashboard";
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    await waitFor(() => expect(globalThis.location.hash).toBe("#/dashboard"));
+    expect(screen.queryByDisplayValue("# Unsaved content")).toBeNull();
+  });
+
   it("requires a decision before discarding unsaved content", async () => {
     show();
     const dialog = await manageSkill();
