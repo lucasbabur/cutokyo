@@ -56,6 +56,18 @@ pub fn owns_hooks(installed: &Value, command: &str) -> bool {
         })
 }
 
+/// Whether `installed` is this installation's entry, run by another `cutokyo`.
+#[must_use]
+pub fn receiver_moved(installed: &Value, command: &str) -> bool {
+    installed
+        .pointer("/Stop/0/command")
+        .and_then(Value::as_str)
+        .is_some_and(|found| {
+            super::installation(found) == super::installation(command)
+                && super::without_version(found) != super::without_version(command)
+        })
+}
+
 fn text<'a>(payload: &'a Value, name: &str) -> Option<&'a str> {
     payload.get(name).and_then(Value::as_str)
 }

@@ -212,6 +212,31 @@ impl Application {
         }
     }
 
+    /// Points installed capture at `spec.receiver` when an update left it calling a
+    /// `cutokyo` that moved, which agents would fail to run without saying so. Agents
+    /// without Cutokyo's capture are left alone. Returns whether anything changed.
+    ///
+    /// # Errors
+    /// Returns the same refusals as previewing and executing an install.
+    pub fn refresh_moved_capture(&self, spec: CaptureSetupSpec) -> Result<bool> {
+        validate_spec(&spec)?;
+        let moved = match spec.harness {
+            Harness::ClaudeCode => claude_setup(&spec)?.receiver_moved()?,
+            Harness::Codex => codex_setup(&spec)?.receiver_moved()?,
+            Harness::OpenCode => opencode_setup(&spec).receiver_moved()?,
+            Harness::Antigravity => {
+                let command = hook_command(&spec)?;
+                antigravity_installed(&spec)?
+                    .is_some_and(|entry| antigravity::receiver_moved(&entry, &command))
+            }
+        };
+        if !moved {
+            return Ok(false);
+        }
+        let plan = self.preview_capture_setup(spec, CaptureSetupOperation::Install)?;
+        Ok(self.execute_capture_setup(&plan)?.changed)
+    }
+
     /// Executes the exact preview and verifies native configuration after mutation.
     ///
     /// # Errors

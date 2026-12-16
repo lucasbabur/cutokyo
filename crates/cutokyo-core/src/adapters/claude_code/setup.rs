@@ -323,7 +323,8 @@ impl ClaudeSetup {
         let plan = self.dry_run(SetupOperation::Uninstall)?;
         Ok(plan.state_health == SetupStateHealth::Installed
             && !plan.issues.contains(&SetupIssue::CorruptConfig)
-            && !plan.issues.contains(&SetupIssue::PartialSubsystemCleanup))
+            && !plan.issues.contains(&SetupIssue::PartialSubsystemCleanup)
+            && !self.runs_elsewhere(&plan))
     }
 
     /// Plans and installs managed hooks.
@@ -657,7 +658,31 @@ impl ClaudeSetup {
         Ok(())
     }
 
-    /// Whether an owned hook was installed for another version of the agent.
+    /// Whether this installation's hooks run a `cutokyo` other than this one, as they
+    /// do after an update moved it.
+    ///
+    /// # Errors
+    /// Refuses unsafe targets and unreadable configuration or state.
+    pub fn receiver_moved(&self) -> Result<bool> {
+        let plan = self.dry_run(SetupOperation::Uninstall)?;
+        Ok(plan.state_health == SetupStateHealth::Installed && self.runs_elsewhere(&plan))
+    }
+
+    fn runs_elsewhere(&self, plan: &SetupPlan) -> bool {
+        let wanted = super::super::without_version(&self.command_prefix);
+        plan.expected_config
+            .bytes()
+            .and_then(|bytes| parse_settings_or_empty(bytes).ok())
+            .is_some_and(|root| {
+                find_owned_hooks(&root, &self.command_prefix, None)
+                    .iter()
+                    .filter_map(|hook| hook.command.split_once(" --cutokyo-owner="))
+                    .any(|(prefix, _)| super::super::without_version(prefix) != wanted)
+            })
+    }
+
+    /// Whether an owned hook was installed for another version of the agent or of
+    /// Cutokyo.
     fn is_stale(&self, hook: &FoundOwnedHook) -> bool {
         !hook
             .command
@@ -1437,7 +1462,7 @@ fn find_owned_hooks(
 fn extract_owned_command(command: &str, command_prefix: &str) -> Option<FoundOwnedHook> {
     let (prefix, rest) = command.split_once(" --cutokyo-owner=")?;
     if !command_prefix.is_empty()
-        && super::super::without_version(prefix) != super::super::without_version(command_prefix)
+        && super::super::installation(prefix) != super::super::installation(command_prefix)
     {
         return None;
     }

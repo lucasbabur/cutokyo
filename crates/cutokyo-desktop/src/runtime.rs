@@ -537,6 +537,13 @@ fn open_history(app: &tauri::AppHandle, paths: RuntimePaths) -> Result<(), Strin
     }
     service.reconcile_search_mcp();
     app.manage(service);
+    // Asks every agent for its version, which is too slow to hold the window for.
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        if handle.state::<DesktopService>().refresh_moved_capture() {
+            let _ = handle.emit(HISTORY_IMPORTED, 0);
+        }
+    });
     spawn_history_import(app);
     // Without capture hooks, new sessions only exist in each harness's own
     // history; re-import on a timer so they appear without a restart.

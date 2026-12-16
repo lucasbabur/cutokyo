@@ -393,6 +393,8 @@ pub(crate) struct DesktopService {
     spool_drain: Mutex<()>,
     /// Why Cutokyo search could not be registered in some agent, if it could not.
     search_mcp_notice: Mutex<Option<String>>,
+    /// Which agents still call a `cutokyo` that an update moved, if any.
+    capture_notice: Mutex<Option<String>>,
     #[cfg(any(test, feature = "native-e2e"))]
     inventory_test_roots: Mutex<Option<cutokyo_core::app::InventoryRoots>>,
 }
@@ -510,6 +512,7 @@ impl DesktopService {
             history_import: Mutex::new(HistoryImportProgress::default()),
             spool_drain: Mutex::new(()),
             search_mcp_notice: Mutex::new(None),
+            capture_notice: Mutex::new(None),
             core: Mutex::new(core),
             mutable: Mutex::new(MutableState {
                 persisted,
@@ -692,11 +695,17 @@ impl DesktopService {
             .lock()
             .ok()
             .and_then(|notice| notice.clone());
+        let capture_notice = self
+            .capture_notice
+            .lock()
+            .ok()
+            .and_then(|notice| notice.clone());
         let mut notices = Vec::new();
         for notice in [
             state.desktop_state_notice.as_deref(),
             self.core_startup_notice.as_deref(),
             search_notice.as_deref(),
+            capture_notice.as_deref(),
             core.unavailable_message(),
             import_notice.as_deref(),
         ]
@@ -1603,6 +1612,37 @@ impl DesktopService {
         return self.inventory_test_roots.lock().ok()?.clone();
         #[cfg(not(any(test, feature = "native-e2e")))]
         cutokyo_core::app::InventoryRoots::discover(Vec::new()).ok()
+    }
+
+    /// Points capture that is already installed at this app's `cutokyo` after an
+    /// update moved it. Returns whether a page should show something new.
+    pub(crate) fn refresh_moved_capture(&self) -> bool {
+        let mut changed = false;
+        let mut failures = Vec::new();
+        for harness in [
+            Harness::ClaudeCode,
+            Harness::Codex,
+            Harness::OpenCode,
+            Harness::Antigravity,
+        ] {
+            // An agent that is not installed here has nothing to capture.
+            let Ok(spec) = self.capture_setup_spec(harness) else {
+                continue;
+            };
+            match self.application.refresh_moved_capture(spec) {
+                Ok(refreshed) => changed |= refreshed,
+                Err(error) => failures.push(format!(
+                    "{} capture could not be updated and may have stopped. Open Manage capture to repair it. {}",
+                    harness_name(harness),
+                    error.message
+                )),
+            }
+        }
+        changed |= !failures.is_empty();
+        if let Ok(mut notice) = self.capture_notice.lock() {
+            *notice = (!failures.is_empty()).then(|| failures.join("\n"));
+        }
+        changed
     }
 
     /// Keeps Cutokyo search registered in every detected agent while Agent search
