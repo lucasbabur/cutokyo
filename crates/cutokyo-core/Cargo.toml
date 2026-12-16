@@ -38,7 +38,6 @@ zeroize.workspace = true
 directories.workspace = true
 toml.workspace = true
 tempfile.workspace = true
-termlauncher = "=0.4.0"
 which = "=8.0.6"
 shlex = "=2.0.1"
 dunce = "=1.0.5"

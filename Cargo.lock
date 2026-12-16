@@ -1179,7 +1179,6 @@ dependencies = [
  "sha2 0.11.0",
  "shlex",
  "tempfile",
- "termlauncher",
  "time",
  "tokio",
  "tokio-util",
@@ -5766,16 +5765,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5fed54709c5b3a53d09bb1c113ea4f5ceafd1e772ddcb0030a82e1d56c087b08"
 dependencies = [
  "new_debug_unreachable",
-]
-
-[[package]]
-name = "termlauncher"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2fb7566ae8006beab12ce639bf99f1b38a70389fdc8e2f345e67a865f0c6b081"
-dependencies = [
- "log",
- "which",
 ]
 
 [[package]]

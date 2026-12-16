@@ -3808,6 +3808,10 @@ fn derive_message_tx(
     if text.is_none() && !(observation.kind.contains("message") && names_message) {
         return Ok(());
     }
+    // OpenCode opens every text part empty; one it never fills is not a message.
+    if text == Some("") && observation.payload.get("role").is_none() {
+        return Ok(());
+    }
     let message_id = projected_message_id(transaction, observation, session_id)?;
     if cutokyo_domain::MessageId::parse(message_id.clone()).is_err() {
         return Ok(());
@@ -6669,6 +6673,35 @@ mod tests {
         };
         assert_eq!(evidence(0), ["obs:t1", "obs:h1"]);
         assert_eq!(evidence(1), ["obs:t2", "obs:h2"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_text_part_opened_empty_is_a_message_only_once_it_has_text()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("cutokyo.db");
+        let store = WriterStore::open(&path, owner("empty-part")?)?;
+        for (id, part, text) in [
+            ("obs:a", "prt_a", ""),
+            ("obs:b", "prt_b", ""),
+            ("obs:c", "prt_b", "hello"),
+        ] {
+            let mut raw = observation(
+                id,
+                "ses_parts",
+                CaptureChannel::HookOrPlugin,
+                json!({ "session_id": "ses_parts", "message_id": format!("message:{part}"), "text": text }),
+                "2026-12-16T04:14:19Z",
+            )?;
+            raw.kind = "opencode.message.part.updated".into();
+            store.ingest_observation(&format!("{}.jsonl", id.replace(':', "-")), &raw)?;
+        }
+        let texts: Vec<String> = open_read_connection(&path)?
+            .prepare("SELECT text FROM messages")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(texts, ["hello"]);
         Ok(())
     }
 

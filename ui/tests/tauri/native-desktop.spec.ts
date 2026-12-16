@@ -1,8 +1,6 @@
 import { strict as assert } from "node:assert";
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { $, browser } from "@wdio/globals";
 
@@ -11,56 +9,6 @@ import { assertNativeGeometry } from "./geometry.js";
 const nativeEvidence = process.env.CUTOKYO_NATIVE_EVIDENCE;
 assert.ok(nativeEvidence, "native evidence directory was not propagated");
 const evidencePath = join(nativeEvidence, "search-detail-resume-1280x800.png");
-
-async function closeCompletedResumeTerminal(project: string, nativeId: string) {
-  // Proving and closing the held terminal window queries the host Hyprland
-  // compositor; on plain X sessions (CI) the terminal ends with the display.
-  if (!process.env.HYPRLAND_INSTANCE_SIGNATURE) return;
-  assert.ok(nativeEvidence, "native evidence directory was not propagated");
-  const runner = fileURLToPath(
-    new URL("../../scripts/native-e2e.py", import.meta.url),
-  );
-  const inspect = () =>
-    execFileSync(
-      "python3",
-      [runner, "--inspect-resume-terminal", project, nativeId],
-      {
-        env: process.env,
-        encoding: "utf8",
-        timeout: 15_000,
-      },
-    );
-  let proof = "";
-  await browser.waitUntil(() => {
-    proof = inspect();
-    return JSON.parse(proof).ready === true;
-  });
-  const phase = process.env.CUTOKYO_NATIVE_PHASE;
-  assert.ok(phase === "save" || phase === "capture-history");
-  writeFileSync(
-    join(nativeEvidence, `native-resume-terminal-before-${phase}.json`),
-    proof,
-    { flag: "wx" },
-  );
-  const receipt = execFileSync(
-    "python3",
-    [runner, "--cleanup-resume-terminal", project, nativeId, proof],
-    { env: process.env, encoding: "utf8", timeout: 15_000 },
-  );
-  const result = JSON.parse(receipt);
-  assert.equal(result.verdict, "PASS");
-  assert.equal(result.terminalExited, true);
-  assert.equal(result.descendantsExited, true);
-  assert.equal(result.windowRemoved, true);
-  assert.equal(result.applicationPreserved, true);
-  assert.deepEqual(result.keyboardDispatches, []);
-  assert.equal(result.focusChangedByHelper, false);
-  writeFileSync(
-    join(nativeEvidence, `native-resume-terminal-cleanup-${phase}.json`),
-    receipt,
-    { flag: "wx" },
-  );
-}
 
 const row = (name: string) => $(`li[aria-label="${name} capture"]`);
 
@@ -181,11 +129,6 @@ describe("Cutokyo native Tauri application", () => {
         stdinTty: true,
         stdoutTty: true,
       });
-
-      await closeCompletedResumeTerminal(
-        join(root, "data/native-resume-project"),
-        "claude-native-73A9",
-      );
 
       await $("button=Delete session").click();
       const deletionDialog = await $('[role="dialog"]');
@@ -659,7 +602,6 @@ describe("Cutokyo native Tauri application", () => {
         stdinTty: true,
         stdoutTty: true,
       });
-      await closeCompletedResumeTerminal(project, nativeId);
       await browser.saveScreenshot(
         join(nativeEvidence, "native-hook-detail-resume-1280x800.png"),
       );

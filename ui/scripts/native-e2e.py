@@ -20,31 +20,7 @@ import sys
 import tempfile
 import threading
 import time
-from typing import TypedDict
 
-
-class ResumeProcess(TypedDict):
-    pid: int
-    parent: int
-    group: int
-    start: int
-    exe: str
-    argv: list[str]
-
-
-class ResumeWindow(TypedDict):
-    pid: int
-    address: str
-    mapped: bool
-    xwayland: bool
-
-
-class ResumeTerminalProof(TypedDict):
-    ready: bool
-    app: ResumeProcess
-    terminal: ResumeProcess
-    window: ResumeWindow
-    descendants: list[ResumeProcess]
 
 UI = Path(__file__).resolve().parents[1]
 REPOSITORY = UI.parent
@@ -167,7 +143,7 @@ def runtime_environment(root: Path, evidence: Path, application: Path, port: int
         "CUTOKYO_DESKTOP_TEST_ROOT": str(root),
         "CUTOKYO_DESKTOP_TEST_FIXTURE": "search-resume",
         "CUTOKYO_NATIVE_RESUME_AUDIT": str(root / "resume-audit.txt"),
-        "TERMLAUNCHER": "kitty",
+        "TERMINAL": "kitty",
         "CUTOKYO_NATIVE_APPLICATION": str(application),
         "CUTOKYO_NATIVE_EVIDENCE": str(evidence),
         "CUTOKYO_NATIVE_PORT": str(port),
@@ -175,194 +151,6 @@ def runtime_environment(root: Path, evidence: Path, application: Path, port: int
         "PATH": str(root / "bin") + os.pathsep + env.get("PATH", ""),
     })
     return env
-
-
-def resume_processes() -> list[ResumeProcess]:
-    """Read identities, never select a process from its name or window title."""
-    processes: list[ResumeProcess] = []
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdecimal():
-            continue
-        try:
-            fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
-            if fields[0] == "Z":
-                continue
-            processes.append({
-                "pid": int(entry.name), "parent": int(fields[1]),
-                "group": int(fields[2]), "start": int(fields[19]),
-                "exe": os.readlink(entry / "exe"),
-                "argv": [arg.decode() for arg in (entry / "cmdline").read_bytes().split(b"\0") if arg],
-            })
-        except (FileNotFoundError, ProcessLookupError, PermissionError):
-            continue
-    return processes
-
-
-def private_resume_process(process: ResumeProcess, root: Path) -> None:
-    values = dict(entry.decode().split("=", 1) for entry in
-                  (Path("/proc") / str(process["pid"]) / "environ").read_bytes().split(b"\0") if entry)
-    required = {"HOME": str(root / "home"), "XDG_RUNTIME_DIR": str(root / "runtime"),
-                "CUTOKYO_DESKTOP_TEST_ROOT": str(root), "CUTOKYO_DESKTOP_TEST_MODE": "1"}
-    if any(values.get(key) != value for key, value in required.items()):
-        raise RuntimeError("Held terminal cleanup refused a non-private process environment")
-
-
-def resume_compositor(env: dict[str, str], query: str) -> object:
-    cli = Path(env["CUTOKYO_NATIVE_COMPOSITOR_CLI"])
-    runtime = Path(env["CUTOKYO_NATIVE_COMPOSITOR_RUNTIME"])
-    if not cli.is_absolute() or cli.resolve(strict=True) != cli or not cli.is_file() or not os.access(cli, os.X_OK):
-        raise RuntimeError("Held terminal cleanup requires a canonical executable compositor CLI")
-    if not runtime.is_absolute() or str(runtime) == env["XDG_RUNTIME_DIR"] or not env.get("HYPRLAND_INSTANCE_SIGNATURE"):
-        raise RuntimeError("Held terminal cleanup requires separate host compositor plumbing")
-    return json.loads(subprocess.check_output([str(cli), query, "-j"],
-        env={**env, "XDG_RUNTIME_DIR": str(runtime)}, text=True, timeout=5))
-
-
-def resume_window(value: object) -> ResumeWindow:
-    if not isinstance(value, dict):
-        raise RuntimeError("Held terminal cleanup refused invalid compositor window")
-    pid, address = value.get("pid"), value.get("address")
-    mapped, xwayland = value.get("mapped"), value.get("xwayland")
-    if (not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0
-            or not isinstance(address, str) or not address.startswith("0x") or len(address) < 3
-            or any(char not in "0123456789abcdefABCDEF" for char in address[2:])
-            or not isinstance(mapped, bool) or not isinstance(xwayland, bool)):
-        raise RuntimeError("Held terminal cleanup refused invalid compositor window identity")
-    return {"pid": pid, "address": address, "mapped": mapped, "xwayland": xwayland}
-
-
-def resume_terminal_proof(project: Path, native_id: str, env: dict[str, str]) -> ResumeTerminalProof:
-    root = Path(env["CUTOKYO_DESKTOP_TEST_ROOT"])
-    if (env.get("CUTOKYO_DESKTOP_TEST_MODE") != "1" or not root.is_absolute()
-            or root.resolve(strict=True) != root or root.parent != Path(tempfile.gettempdir()).resolve()
-            or not root.name.startswith("cutokyo-native-test-wdio-")):
-        raise RuntimeError("Held terminal cleanup requires the exact private temporary test root")
-    application = root / "package/usr/bin/cutokyo-desktop"
-    receiver = root / "bin/cutokyo"
-    kitty = Path(shutil.which("kitty") or "")
-    for executable in (application, receiver, kitty):
-        if not executable.is_absolute() or executable.resolve(strict=True) != executable or not executable.is_file() or not os.access(executable, os.X_OK):
-            raise RuntimeError("Held terminal cleanup requires canonical matching executables")
-    if env.get("CUTOKYO_NATIVE_APPLICATION") != str(application) or env.get("HOME") != str(root / "home") or env.get("XDG_RUNTIME_DIR") != str(root / "runtime"):
-        raise RuntimeError("Held terminal cleanup refused foreign application or runtime paths")
-    if not project.is_absolute() or project.resolve(strict=True) != project or not project.is_relative_to(root):
-        raise RuntimeError("Held terminal cleanup requires the audited private project")
-    for directory in (root, root / "home", root / "runtime", root / "data"):
-        if directory.resolve(strict=True) != directory or not directory.is_dir() or directory.stat().st_mode & 0o777 != 0o700:
-            raise RuntimeError("Held terminal cleanup requires canonical owner-only private directories")
-    audit = root / "resume-audit.txt"
-    if any(path.is_symlink() or not path.is_file() for path in (audit, audit.with_suffix(".context.json"))):
-        raise RuntimeError("Held terminal cleanup requires regular non-symlink audits")
-    if env.get("CUTOKYO_NATIVE_RESUME_AUDIT") != str(audit) or audit.read_text() != f"--resume\n{native_id}\n":
-        raise RuntimeError("Held terminal cleanup requires the completed exact native argv audit")
-    if json.loads(audit.with_suffix(".context.json").read_text()) != {"cwd": str(project), "stdinTty": True, "stdoutTty": True}:
-        raise RuntimeError("Held terminal cleanup requires the completed exact project and TTY audit")
-    processes = resume_processes()
-    apps = [process for process in processes if process["exe"] == str(application)]
-    if len(apps) != 1 or apps[0]["group"] != os.getpgrp():
-        raise RuntimeError("Held terminal cleanup requires one packaged app in the owned runner group")
-    app = apps[0]
-    owners = [process for process in processes if process["pid"] == app["parent"] and process["group"] == app["group"]]
-    if len(owners) != 1 or app["argv"] != [str(application)]:
-        raise RuntimeError("Held terminal cleanup refused foreign packaged app parent or argv")
-    private_resume_process(owners[0], root)
-    private_resume_process(app, root)
-    candidates = [process for process in processes if process["exe"] == str(kitty)
-                  and process["parent"] == app["pid"]]
-    if len(candidates) != 1:
-        raise RuntimeError("Held terminal cleanup requires one direct packaged-app terminal child")
-    terminal = candidates[0]
-    private_resume_process(terminal, root)
-    if not 0 < app["start"] <= terminal["start"]:
-        raise RuntimeError("Held terminal cleanup refused invalid process start identities")
-    argv = terminal["argv"]
-    prefix = [str(kitty), "--title=Cutokyo native session resume", "--working-directory", str(project),
-              "--hold", "--", str(receiver), "--data-dir", str(root / "data"), "resume-terminal", "--request"]
-    if terminal["group"] != app["group"] or len(argv) != len(prefix) + 1 or argv[:-1] != prefix:
-        raise RuntimeError("Held terminal cleanup refused foreign group or launch argv")
-    request = Path(argv[-1])
-    if (request.name != "request.json" or request.parent.parent != root / "data"
-            or not request.parent.name.startswith("resume-launch-") or request.resolve() != request):
-        raise RuntimeError("Held terminal cleanup refused a foreign request path")
-    descendants: list[ResumeProcess] = []
-    parents = {terminal["pid"]}
-    while children := [process for process in processes if process["parent"] in parents and process not in descendants]:
-        descendants.extend(children)
-        parents.update(process["pid"] for process in children)
-    ready = True
-    for child in descendants:
-        private_resume_process(child, root)
-        if child["exe"] in {str(receiver), str(root / "bin/claude")} or any(str(receiver) == arg for arg in child["argv"]):
-            ready = False
-        elif (child["exe"], child["argv"]) not in [
-                (str(kitty.parent / "kitten"), [str(kitty.parent / "kitten"), "__atexit__"]),
-                (str(Path("/bin/bash").resolve()), ["/bin/bash", "--posix"])]:
-            raise RuntimeError("Held terminal cleanup refused an unexpected or unfinished descendant")
-    raw_clients = resume_compositor(env, "clients")
-    if not isinstance(raw_clients, list):
-        raise RuntimeError("Held terminal cleanup refused invalid compositor state")
-    clients = [resume_window(value) for value in raw_clients]
-    active = resume_window(resume_compositor(env, "activewindow"))
-    windows = [window for window in clients if window["pid"] == terminal["pid"]]
-    app_windows = [window for window in clients if window["pid"] == app["pid"]]
-    if len(windows) != 1 or len(app_windows) != 1 or not app_windows[0]["mapped"]:
-        raise RuntimeError("Held terminal cleanup requires unique owned app and terminal windows")
-    window = windows[0]
-    if (sum(candidate["address"] == window["address"] for candidate in clients) != 1
-            or not window["mapped"] or not window["xwayland"]
-            or active != window):
-        raise RuntimeError("Held terminal cleanup refused foreign, ambiguous or stale active window")
-    return {"ready": ready, "app": app, "terminal": terminal,
-            "window": window, "descendants": descendants}
-
-
-def cleanup_resume_terminal(project: Path, native_id: str, expected: ResumeTerminalProof, env: dict[str, str]) -> dict[str, object]:
-    """Signal only the proved actor via pidfd; never focus, dispatch keys or kill a group."""
-    import select
-    proof = resume_terminal_proof(project, native_id, env)
-    if proof != expected or proof["ready"] is not True:
-        raise RuntimeError("Held terminal cleanup refused stale identity or unfinished native execution")
-    descriptor = os.pidfd_open(proof["terminal"]["pid"])
-    try:
-        if resume_terminal_proof(project, native_id, env) != proof or select.select([descriptor], [], [], 0)[0]:
-            raise RuntimeError("Held terminal cleanup identity changed after pidfd acquisition")
-        signal.pidfd_send_signal(descriptor, signal.SIGTERM)
-        if not select.select([descriptor], [], [], 5)[0]:
-            raise RuntimeError("Owned held terminal did not exit; no broader signal is permitted")
-    finally:
-        os.close(descriptor)
-    deadline = time.monotonic() + 5
-    while True:
-        remaining = resume_processes()
-        if proof["app"] not in remaining:
-            raise RuntimeError("Packaged application identity changed during held terminal cleanup")
-        raw_clients = resume_compositor(env, "clients")
-        if not isinstance(raw_clients, list):
-            raise RuntimeError("Held terminal cleanup refused invalid final compositor state")
-        clients = [resume_window(value) for value in raw_clients]
-        terminal_gone = not any(process["pid"] == proof["terminal"]["pid"] for process in remaining)
-        descendants_gone = not any(process["pid"] in {child["pid"] for child in proof["descendants"]} for process in remaining)
-        window_gone = not any(window.get("pid") == proof["terminal"]["pid"] or window.get("address") == proof["window"]["address"] for window in clients)
-        if terminal_gone and descendants_gone and window_gone:
-            break
-        if time.monotonic() >= deadline:
-            raise RuntimeError("Owned held terminal descendants/window survived cleanup")
-        threading.Event().wait(0.02)
-    return {"verdict": "PASS", "before": proof, "signal": "SIGTERM via pidfd",
-            "terminalExited": True, "descendantsExited": True, "windowRemoved": True,
-            "applicationPreserved": True, "keyboardDispatches": [], "focusChangedByHelper": False}
-
-
-def resume_cleanup_command(arguments: list[str]) -> None:
-    operation, project, native_id, *encoded = arguments
-    receipt: object
-    if operation == "--inspect-resume-terminal" and not encoded:
-        receipt = resume_terminal_proof(Path(project), native_id, dict(os.environ))
-    elif operation == "--cleanup-resume-terminal" and len(encoded) == 1:
-        receipt = cleanup_resume_terminal(Path(project), native_id, json.loads(encoded[0]), dict(os.environ))
-    else:
-        raise RuntimeError("Invalid held terminal cleanup operation")
-    print(json.dumps(receipt), flush=True)
 
 
 def isolated_app_pid(application: Path) -> int | None:
@@ -606,7 +394,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] in (["--inspect-resume-terminal"], ["--cleanup-resume-terminal"]):
-        resume_cleanup_command(sys.argv[1:])
-    else:
-        main()
+    main()

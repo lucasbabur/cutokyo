@@ -1760,6 +1760,7 @@
   }
 
   .session-row {
+    position: relative;
     display: grid;
     min-width: 0;
     grid-template-columns: 28px minmax(0, 1fr) 120px 34px;
@@ -1809,6 +1810,13 @@
     text-decoration: none;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* The card lights up as one target, so all of it opens the session. */
+  .session-row__title a::after {
+    position: absolute;
+    inset: 0;
+    content: "";
   }
 
   .session-row__title a:hover {

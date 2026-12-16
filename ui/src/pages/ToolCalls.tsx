@@ -24,7 +24,6 @@ import {
   PageHeader,
   formatDateTime,
 } from "../components/Primitives.js";
-import { RouteNotice } from "../components/Notices.js";
 import { LITERAL_TEXT } from "../domain/literalText.js";
 import { formatInteger } from "../domain/reconcile.js";
 import { routeHref } from "../router.js";

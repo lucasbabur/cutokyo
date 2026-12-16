@@ -59,10 +59,9 @@ pub(crate) fn availability(command: &InteractiveCommand, receiver: &Path) -> Res
         ));
     }
     // macOS always has Terminal.app and Windows always has a console host.
-    if termlauncher::Terminal::find_available().is_none() && !HAS_SYSTEM_TERMINAL {
-        return Err(unavailable(
-            "No supported visible terminal was found. Install or expose Kitty, WezTerm, Ghostty, Alacritty, Foot or st on PATH, then restart Cutokyo. No harness was started.",
-        ));
+    #[cfg(not(any(target_os = "macos", windows)))]
+    if installed_terminals().is_empty() {
+        return Err(unavailable(NO_TERMINAL));
     }
     #[cfg(target_os = "linux")]
     if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
@@ -112,25 +111,16 @@ pub(crate) fn launch(
         "--request",
         request_arg,
     ];
-    let mut terminal = if termlauncher::Terminal::find_available().is_some() {
-        let mut application = termlauncher::Application::new(receiver)
-            .with_title("Cutokyo native session resume")
-            .with_hold(true);
-        for arg in helper_args {
-            application = application.with_arg(arg);
-        }
-        if let Some(directory) = &command.working_directory {
-            application = application.with_working_dir(directory);
-        }
-        application.launch().map_err(|_| unavailable("The visible terminal could not launch. Check terminal installation and desktop display access; no resume was acknowledged."))?
-    } else {
-        launch_system_terminal(
-            temporary.path(),
-            receiver,
-            &helper_args,
-            command.working_directory.as_deref(),
-        )?
+    let mut launchers = terminal_commands(temporary.path(), receiver, &helper_args)?.into_iter();
+    let mut start_next = || {
+        launchers.find_map(|mut launcher| {
+            if let Some(directory) = &command.working_directory {
+                launcher.current_dir(directory);
+            }
+            launcher.spawn().ok()
+        })
     };
+    let mut terminal = start_next().ok_or_else(|| unavailable("No visible terminal could be started. Check terminal installation and desktop display access; no resume was acknowledged."))?;
     let receipt_path = request_path.with_extension("receipt.json");
     let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
     loop {
@@ -155,9 +145,8 @@ pub(crate) fn launch(
             .map_err(|_| unavailable("Could not check terminal launcher status"))?
             && !status.success()
         {
-            return Err(unavailable(
-                "The terminal launcher exited unsuccessfully before acknowledging an interactive harness. Check its display access and configuration.",
-            ));
+            // For example Foot without Wayland, or a default terminal that was removed.
+            terminal = start_next().ok_or_else(|| unavailable("Every installed terminal exited before starting the agent. Check terminal installation and desktop display access."))?;
         }
         // A single-instance terminal may exit successfully before its new window
         // starts. Zero exit alone is never accepted as the handshake.
@@ -207,6 +196,11 @@ pub(crate) fn run_helper(request_path: &Path) -> Result<()> {
         // Preserve the first failure for the desktop. Errors contain neither
         // arbitrary native stderr nor private project paths.
         let _ = acknowledge(request_path, &request.nonce, Some(error.message.clone()));
+        // Most terminals close with their command, taking the native error with them.
+        if std::io::stdin().is_terminal() {
+            eprintln!("\n{}\nPress Enter to close this window.", error.message);
+            let _ = std::io::stdin().read_line(&mut String::new());
+        }
     }
     result
 }
@@ -297,34 +291,99 @@ fn write_private_new(path: &Path, value: &impl Serialize) -> Result<()> {
         .and_then(|()| file.sync_all())
         .map_err(|_| unavailable("Could not flush private terminal launch file"))
 }
-#[cfg(any(target_os = "macos", windows))]
-const HAS_SYSTEM_TERMINAL: bool = true;
 #[cfg(not(any(target_os = "macos", windows)))]
-const HAS_SYSTEM_TERMINAL: bool = false;
+const NO_TERMINAL: &str = "No terminal was found. Install one, such as GNOME Terminal, Konsole or Kitty, or set TERMINAL to yours, then restart Cutokyo. No agent was started.";
 
-/// Opens Terminal.app on a private `.command` script that execs the helper.
+/// Terminals and the arguments that make each run the rest of its command line. The
+/// desktop's own default comes first, through the freedesktop `xdg-terminal-exec`.
+#[cfg(not(any(target_os = "macos", windows)))]
+const TERMINALS: [(&str, &[&str]); 17] = [
+    ("xdg-terminal-exec", &[]),
+    ("gnome-terminal", &["--"]),
+    ("ptyxis", &["--"]),
+    ("konsole", &["-e"]),
+    ("kgx", &["--"]),
+    ("xfce4-terminal", &["-x"]),
+    ("mate-terminal", &["-x"]),
+    ("lxterminal", &["-e"]),
+    ("kitty", &["--"]),
+    ("ghostty", &["-e"]),
+    ("wezterm", &["start", "--"]),
+    ("alacritty", &["-e"]),
+    ("foot", &[]),
+    ("st", &["-e"]),
+    ("urxvt", &["-e"]),
+    ("xterm", &["-e"]),
+    ("x-terminal-emulator", &["-e"]),
+];
+
+/// Installed terminals in the order to try them: `$TERMINAL`, then [`TERMINALS`].
+#[cfg(not(any(target_os = "macos", windows)))]
+fn installed_terminals() -> Vec<(PathBuf, &'static [&'static str])> {
+    let chosen = std::env::var_os("TERMINAL").map(PathBuf::from);
+    let chosen = chosen.as_deref().and_then(|path| {
+        let name = path.file_name()?.to_str()?;
+        let (_, run) = TERMINALS.iter().find(|(known, _)| *known == name)?;
+        Some((crate::executables::find_path(path)?, *run))
+    });
+    chosen
+        .into_iter()
+        .chain(
+            TERMINALS
+                .iter()
+                .filter_map(|(name, run)| Some((crate::executables::find(name)?, *run))),
+        )
+        .collect()
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+#[expect(clippy::unnecessary_wraps, reason = "matches the macOS signature")]
+fn terminal_commands(_private_dir: &Path, receiver: &str, args: &[&str]) -> Result<Vec<Command>> {
+    Ok(installed_terminals()
+        .into_iter()
+        .map(|(terminal, run)| {
+            let mut command = Command::new(terminal);
+            command.args(run).arg(receiver).args(args);
+            leave_appimage(&mut command);
+            command
+        })
+        .collect())
+}
+
+/// An `AppImage` points GTK and library lookups into its own mount. The terminal is a
+/// separate program that outlives it and must use the system's.
+#[cfg(not(any(target_os = "macos", windows)))]
+fn leave_appimage(command: &mut Command) {
+    let Some(mount) = std::env::var_os("APPDIR").filter(|mount| !mount.is_empty()) else {
+        return;
+    };
+    for (name, value) in std::env::vars_os() {
+        let outside = std::env::split_paths(&value)
+            .filter(|path| !path.starts_with(&mount))
+            .collect::<Vec<_>>();
+        if outside.len() == std::env::split_paths(&value).count() {
+            continue;
+        }
+        match std::env::join_paths(&outside) {
+            Ok(rest) if !outside.is_empty() => command.env(name, rest),
+            _ => command.env_remove(name),
+        };
+    }
+    command.env_remove("GDK_BACKEND").env_remove("GTK_THEME");
+}
+
+/// Opens a private `.command` script that execs the helper in the terminal the person
+/// made their default, or Terminal.app.
 #[cfg(target_os = "macos")]
-fn launch_system_terminal(
-    private_dir: &Path,
-    receiver: &str,
-    args: &[&str],
-    working_directory: Option<&Path>,
-) -> Result<Child> {
+fn terminal_commands(private_dir: &Path, receiver: &str, args: &[&str]) -> Result<Vec<Command>> {
     use std::os::unix::fs::OpenOptionsExt as _;
     let quote = |value: &str| {
         shlex::try_quote(value)
             .map(std::borrow::Cow::into_owned)
             .map_err(|_| unavailable("Terminal launch paths could not be safely quoted"))
     };
+    // The helper moves to the recorded project directory itself.
     let mut script = String::from("#!/bin/sh\n");
-    if let Some(directory) = working_directory {
-        let directory = directory
-            .to_str()
-            .ok_or_else(|| unavailable("The project directory is not valid UTF-8"))?;
-        script.push_str("cd ");
-        script.push_str(&quote(directory)?);
-        script.push_str(" || exit 1\n");
-    }
     script.push_str("exec ");
     script.push_str(&quote(receiver)?);
     for arg in args {
@@ -343,44 +402,23 @@ fn launch_system_terminal(
         .and_then(|()| file.sync_all())
         .map_err(|_| unavailable("Could not write the private terminal launch script"))?;
     drop(file);
-    Command::new("/usr/bin/open")
-        .args(["-a", "Terminal"])
-        .arg(&path)
-        .spawn()
-        .map_err(|_| unavailable("Terminal.app could not be opened; no resume was acknowledged."))
+    let mut default = Command::new("/usr/bin/open");
+    default.arg(&path);
+    let mut system = Command::new("/usr/bin/open");
+    system.args(["-a", "Terminal"]).arg(&path);
+    Ok(vec![default, system])
 }
 
 /// Starts the helper in a new console window, which Windows Terminal hosts when
 /// it is the default terminal application.
 #[cfg(windows)]
-fn launch_system_terminal(
-    _private_dir: &Path,
-    receiver: &str,
-    args: &[&str],
-    working_directory: Option<&Path>,
-) -> Result<Child> {
+#[expect(clippy::unnecessary_wraps, reason = "matches the macOS signature")]
+fn terminal_commands(_private_dir: &Path, receiver: &str, args: &[&str]) -> Result<Vec<Command>> {
     use std::os::windows::process::CommandExt as _;
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
     let mut process = Command::new(receiver);
     process.args(args).creation_flags(CREATE_NEW_CONSOLE);
-    if let Some(directory) = working_directory {
-        process.current_dir(directory);
-    }
-    process.spawn().map_err(|_| {
-        unavailable("A console window could not be opened; no resume was acknowledged.")
-    })
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn launch_system_terminal(
-    _private_dir: &Path,
-    _receiver: &str,
-    _args: &[&str],
-    _working_directory: Option<&Path>,
-) -> Result<Child> {
-    Err(unavailable(
-        "No supported visible terminal was found. Install or expose Kitty, WezTerm, Ghostty, Alacritty, Foot or st on PATH, then restart Cutokyo. No harness was started.",
-    ))
+    Ok(vec![process])
 }
 
 fn reap_terminal(mut terminal: Child) {

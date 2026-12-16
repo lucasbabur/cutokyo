@@ -54,9 +54,10 @@ are not advertised as portable.
 ordering, match excerpts, filters, and paginated results. Returning from session
 detail keeps the search and page. **Today** means the machine's local calendar
 day. Resume preserves the exact native identity and recorded project directory,
-then opens a visible interactive terminal: Kitty, WezTerm, Ghostty, Alacritty,
-Foot or st when installed, otherwise Terminal.app on macOS or a new console
-window on Windows. Missing terminal, harness, or display
+then opens a visible interactive terminal. On Linux that is `$TERMINAL`, then the
+desktop's default, then the first installed one that starts, among GNOME Terminal,
+Ptyxis, Konsole, Xfce Terminal, Kitty, Ghostty, WezTerm, Alacritty, Foot, st and xterm.
+On macOS it is the default terminal app, and on Windows a new console window. Missing terminal, harness, or display
 access fails with a retryable explanation. Success means the native process
 acknowledged a real TTY and survived startup. It does not prove session activation;
 check the terminal for native login or session errors. Codex hook session IDs
