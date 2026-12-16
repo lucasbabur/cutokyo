@@ -1951,6 +1951,10 @@
     background: var(--series-codex);
   }
 
+  .timeline__mark--failed {
+    background: var(--danger-icon);
+  }
+
   .timeline__mark--agent {
     background: var(--series-opencode);
   }

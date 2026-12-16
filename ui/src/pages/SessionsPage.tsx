@@ -684,7 +684,7 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
               {session.timeline.map((entry) => (
                 <li key={entry.id}>
                   <div
-                    className={`timeline__mark timeline__mark--${entry.kind}`}
+                    className={`timeline__mark timeline__mark--${entry.state === "failed" ? "failed" : entry.kind}`}
                     aria-hidden="true"
                   />
                   <article>

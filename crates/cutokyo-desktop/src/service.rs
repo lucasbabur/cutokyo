@@ -846,9 +846,9 @@ impl DesktopService {
             self.reconcile_search_mcp();
         }
         let message = if receipt.verified {
-            "Native capture configuration installed and verified. Restart the harness; live event and transcript coverage remain unknown until evidence arrives."
+            "Capture is installed. Restart any agent that is already open."
         } else {
-            "Recorded cleanup or recovery completed. Native capture is not installed; preview install if you want to enable it."
+            "Capture is removed. Choose Install to turn it back on."
         };
         let mut value = serde_json::to_value(&receipt)
             .map_err(|_| "Capture receipt could not be encoded".to_owned())?;
@@ -910,10 +910,10 @@ impl DesktopService {
         Ok(action_receipt(
             match request.mode {
                 OnboardingMode::Browse => {
-                    "Browse-only mode saved. No capture integration was installed or changed. You can return to setup later."
+                    "Nothing was installed. You can turn on capture later in Settings."
                 }
                 OnboardingMode::Install => {
-                    "Verified capture selections saved. Live capture coverage will update only when native evidence is observed."
+                    "Setup is done. New sessions appear here as you use your agents."
                 }
             },
             "success",

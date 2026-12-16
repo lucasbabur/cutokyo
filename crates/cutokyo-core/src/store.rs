@@ -3548,20 +3548,33 @@ fn upsert_session_tx(
     )
 }
 
+/// Agents spell the same Windows folder as `C:\\work` or `c:/work`; one spelling keeps it one project.
+fn project_path(path: &str) -> String {
+    match path.as_bytes() {
+        [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic() => {
+            let (drive, rest) = path.split_at(1);
+            drive.to_ascii_uppercase() + &rest.replace('/', "\\")
+        }
+        _ => path.to_owned(),
+    }
+}
+
 fn derive_project_tx(
     transaction: &Transaction<'_>,
     observation: &RawObservation,
 ) -> Result<Option<String>> {
     let payload = &observation.payload;
+    let path = payload
+        .get("project_path")
+        .and_then(Value::as_str)
+        .map(project_path);
+    let path = path.as_deref();
     let id = payload
         .get("project_id")
         .and_then(Value::as_str)
         .map(str::to_owned)
         .or_else(|| {
-            payload
-                .get("project_path")
-                .and_then(Value::as_str)
-                .or_else(|| payload.get("project").and_then(Value::as_str))
+            path.or_else(|| payload.get("project").and_then(Value::as_str))
                 .map(|value| format!("project:sha256:{}", sha256_bytes(value.as_bytes())))
         });
     let Some(project_id) = id else {
@@ -3572,7 +3585,6 @@ fn derive_project_tx(
     }
     let native = payload.get("native_project_id").and_then(Value::as_str);
     let name = payload.get("project").and_then(Value::as_str);
-    let path = payload.get("project_path").and_then(Value::as_str);
     let priority = i64::from(observation.source.channel.priority());
     let captured = observation.source.captured_at.unix_timestamp();
     let existing = transaction
@@ -7346,6 +7358,16 @@ mod tests {
             )?;
         }
         Ok(())
+    }
+
+    #[test]
+    fn one_windows_folder_is_one_project() {
+        for spelling in [r"C:\work\app", "C:/work/app", "c:/work/app"] {
+            assert_eq!(super::project_path(spelling), r"C:\work\app");
+        }
+        for path in ["/work/app", "app", r"\\server\work", "ünicode"] {
+            assert_eq!(super::project_path(path), path);
+        }
     }
 
     fn set_raw_delete_failure(store: &WriterStore, enabled: bool) -> cutokyo_domain::Result<()> {
