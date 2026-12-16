@@ -2941,7 +2941,7 @@
 
   .doctor-list li {
     display: grid;
-    grid-template-columns: 80px minmax(0, 1fr);
+    grid-template-columns: 104px minmax(0, 1fr);
     align-items: start;
     gap: 10px;
     border-top: 1px solid var(--border);
