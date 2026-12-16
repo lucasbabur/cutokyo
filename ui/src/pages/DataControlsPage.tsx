@@ -352,8 +352,8 @@ export function DataControlsPage() {
             </p>
           )}
           <Disclosure>
-            Existing backups, WAL history, filesystem snapshots, and SSD blocks
-            are not securely erased.
+            Backups you already made are kept. Copies can also remain in free
+            disk space until they are overwritten.
           </Disclosure>
           <label className="field-stack">
             <span>

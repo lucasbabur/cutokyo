@@ -1901,6 +1901,11 @@ impl WriterStore {
             ),
             ("schema", format!("schema {DATABASE_SCHEMA_VERSION}")),
             ("derive", format!("derive {DERIVE_VERSION}")),
+            // The restored file predates its own backup receipt.
+            (
+                "backup",
+                "the restored backup was verified and is still available".to_owned(),
+            ),
         ] {
             set_dimension_tx(
                 &transaction,
@@ -7083,6 +7088,13 @@ mod tests {
             .get("restore")
             .ok_or_else(|| std::io::Error::other("restore health missing"))?;
         assert_eq!(restore_dimension.status, HealthStatus::Healthy);
+        assert_eq!(
+            restored_health
+                .dimensions
+                .get("backup")
+                .map(|dimension| &dimension.status),
+            Some(&HealthStatus::Healthy)
+        );
         assert_eq!(
             restore_dimension.failure_category.as_deref(),
             Some("verification_failed")

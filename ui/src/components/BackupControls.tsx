@@ -17,20 +17,20 @@ import {
   Modal,
   SuccessMessage,
   formatBytes,
+  formatDateTime,
 } from "./Primitives.js";
 
 const errorText = (reason: unknown) =>
   reason instanceof Error ? reason.message : String(reason);
 const size = (bytes: number) =>
   `${formatBytes(bytes)} (${bytes.toLocaleString("en-US")} bytes)`;
-const date = (value: string) => new Date(value).toLocaleString();
 
 function BackupDetails({ backup }: { readonly backup: BackupInfo }) {
   return (
     <DefinitionList
       rows={[
         { term: "Location", value: backup.path },
-        { term: "Created", value: date(backup.createdAt) },
+        { term: "Created", value: formatDateTime(backup.createdAt) },
         { term: "Size", value: size(backup.byteLength) },
         { term: "Sessions", value: backup.sessionCount },
       ]}
@@ -161,7 +161,7 @@ export function BackupControls({
         {backups.data?.map((backup) => (
           <article key={backup.path}>
             <div>
-              <strong>{date(backup.createdAt)}</strong>
+              <strong>{formatDateTime(backup.createdAt)}</strong>
               <span>
                 {backup.sessionCount}{" "}
                 {backup.sessionCount === 1 ? "session" : "sessions"} ·{" "}
@@ -198,10 +198,9 @@ export function BackupControls({
           </Button>
         </div>
         <Disclosure>
-          Backups are owner-only local files, not application-encrypted. Use
-          full-disk encryption. Deletion does not rewrite existing backups,
-          filesystem snapshots, WAL remnants, or SSD blocks; Cutokyo does not
-          promise physical secure erasure.
+          Only your user account can open these files, but they are not
+          encrypted. Turn on full-disk encryption to protect them. Deleting
+          history does not change backups you already made.
         </Disclosure>
       </details>
 

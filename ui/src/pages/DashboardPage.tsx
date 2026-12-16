@@ -115,7 +115,7 @@ function DashboardContent({
               <div className="stat-card__topline">
                 <span>
                   {data.totalSessions > data.sessions.length
-                    ? `Latest of ${data.totalSessions.toLocaleString()} sessions`
+                    ? `Latest of ${data.totalSessions.toLocaleString("en-US")} sessions`
                     : "Sessions"}
                 </span>
               </div>
