@@ -1,6 +1,14 @@
 import type { SettingsPatch } from "./generated/settings.js";
 
-export type Harness = "claude_code" | "codex" | "opencode";
+export type Harness = "claude_code" | "codex" | "opencode" | "antigravity";
+
+/** Display order of every supported harness. */
+export const HARNESS_ORDER: readonly Harness[] = [
+  "claude_code",
+  "codex",
+  "opencode",
+  "antigravity",
+];
 type CoverageState =
   "complete" | "partial" | "disabled" | "unavailable" | "unknown_version";
 type Confidence =
@@ -604,6 +612,8 @@ export function applySettingsPatch<T extends Readonly<Record<string, unknown>>>(
 }
 
 export interface CommandClient {
+  /** Resolves once local history is open. No other command may run before it. */
+  waitForHistory(): Promise<void>;
   getCapabilities(): Promise<DesktopCapabilities>;
   getBootstrap(): Promise<BootstrapResponse>;
   getOnboarding(): Promise<OnboardingResponse>;

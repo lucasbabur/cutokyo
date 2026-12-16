@@ -21,6 +21,9 @@ pub enum Harness {
     /// `OpenCode`.
     #[serde(rename = "opencode")]
     OpenCode,
+    /// Google Antigravity CLI (`agy`).
+    #[serde(rename = "antigravity")]
+    Antigravity,
 }
 
 impl Harness {
@@ -31,6 +34,7 @@ impl Harness {
             Self::ClaudeCode => "claude_code",
             Self::Codex => "codex",
             Self::OpenCode => "opencode",
+            Self::Antigravity => "antigravity",
         }
     }
 }

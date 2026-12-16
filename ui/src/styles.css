@@ -123,6 +123,7 @@
     --series-claude: #2a78d6;
     --series-codex: #1baf7a;
     --series-opencode: #eda100;
+    --series-antigravity: #8a5cd6;
     --border: rgb(32 34 31 / 14%);
     --border-strong: rgb(32 34 31 / 24%);
     --shadow-sm: 0 1px 1px rgb(29 31 29 / 5%), 0 5px 16px rgb(29 31 29 / 5%);
@@ -203,6 +204,7 @@
     --series-claude: #3987e5;
     --series-codex: #199e70;
     --series-opencode: #c98500;
+    --series-antigravity: #9b72e2;
     --border: rgb(225 235 224 / 12%);
     --border-strong: rgb(225 235 224 / 24%);
     --shadow-sm: none;
@@ -591,6 +593,8 @@
 
   .page-header h1 {
     display: -webkit-box;
+    /* Room for descenders: Segoe UI on Windows needs 1.33. */
+    line-height: 1.35;
     overflow: hidden;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
@@ -711,6 +715,13 @@
     height: 48px;
     place-items: center;
     margin: 0 auto;
+  }
+
+  .boot-screen__note {
+    max-width: 44ch;
+    margin: 0 auto;
+    color: var(--text-muted);
+    text-align: center;
   }
 
   .boot-screen__mark svg {
@@ -1308,6 +1319,11 @@
   .legend-mark--opencode,
   .usage-chart__segment--opencode {
     background: var(--series-opencode);
+  }
+
+  .legend-mark--antigravity,
+  .usage-chart__segment--antigravity {
+    background: var(--series-antigravity);
   }
 
   .usage-chart {
@@ -2939,7 +2955,7 @@
 
   .doctor-list li {
     display: grid;
-    grid-template-columns: 80px minmax(0, 1fr);
+    grid-template-columns: 104px minmax(0, 1fr);
     align-items: start;
     gap: 10px;
     border-top: 1px solid var(--border);
@@ -3188,6 +3204,7 @@
 
   .status-pill__icon {
     display: grid;
+    flex: none;
     width: 12px;
     height: 12px;
     place-items: center;
@@ -3388,6 +3405,12 @@
     .usage-chart__segment--opencode,
     .legend-mark--opencode {
       background-color: CanvasText;
+    }
+
+    .usage-chart__segment--antigravity,
+    .legend-mark--antigravity {
+      background-image: radial-gradient(CanvasText 1px, Canvas 1.5px);
+      background-size: 4px 4px;
     }
 
     .status-pill,
@@ -3922,6 +3945,10 @@
 
   .tool-dot--opencode {
     background: var(--series-opencode);
+  }
+
+  .tool-dot--antigravity {
+    background: var(--series-antigravity);
   }
 
   .tool-row__none {

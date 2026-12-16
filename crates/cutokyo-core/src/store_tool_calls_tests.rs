@@ -300,3 +300,80 @@ fn sql_refuses_writes_raw_evidence_attach_pragmas_and_batches() -> TestResult {
     assert_eq!(reader.tool_call_stats(&ToolCallFilter::default())?.len(), 3);
     Ok(())
 }
+
+/// One tool call seen by a later hook delivery and by an earlier transcript step.
+fn evidence(
+    channel: CaptureChannel,
+    id: &str,
+    at: &str,
+    started: Option<&str>,
+) -> std::result::Result<RawObservation, Box<dyn std::error::Error>> {
+    let mut payload = json!({
+        "session_id": "session:merge",
+        "tool_name": "run_command",
+        "tool_call_id": "tool:merge:2",
+        "tool_state": "succeeded",
+    });
+    if let Some(started) = started {
+        payload["tool_started_at"] = started.into();
+    }
+    Ok(RawObservation {
+        observation_id: ObservationId::parse(format!("observation:{id}"))?,
+        harness: Harness::Antigravity,
+        observed_at: Timestamp::parse(at)?,
+        kind: "tool".to_owned(),
+        source: SourceProvenance {
+            channel,
+            captured_at: Timestamp::parse(at)?,
+            native: NativeIdentity {
+                event_id: Some(id.to_owned()),
+                resume_id: None,
+                session_key: "session:merge".to_owned(),
+                sequence: None,
+            },
+            parser_version: "tool-call-test-1".to_owned(),
+            confidence: Confidence::Observed,
+            coverage: Coverage {
+                state: CoverageState::Complete,
+                scope: "synthetic tool calls".to_owned(),
+                gaps: vec![],
+            },
+        },
+        payload,
+    })
+}
+
+#[test]
+fn merged_tool_calls_keep_the_earliest_start_in_either_order() -> TestResult {
+    let hook = evidence(
+        CaptureChannel::HookOrPlugin,
+        "hook",
+        "2026-12-11T00:59:13Z",
+        None,
+    )?;
+    let transcript = evidence(
+        CaptureChannel::LocalState,
+        "transcript",
+        "2026-12-11T00:59:12Z",
+        Some("2026-12-11T00:59:11Z"),
+    )?;
+    for order in [[&hook, &transcript], [&transcript, &hook]] {
+        let root = tempfile::tempdir()?;
+        let store = WriterStore::open(
+            root.path().join("history.db"),
+            LockOwner::current("tool-calls", None)?,
+        )?;
+        for observation in order {
+            store.ingest_observation("merge.jsonl", observation)?;
+        }
+        let detail = store
+            .session_detail(&SessionId::parse("session:merge")?)?
+            .ok_or("session")?;
+        assert_eq!(detail.tool_calls.len(), 1);
+        assert_eq!(
+            detail.tool_calls[0].started_at.as_str(),
+            "2026-12-11T00:59:11Z"
+        );
+    }
+    Ok(())
+}

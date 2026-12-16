@@ -238,6 +238,8 @@ export function createBrowserFixtureClient(
         },
       };
     },
+    async waitForHistory(): Promise<void> {},
+
     async getBootstrap(): Promise<BootstrapResponse> {
       await wait();
       return {

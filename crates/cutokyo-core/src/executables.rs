@@ -130,6 +130,7 @@ fn fallback_directories() -> Vec<PathBuf> {
         ("APPDATA", "npm"),
         ("LOCALAPPDATA", "pnpm"),
         ("LOCALAPPDATA", "Programs\\claude"),
+        ("LOCALAPPDATA", "agy\\bin"),
         ("LOCALAPPDATA", "Microsoft\\WinGet\\Links"),
         ("ProgramFiles", "nodejs"),
     ] {

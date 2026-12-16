@@ -730,20 +730,20 @@ impl DesktopService {
     }
 
     pub(crate) fn onboarding_status(&self) -> Result<Value, String> {
-        // A dry-run install plan reports whether the harness config already holds
-        // verified Cutokyo capture; a harness that cannot be inspected is not ready.
-        let ready = [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode].map(|harness| {
-            self.capture_setup_spec(harness)
-                .ok()
-                .and_then(|spec| {
-                    self.application
-                        .preview_capture_setup(
-                            spec,
-                            cutokyo_core::app::CaptureSetupOperation::Install,
-                        )
-                        .ok()
-                })
-                .is_some_and(|plan| plan.preview.verified)
+        // Whether the harness config already holds verified Cutokyo capture; a
+        // harness that cannot be inspected is not ready.
+        let ready = [
+            Harness::ClaudeCode,
+            Harness::Codex,
+            Harness::OpenCode,
+            Harness::Antigravity,
+        ]
+        .map(|harness| {
+            self.capture_setup_spec(harness).is_ok_and(|spec| {
+                self.application
+                    .capture_setup_verified(&spec)
+                    .unwrap_or(false)
+            })
         });
         let mut state = self.mutable()?;
         self.refresh_desktop_state(&mut state)?;
@@ -753,16 +753,21 @@ impl DesktopService {
         } else {
             Vec::new()
         };
-        let harnesses = [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode]
-            .into_iter()
-            .zip(ready)
-            .map(|(harness, ready)| {
-                let selected = state.persisted.selected_harnesses.contains(&harness);
-                let mut item = harness_coverage(harness, selected);
-                item["captureReady"] = json!(ready);
-                item
-            })
-            .collect::<Vec<_>>();
+        let harnesses = [
+            Harness::ClaudeCode,
+            Harness::Codex,
+            Harness::OpenCode,
+            Harness::Antigravity,
+        ]
+        .into_iter()
+        .zip(ready)
+        .map(|(harness, ready)| {
+            let selected = state.persisted.selected_harnesses.contains(&harness);
+            let mut item = harness_coverage(harness, selected);
+            item["captureReady"] = json!(ready);
+            item
+        })
+        .collect::<Vec<_>>();
         Ok(json!({
             "meta": route_meta(if notices.is_empty() { "complete" } else { "degraded" }, &notices)?,
             "complete": state.persisted.onboarding_complete,
@@ -874,14 +879,11 @@ impl DesktopService {
                     return Err("Select a capture integration to install, or choose browse without installing.".to_owned());
                 }
                 for harness in &selected {
-                    let plan = self
+                    let verified = self
                         .application
-                        .preview_capture_setup(
-                            self.capture_setup_spec(*harness)?,
-                            cutokyo_core::app::CaptureSetupOperation::Install,
-                        )
+                        .capture_setup_verified(&self.capture_setup_spec(*harness)?)
                         .map_err(contract_error)?;
-                    if !plan.preview.verified {
+                    if !verified {
                         return Err(format!(
                             "{} capture is not installed and verified. Preview and install that harness, or browse without installing.",
                             harness_name(*harness)
@@ -1959,6 +1961,7 @@ impl DesktopService {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
+            antigravity: home.join(".gemini/config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -2117,13 +2120,21 @@ fn detail_timeline(detail: &SessionDetail) -> Value {
             "provenance": attribution_value(&summary.attribution),
         })));
     }
-    entries.sort_by(|left, right| {
-        left.0
-            .unix_timestamp()
-            .cmp(&right.0.unix_timestamp())
-            .then_with(|| left.1["id"].as_str().cmp(&right.1["id"].as_str()))
-    });
+    entries.sort_by_key(|(at, entry)| timeline_order(at, entry["kind"].as_str()));
     Value::Array(entries.into_iter().map(|(_, entry)| entry).collect())
+}
+
+/// Sources stamp events at different precision (a hook in milliseconds, a
+/// transcript in whole seconds), so a second-only tool reads as `.000` and would
+/// sort before the millisecond prompt that started it. Order by second, put a
+/// user prompt first within its second, then by full precision; the sort is
+/// stable, so remaining ties keep stored (capture) order.
+fn timeline_order(at: &Timestamp, kind: Option<&str>) -> (i64, bool, i128) {
+    (
+        at.unix_timestamp(),
+        kind != Some("user"),
+        at.unix_timestamp_nanos(),
+    )
 }
 
 fn attribution_value(attribution: &Attribution) -> Value {
@@ -2248,6 +2259,7 @@ const fn harness_name(harness: Harness) -> &'static str {
         Harness::ClaudeCode => "Claude Code",
         Harness::Codex => "Codex",
         Harness::OpenCode => "OpenCode",
+        Harness::Antigravity => "Antigravity",
     }
 }
 
@@ -2256,6 +2268,7 @@ const fn resume_description(harness: Harness) -> &'static str {
         Harness::ClaudeCode => "Launch Claude Code with its recorded --resume target",
         Harness::Codex => "Launch Codex resume with its recorded thread.id",
         Harness::OpenCode => "Launch OpenCode with its recorded session target",
+        Harness::Antigravity => "Launch agy with its recorded --conversation target",
     }
 }
 
@@ -2300,6 +2313,7 @@ fn harness_filter(value: Option<&str>) -> Result<Option<Harness>, String> {
         Some("claude_code") => Ok(Some(Harness::ClaudeCode)),
         Some("codex") => Ok(Some(Harness::Codex)),
         Some("opencode") => Ok(Some(Harness::OpenCode)),
+        Some("antigravity") => Ok(Some(Harness::Antigravity)),
         Some(value) => Err(format!("Unsupported harness filter: {value}")),
     }
 }
@@ -2845,6 +2859,7 @@ mod tests {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
+            antigravity: home.join(".gemini/config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -3285,6 +3300,32 @@ mod tests {
     }
 
     #[test]
+    fn timeline_puts_a_prompt_before_its_second_only_tools()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let prompt = Timestamp::parse("2026-12-11T04:41:35.355Z")?;
+        let tool = Timestamp::parse("2026-12-11T04:41:35Z")?;
+        let later = Timestamp::parse("2026-12-11T04:41:35.900Z")?;
+        let next = Timestamp::parse("2026-12-11T04:41:36Z")?;
+        let mut keys = [
+            timeline_order(&next, Some("assistant")),
+            timeline_order(&later, Some("assistant")),
+            timeline_order(&tool, Some("tool")),
+            timeline_order(&prompt, Some("user")),
+        ];
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                timeline_order(&prompt, Some("user")),
+                timeline_order(&tool, Some("tool")),
+                timeline_order(&later, Some("assistant")),
+                timeline_order(&next, Some("assistant")),
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
     fn agent_search_switch_registers_and_removes_cutokyo_search_in_agents()
     -> Result<(), Box<dyn std::error::Error>> {
         let directory = tempfile::tempdir()?;
@@ -3294,6 +3335,7 @@ mod tests {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
+            antigravity: home.join(".gemini/config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -3355,6 +3397,7 @@ mod tests {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
+            antigravity: home.join(".gemini/config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
