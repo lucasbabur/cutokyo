@@ -45,7 +45,9 @@ struct Acknowledgement {
 }
 
 pub(crate) fn availability(command: &InteractiveCommand, receiver: &Path) -> Result<()> {
-    crate::executables::find_path(&command.executable).ok_or_else(|| unavailable("The native harness was not found on PATH or in its usual install locations. Install it and restart Cutokyo, or run the recorded resume command in your own terminal."))?;
+    crate::executables::find_path(&command.executable).ok_or_else(|| {
+        unavailable("Cutokyo cannot find this agent. Install it, then restart Cutokyo.")
+    })?;
     if !receiver.is_absolute() || !receiver.is_file() {
         return Err(unavailable(
             "The matching Cutokyo CLI is unavailable. Install cutokyo on PATH and restart the desktop app.",
@@ -55,7 +57,7 @@ pub(crate) fn availability(command: &InteractiveCommand, receiver: &Path) -> Res
         && (!directory.is_absolute() || !directory.is_dir())
     {
         return Err(unavailable(
-            "The session's recorded project directory is unavailable. Restore that directory before resuming; Cutokyo will not silently use another project.",
+            "The project folder of this session no longer exists, so it cannot be resumed.",
         ));
     }
     // macOS always has Terminal.app and Windows always has a console host.
@@ -78,8 +80,9 @@ pub(crate) fn launch(
     mut command: InteractiveCommand,
 ) -> Result<TerminalLaunchReceipt> {
     availability(&command, receiver)?;
-    command.executable = crate::executables::find_path(&command.executable)
-        .ok_or_else(|| unavailable("The native harness disappeared before terminal launch"))?;
+    command.executable = crate::executables::find_path(&command.executable).ok_or_else(|| {
+        unavailable("Cutokyo cannot find this agent any more. Install it, then restart Cutokyo.")
+    })?;
     let temporary = tempfile::Builder::new()
         .prefix("resume-launch-")
         .tempdir_in(root)
@@ -154,7 +157,7 @@ pub(crate) fn launch(
             let _ = terminal.kill();
             let _ = terminal.wait();
             return Err(unavailable(
-                "The terminal did not acknowledge an interactive native harness within 8 seconds. Check the terminal window for errors. Cutokyo cannot confirm that resume started.",
+                "The agent did not start within 8 seconds. Check the terminal window for an error.",
             ));
         }
         thread::sleep(Duration::from_millis(20));
@@ -217,7 +220,7 @@ fn run_interactive(
         && (!directory.is_absolute() || !directory.is_dir())
     {
         return Err(unavailable(
-            "The recorded project directory is unavailable; no harness was started",
+            "The project folder of this session no longer exists.",
         ));
     }
     let mut process = Command::new(&command.executable);
@@ -225,7 +228,9 @@ fn run_interactive(
     if let Some(directory) = &command.working_directory {
         process.current_dir(directory);
     }
-    let mut child = process.spawn().map_err(|_| unavailable("The native harness could not start in the terminal. Check its executable permissions and installation."))?;
+    let mut child = process
+        .spawn()
+        .map_err(|_| unavailable("The agent could not start. Try reinstalling it."))?;
     let deadline = Instant::now() + STARTUP_WINDOW;
     loop {
         if let Some(status) = child
@@ -233,9 +238,9 @@ fn run_interactive(
             .map_err(|_| unavailable("Could not check native harness startup"))?
         {
             return Err(unavailable(if status.success() {
-                "The native harness exited before opening an interactive session. Check the terminal output and the recorded native ID."
+                "The agent closed before opening the session. Its terminal window says why."
             } else {
-                "The native harness rejected startup. Check the visible terminal output, login state and recorded native ID."
+                "The agent closed with an error. Its terminal window says why; you may need to sign in."
             }));
         }
         if Instant::now() >= deadline {
@@ -253,7 +258,7 @@ fn run_interactive(
         .map_err(|_| unavailable("Could not await the interactive native harness"))?;
     if !status.success() {
         return Err(unavailable(
-            "The native harness exited unsuccessfully. Its error remains visible in this terminal; native session activation was not confirmed.",
+            "The agent closed with an error. You may need to sign in.",
         ));
     }
     Ok(())
@@ -461,7 +466,7 @@ mod tests {
             .err()
             .ok_or_else(|| unavailable("missing harness launched a terminal"))?;
         assert_eq!(error.code, ErrorCode::CapabilityUnavailable);
-        assert!(error.message.contains("native harness was not found"));
+        assert!(error.message.contains("cannot find this agent"));
         let entries = std::fs::read_dir(root.path())
             .map_err(|_| unavailable("read root"))?
             .count();

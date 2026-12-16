@@ -249,8 +249,7 @@ describe("desktop route components", () => {
     }
     await user.keyboard("{Escape}");
     expect(screen.getByRole("dialog")).toBe(dialog);
-    const message =
-      "Claude Code started in a visible terminal with exact native ID claude-jev-73A9. Check that terminal for session activation or login errors; Cutokyo cannot verify native session activation.";
+    const message = "Claude Code opened in a new terminal window.";
     await act(async () => {
       release?.({ ok: true, status: "warning", message });
       await retry;

@@ -44,7 +44,7 @@ pub const WAL_AUTOCHECKPOINT_PAGES: u32 = 1_000;
 /// Minimum bundled SQLite version containing the FTS5 fixes required by Cutokyo.
 pub const MIN_SAFE_SQLITE_VERSION_NUMBER: u32 = 3_053_002;
 /// Honest deletion language shared by application surfaces.
-pub const DELETION_DISCLOSURE: &str = "Deletion removes selected rows and search projections transactionally. It is not physical secure erasure from SQLite WAL history, SSD flash translation layers, filesystem snapshots, or existing backups.";
+pub const DELETION_DISCLOSURE: &str = "This removes the selected history from Cutokyo. Copies can remain in your backups and in free disk space until they are overwritten.";
 /// Exact destructive confirmation phrase used by the core use case.
 pub const DELETE_ALL_CONFIRMATION: &str = "DELETE ALL LOCAL HISTORY";
 /// Writer page cache: 256 MiB, as a negative KiB count. Memory is only used as needed.

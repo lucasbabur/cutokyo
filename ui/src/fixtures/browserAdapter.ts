@@ -59,7 +59,7 @@ const VALID_CASES = new Set([
 ]);
 
 const DELETION_DISCLOSURE =
-  "Deletion removes selected rows and search projections transactionally. It is not physical secure erasure from SQLite WAL history, SSD flash translation layers, filesystem snapshots, or existing backups. Existing backups are unchanged.";
+  "This removes the selected history from Cutokyo. Copies can remain in your backups and in free disk space until they are overwritten.";
 
 function wait(milliseconds = 18): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));

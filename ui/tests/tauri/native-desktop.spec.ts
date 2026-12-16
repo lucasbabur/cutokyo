@@ -100,13 +100,9 @@ describe("Cutokyo native Tauri application", () => {
       await success.waitForDisplayed();
       assert.match(
         await success.getText(),
-        /started in a visible terminal with exact native ID claude-native-73A9/,
+        /Claude Code opened in a new terminal window/,
       );
 
-      assert.match(
-        await success.getText(),
-        /cannot verify native session activation/,
-      );
       const auditPath = process.env.CUTOKYO_NATIVE_RESUME_AUDIT;
       assert.ok(auditPath, "native resume audit path was not propagated");
       await browser.waitUntil(() => existsSync(auditPath), {

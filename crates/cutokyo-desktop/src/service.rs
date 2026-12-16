@@ -1046,8 +1046,7 @@ impl DesktopService {
         let receipt = self.resume_executor.resume(&plan, &self.paths)?;
         if !receipt.harness_started {
             return Err(
-                "The terminal did not acknowledge an interactive harness; resume is unconfirmed."
-                    .to_owned(),
+                "The agent did not start. Check the terminal window for an error.".to_owned(),
             );
         }
         // Startup was acknowledged; the warning describes activation uncertainty,
@@ -1056,9 +1055,8 @@ impl DesktopService {
             "ok": true,
             "status": "warning",
             "message": format!(
-                "{} started in a visible terminal with exact native ID {}. Check that terminal for session activation or login errors; Cutokyo cannot verify native session activation.",
-                harness_name(result.harness),
-                plan.native_resume_id
+                "{} opened in a new terminal window.",
+                harness_name(result.harness)
             ),
         }))
     }
@@ -2027,7 +2025,7 @@ impl DesktopService {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
-            antigravity: home.join(".gemini/config"),
+            antigravity: home.join(".gemini").join("config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -2699,7 +2697,7 @@ mod tests {
         assert_eq!(receipt["status"], "warning");
         assert_eq!(
             receipt["message"],
-            "Claude Code started in a visible terminal with exact native ID claude-native-73A9. Check that terminal for session activation or login errors; Cutokyo cannot verify native session activation."
+            "Claude Code opened in a new terminal window."
         );
         let calls = executor
             .calls
@@ -2741,8 +2739,7 @@ mod tests {
 
     #[test]
     fn native_resume_never_returns_success_without_startup_acknowledgement() -> Result<(), String> {
-        let unconfirmed =
-            "The terminal did not acknowledge an interactive harness; resume is unconfirmed.";
+        let unconfirmed = "The agent did not start. Check the terminal window for an error.";
         let cases = [
             (
                 Some("The native harness is unavailable.".to_owned()),
@@ -2931,7 +2928,7 @@ mod tests {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
-            antigravity: home.join(".gemini/config"),
+            antigravity: home.join(".gemini").join("config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -3407,7 +3404,7 @@ mod tests {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
-            antigravity: home.join(".gemini/config"),
+            antigravity: home.join(".gemini").join("config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -3469,7 +3466,7 @@ mod tests {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
-            antigravity: home.join(".gemini/config"),
+            antigravity: home.join(".gemini").join("config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),

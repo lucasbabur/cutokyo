@@ -611,9 +611,7 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
         sessionId,
         deletion.previewToken,
       );
-      announce(
-        `Deleted ${result.sessions} session and ${result.ftsRows} search rows.`,
-      );
+      announce("Session deleted.");
       setDeletion(null);
       navigate("/sessions");
     } catch (reason) {

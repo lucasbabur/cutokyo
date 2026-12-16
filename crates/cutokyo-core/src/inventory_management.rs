@@ -68,7 +68,7 @@ impl InventoryRoots {
             claude: selected("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude")),
             codex: selected("CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
             opencode: selected("OPENCODE_CONFIG_DIR").unwrap_or_else(|| config.join("opencode")),
-            antigravity: home.join(".gemini/config"),
+            antigravity: home.join(".gemini").join("config"),
             opencode_config: selected("OPENCODE_CONFIG"),
             opencode_global: std::env::var_os("OPENCODE_CONFIG_DIR")
                 .map(|_| config.join("opencode")),

@@ -147,7 +147,9 @@ test("retention and delete-all cancellation are previewed; one-session deletion 
   );
   await page.getByRole("button", { name: "Delete session" }).click();
   const one = page.getByRole("dialog", { name: "Delete only this session?" });
-  await expect(one.getByText(/not physical secure erasure/i)).toBeVisible();
+  await expect(
+    one.getByText(/Copies can remain in your backups/i),
+  ).toBeVisible();
   await one.getByRole("button", { name: "Delete selected session" }).click();
   await expect
     .poll(async () => (await fixtureAudit(page)).sessionIds)
