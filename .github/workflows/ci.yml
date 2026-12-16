@@ -69,9 +69,10 @@ jobs:
       - name: Browser journeys and accessibility
         run: pnpm --dir ui test:e2e:web
       - name: cargo deny check licenses bans
-        uses: EmbarkStudios/cargo-deny-action@b66acf5e9fe20f8aba065be86778a8a4c846f902 # v2
-        with:
-          command: check licenses bans
+        # Built here: the packaged action needs Docker Hub, which has refused GitHub's runners.
+        run: |
+          python3 tools/scripts/source-snapshot.py --root "${{ github.workspace }}" --manifest "$RUNNER_TEMP/install-deny-source.json" -- cargo install cargo-deny --version 0.20.2 --locked
+          cargo deny check licenses bans
       - name: typos
         uses: crate-ci/typos@68c865732f1410b4c54c201789de2b2f914ef2ec # v1
 
