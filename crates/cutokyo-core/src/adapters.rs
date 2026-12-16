@@ -48,6 +48,15 @@ pub(crate) fn without_version(command: &str) -> String {
         .join(" ")
 }
 
+/// What makes a hook command this Cutokyo installation's own: its data directory and
+/// harness. The executable before them moves when Cutokyo is updated or reinstalled.
+pub(crate) fn installation(command: &str) -> String {
+    let owned = command
+        .find("--data-dir")
+        .map_or(command, |at| &command[at..]);
+    without_version(owned)
+}
+
 /// Native capture channels ordered before any consented proxy fallback.
 pub const NATIVE_CAPTURE_ORDER: [CaptureChannel; 7] = [
     CaptureChannel::HookOrPlugin,
@@ -123,7 +132,7 @@ mod tests {
 
 #[cfg(test)]
 mod version_tests {
-    use super::{version_at_least, without_version};
+    use super::{installation, version_at_least, without_version};
 
     #[test]
     fn commands_differing_only_by_version_are_the_same() {
@@ -141,6 +150,22 @@ mod version_tests {
             assert_eq!(at("1.0.0"), at("2.0.0"));
             assert_ne!(at("1.0.0"), without_version(other));
         }
+    }
+
+    #[test]
+    fn an_installation_is_its_data_directory_not_its_executable() {
+        let posix = |exe: &str, data: &str| {
+            installation(&format!("{exe} --data-dir {data} native-hook --version 1"))
+        };
+        assert_eq!(
+            posix("/tmp/.mount_x/cutokyo", "/d"),
+            posix("'/a b/cutokyo'", "/d")
+        );
+        assert_ne!(posix("/a/cutokyo", "/d"), posix("/a/cutokyo", "/e"));
+        assert_eq!(
+            installation(r#""C:\old\cutokyo.exe" "--data-dir" "C:\d" "--version" "1""#),
+            installation(r#"popd ; & "C:\new\cutokyo.exe" "--data-dir" "C:\d" "--version" "2""#)
+        );
     }
 
     #[test]

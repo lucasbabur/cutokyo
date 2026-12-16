@@ -1657,6 +1657,35 @@ fn native_ids_survive_redaction_as_distinct_identities() -> TestResult {
     Ok(())
 }
 
+/// The scanner takes these names for secrets. The same text as content stays redacted.
+#[test]
+fn harness_names_survive_redaction_and_content_does_not() -> TestResult {
+    let guard = crate::redaction::Redactor::new()?;
+    let name = "gemini-4-hydrogen-low";
+    let payload = serde_json::json!({
+        "session_id": "ses_1d0c5f0e8ffeQ2bJ7mK4pXw9Zt",
+        "model": name,
+        "usage": { "model": name },
+        "tool_name": "mcp__vault__read",
+        "project": "site",
+        "native_payload": { "model": name, "tool_name": "Bash" },
+        "text": format!("token {}", ["ghp_R7mK2pQ9x", "B4nL6vT8wY1sH3jD5gF0c3c2qPK"].concat()),
+    });
+    let kept = guard.redact_observation(&payload)?.value;
+    for field in [
+        "session_id",
+        "model",
+        "usage",
+        "tool_name",
+        "project",
+        "native_payload",
+    ] {
+        assert_eq!(kept[field], payload[field], "{field}");
+    }
+    assert_eq!(kept["text"], "token [REDACTED_SECRET]");
+    Ok(())
+}
+
 // --- Background refresh (`cutokyo mcp serve`) ---------------------------------------
 
 fn runtime_paths(dir: &Path) -> Result<crate::config::RuntimePaths, Box<dyn Error>> {

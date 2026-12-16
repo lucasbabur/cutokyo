@@ -20,7 +20,7 @@ Status: approved pre-1.0 community contract, 2026-09-19.
 ## Purpose and scope
 
 Cutokyo is a local-only, local-first community application for Claude Code,
-Codex, and OpenCode. It preserves attributable session history, searches across
+Codex, OpenCode, and Antigravity. It preserves attributable session history, searches across
 harnesses, resumes exact native sessions, explains usage and coverage, inventories
 agent infrastructure, and provides reversible controls around plugins, MCP,
 proxy capture, and user-requested analysis.
@@ -266,11 +266,11 @@ material blocks publication rather than producing an unsigned release.
 
 Version surfaces are independent:
 
-| Surface | Scheme | Rule |
-| --- | --- | --- |
-| Application | release-tag semantic version | stay 0.x until contracts stabilize |
-| Database | forward-only integer | new binaries migrate old; old binaries refuse newer |
-| Derived projections | integer | rebuild when changed; do not migrate derived rows |
-| Spool | integer | readers for every released format remain available |
-| Plugin protocol | major integer handshake | reject unknown majors clearly |
-| Structured CLI and agent MCP | app semantic version | one-minor deprecation window |
+| Surface                      | Scheme                       | Rule                                                |
+| ---------------------------- | ---------------------------- | --------------------------------------------------- |
+| Application                  | release-tag semantic version | stay 0.x until contracts stabilize                  |
+| Database                     | forward-only integer         | new binaries migrate old; old binaries refuse newer |
+| Derived projections          | integer                      | rebuild when changed; do not migrate derived rows   |
+| Spool                        | integer                      | readers for every released format remain available  |
+| Plugin protocol              | major integer handshake      | reject unknown majors clearly                       |
+| Structured CLI and agent MCP | app semantic version         | one-minor deprecation window                        |

@@ -2162,7 +2162,7 @@ pub fn surface_manifest() -> McpSurfaceManifest {
             .collect(),
         broker: json!({
             "separate_surface": true,
-            "supported_harnesses": ["claude_code", "codex", "opencode"],
+            "supported_harnesses": ["claude_code", "codex", "opencode", "antigravity"],
             "supported_transports": ["stdio", "streamable_http"],
             "requires_explicit_approval": true,
             "shared_enable_state": true,

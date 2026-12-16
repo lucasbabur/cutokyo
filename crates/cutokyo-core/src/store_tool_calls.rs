@@ -346,7 +346,7 @@ impl ReadStore {
                 format!("row limit must be 1 to {MAX_SQL_ROWS}"),
             ));
         }
-        let connection = open_read_connection(&self.path)?;
+        let mut connection = open_read_connection(&self.path)?;
         connection
             .authorizer(Some(authorize_projection_read))
             .map_err(|error| sqlite_error("install SQL authorizer", &error))?;
@@ -378,7 +378,6 @@ impl ReadStore {
         }
         let columns = statement
             .column_names()
-            .into_iter()
             .map(str::to_owned)
             .collect::<Vec<_>>();
         let mut rows = statement

@@ -18,7 +18,7 @@ Local history, exact resume and tool management for Claude Code, Codex, OpenCode
 
 <br />
 
-<img src="docs/assets/overview.png" alt="The Cutokyo desktop app showing sessions, token usage per harness, and quota windows (sample data)" width="900" />
+<img src="docs/assets/overview.png" alt="The Cutokyo desktop app showing sessions, tokens and estimated cost per agent (sample data)" width="900" />
 <br /><sub>Overview with sample data</sub>
 
 </div>
@@ -74,7 +74,7 @@ own session.
 ### 🧰 Manage your agent tools
 
 One inventory of every MCP server, skill, hook, plugin and instruction file
-across all three harnesses. Read the real source, edit or remove it with a recovery copy kept,
+across all four harnesses. Read the real source, edit or remove it with a recovery copy kept,
 or copy a skill into another harness with a preview first. `cutokyo sync` copies every
 MCP server, skill and instruction file each harness is missing in one command, and
 **Copy skills** moves all your skills from one agent to the others.
@@ -84,10 +84,10 @@ MCP server, skill and instruction file each harness is missing in one command, a
 
 ### 📊 See usage across harnesses
 
-Token usage per harness and quota windows. When two sources report the same
+Token usage and estimated cost per harness. When two sources report the same
 request, Cutokyo shows which one it counted and why, so nothing is counted
-twice. Cost appears only when a harness reports it. Cutokyo doesn't make up
-prices.
+twice. Cost is an estimate at public API list prices, with the harness's own
+figure for models that have none.
 
 </td>
 </tr>
@@ -115,7 +115,7 @@ action.
 
 <div align="center">
 <img src="docs/assets/sessions.png" alt="Searching sessions with highlighted matches across harnesses" width="49%" />
-<img src="docs/assets/agent-tools.png" alt="Agent tools inventory with a skill open for management" width="49%" />
+<img src="docs/assets/agent-tools.png" alt="Skills, MCP servers and instruction files across four agents" width="49%" />
 </div>
 
 ## Supported harnesses
@@ -136,17 +136,27 @@ action.
 
 ## Install
 
-Install the CLI from npm:
+**Desktop app.** Each download has a `.sha256` file beside it on the
+[release page](https://github.com/lucasbabur/cutokyo/releases/latest).
+
+| System                | Download                                                                                                                                                                                                    |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS (Apple Silicon) | [Cutokyo-macOS-arm64.dmg](https://github.com/lucasbabur/cutokyo/releases/latest/download/Cutokyo-macOS-arm64.dmg)                                                                                           |
+| Windows (x64)         | [Cutokyo-Windows-Setup.exe](https://github.com/lucasbabur/cutokyo/releases/latest/download/Cutokyo-Windows-Setup.exe)                                                                                       |
+| Linux (x64)           | [Cutokyo-Linux.AppImage](https://github.com/lucasbabur/cutokyo/releases/latest/download/Cutokyo-Linux.AppImage) or [.deb](https://github.com/lucasbabur/cutokyo/releases/latest/download/Cutokyo-Linux.deb) |
+
+The macOS and Windows packages are not signed by a registered publisher yet, so
+both systems warn on first launch.
+
+**CLI.** The npm package installs the native binary for Linux x64, Windows x64
+and macOS:
 
 ```bash
 npm install --global cutokyo
 cutokyo version
 ```
 
-Release builds ship as cargo-dist **shell**, **PowerShell** and **npm**
-installers, all of which install the same native binary. Verify the published
-SHA-256 manifest before first launch. See
-[clean installation](docs/clean-install.md). Maintainers can use the
+See [clean installation](docs/clean-install.md). Maintainers can use the
 [npm release runbook](docs/release/npm.md) to bootstrap and publish the CLI channel.
 
 From source, with the toolchain from [development](docs/development.md):
@@ -176,7 +186,7 @@ with safe error codes and distinct exit codes (`64` usage, `65` invalid
 contract, `69` unavailable, `70` internal, `78` unhealthy).
 
 ```bash
-cutokyo sessions search --query "migration" --project my-project
+cutokyo sessions search "migration" --project my-project
 cutokyo sessions show SESSION_ID
 cutokyo sessions resume SESSION_ID --execute
 
@@ -192,7 +202,7 @@ cutokyo doctor --json
 <summary><b>Full command tour</b></summary>
 
 ```bash
-cutokyo sessions search --query "migration" --project my-project --json
+cutokyo sessions search "migration" --project my-project --json
 cutokyo sessions show SESSION_ID
 cutokyo sessions resume SESSION_ID            # exact command preview
 cutokyo sessions resume SESSION_ID --execute  # acknowledged visible-terminal startup

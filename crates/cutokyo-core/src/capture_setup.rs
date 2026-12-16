@@ -86,7 +86,11 @@ enum AdapterPlan {
     Noop,
     Claude(claude_code::SetupPlan),
     Codex(Option<codex::CodexSetupPlan>),
+    /// Removes what is left of changed Codex hooks, then installs them again.
+    CodexReinstall,
     OpenCode(opencode::SetupPlan),
+    /// Keeps a copy of a changed plugin file, then installs the plugin again.
+    OpenCodeReinstall,
     /// The owned `hooks.json` entry to write, or `None` to remove it.
     Antigravity(Option<serde_json::Value>),
 }
@@ -115,7 +119,7 @@ impl Application {
     /// Returns actionable absence or incompatible-CLI errors without configuration writes.
     pub fn native_hook_receiver(&self, receiver: Option<PathBuf>) -> Result<PathBuf> {
         use claude_code::CommandRunner as _;
-        let receiver = receiver.or_else(crate::executables::find_cutokyo_cli).ok_or_else(|| unavailable("Install the matching Cutokyo CLI beside the app or on PATH before capture setup, or browse without installing."))?;
+        let receiver = receiver.or_else(crate::executables::find_cutokyo_cli).ok_or_else(|| unavailable("Install the matching Cutokyo CLI beside the app or on PATH before capture setup."))?;
         let output = claude_code::SystemCommandRunner.run(&receiver, &["native-hook", "--help"])?;
         if output.exit_code != Some(0) {
             return Err(unavailable(
@@ -129,23 +133,43 @@ impl Application {
     ///
     /// # Errors
     /// Returns actionable executable absence, timeout or invalid version output.
-    pub fn capture_harness_executable(&self, harness: Harness) -> Result<PathBuf> {
+    fn capture_harness_executable(harness: Harness) -> Result<PathBuf> {
         let name = match harness {
             Harness::ClaudeCode => "claude",
             Harness::Codex => "codex",
             Harness::OpenCode => "opencode",
             Harness::Antigravity => "agy",
         };
-        crate::executables::find(name).ok_or_else(|| unavailable(format!("{name} was not found on PATH or in its usual install locations. Install it and restart Cutokyo, or browse without installing.")))
+        crate::executables::find(name).ok_or_else(|| unavailable(format!("{} is not installed, or Cutokyo cannot find its {name} command. Install it, then restart Cutokyo.", crate::inventory_management::harness_label(harness))))
+    }
+
+    /// The harness executable and version a setup plan binds. Removal edits files
+    /// only, so a harness that was uninstalled first must not keep hooks that call
+    /// Cutokyo: the receiver stands in for it.
+    ///
+    /// # Errors
+    /// Returns actionable executable absence, timeout or invalid version output.
+    pub fn capture_harness(
+        &self,
+        harness: Harness,
+        operation: CaptureSetupOperation,
+        receiver: &Path,
+    ) -> Result<(PathBuf, String)> {
+        let found = Self::capture_harness_executable(harness)
+            .and_then(|executable| Ok((executable, Self::capture_harness_version(harness)?)));
+        if operation == CaptureSetupOperation::Uninstall {
+            return Ok(found.unwrap_or_else(|_| (receiver.to_path_buf(), "unknown".to_owned())));
+        }
+        found
     }
 
     /// Reads the selected native executable's version without mutation.
     ///
     /// # Errors
     /// Returns actionable executable absence, timeout or invalid version output.
-    pub fn capture_harness_version(&self, harness: Harness) -> Result<String> {
+    fn capture_harness_version(harness: Harness) -> Result<String> {
         use claude_code::CommandRunner as _;
-        let executable = self.capture_harness_executable(harness)?;
+        let executable = Self::capture_harness_executable(harness)?;
         let output = claude_code::SystemCommandRunner.run(&executable, &["--version"])?;
         if output.exit_code != Some(0) {
             return Err(unavailable(format!(
@@ -212,6 +236,31 @@ impl Application {
         }
     }
 
+    /// Points installed capture at `spec.receiver` when an update left it calling a
+    /// `cutokyo` that moved, which agents would fail to run without saying so. Agents
+    /// without Cutokyo's capture are left alone. Returns whether anything changed.
+    ///
+    /// # Errors
+    /// Returns the same refusals as previewing and executing an install.
+    pub fn refresh_moved_capture(&self, spec: CaptureSetupSpec) -> Result<bool> {
+        validate_spec(&spec)?;
+        let moved = match spec.harness {
+            Harness::ClaudeCode => claude_setup(&spec)?.receiver_moved()?,
+            Harness::Codex => codex_setup(&spec)?.receiver_moved()?,
+            Harness::OpenCode => opencode_setup(&spec).receiver_moved()?,
+            Harness::Antigravity => {
+                let command = hook_command(&spec)?;
+                antigravity_installed(&spec)?
+                    .is_some_and(|entry| antigravity::receiver_moved(&entry, &command))
+            }
+        };
+        if !moved {
+            return Ok(false);
+        }
+        let plan = self.preview_capture_setup(spec, CaptureSetupOperation::Install)?;
+        Ok(self.execute_capture_setup(&plan)?.changed)
+    }
+
     /// Executes the exact preview and verifies native configuration after mutation.
     ///
     /// # Errors
@@ -255,6 +304,16 @@ impl Application {
                 }
                 (result.changed, verified, issues)
             }
+            AdapterPlan::CodexReinstall => {
+                let setup = codex_setup(&plan.spec)?;
+                let mut issues = setup.uninstall()?.gaps;
+                issues.extend(setup.apply(&setup.dry_run()?)?.gaps);
+                let verified = setup.verify()?;
+                if verified {
+                    issues.extend(trust_codex_hooks(&plan.spec));
+                }
+                (true, verified, issues)
+            }
             AdapterPlan::OpenCode(native) => {
                 let setup = opencode_setup(&plan.spec);
                 let result = setup.execute(native, SetupFault::None)?;
@@ -263,6 +322,11 @@ impl Application {
                         "OpenCode setup is incomplete. Preview recovery; capture was not verified.",
                     ));
                 }
+                (result.changed, setup.verify()?, Vec::new())
+            }
+            AdapterPlan::OpenCodeReinstall => {
+                let setup = opencode_setup(&plan.spec);
+                let result = setup.reinstall()?;
                 (result.changed, setup.verify()?, Vec::new())
             }
             AdapterPlan::Antigravity(wanted) => {
@@ -277,7 +341,15 @@ impl Application {
                 (changed, antigravity_verified(&plan.spec)?, Vec::new())
             }
         };
-        if plan.preview.operation == CaptureSetupOperation::Install && !verified {
+        let installs = match plan.preview.operation {
+            CaptureSetupOperation::Install => true,
+            // Recovery of an interrupted removal finishes the removal.
+            CaptureSetupOperation::Recover => {
+                !plan.preview.recovery_pending && !matches!(plan.adapter, AdapterPlan::Noop)
+            }
+            CaptureSetupOperation::Uninstall => false,
+        };
+        if installs && !verified {
             return Err(unavailable(
                 "Native capture installation could not be verified. Recovery state remains available; do not assume capture is active.",
             ));
@@ -404,6 +476,27 @@ fn claude_issue_text(issue: ClaudeSetupIssue) -> Option<String> {
     Some(text.to_owned())
 }
 
+/// Whether a repair has nothing to do: capture works, or was never installed here.
+/// Otherwise it finishes an interrupted step, or installs changed entries again.
+fn nothing_to_repair(preview: &mut CaptureSetupPreview, installed: bool) -> bool {
+    if preview.operation != CaptureSetupOperation::Recover
+        || preview.recovery_pending
+        || (installed && !preview.verified)
+    {
+        return false;
+    }
+    if preview.verified {
+        preview
+            .actions
+            .push("Capture already works; nothing to repair".into());
+    } else {
+        preview
+            .issues
+            .push("Capture is not installed. Choose Install instead.".into());
+    }
+    true
+}
+
 fn preview_claude(
     spec: &CaptureSetupSpec,
     preview: &mut CaptureSetupPreview,
@@ -420,10 +513,10 @@ fn preview_claude(
             "Claude Code has interrupted setup. Preview recovery to finish its recorded intent before installing.",
         ));
     }
-    if preview.operation == CaptureSetupOperation::Recover && !preview.recovery_pending {
-        preview
-            .actions
-            .push("No interrupted intent to recover".into());
+    if nothing_to_repair(
+        preview,
+        inspection.state_health == SetupStateHealth::Installed,
+    ) {
         return Ok(AdapterPlan::Noop);
     }
     let operation = if preview.operation == CaptureSetupOperation::Uninstall
@@ -474,11 +567,17 @@ fn preview_codex(
             .push("No owned capture state to remove".into());
         return Ok(AdapterPlan::Noop);
     }
-    preview.verified = match setup.verify() {
-        Ok(verified) => verified,
-        Err(error) if preview.operation != CaptureSetupOperation::Install => {
-            preview.issues.push(error.message);
+    // Installed hooks that were edited or deleted fail verification with an error.
+    let drifted = match setup.verify() {
+        Ok(verified) => {
+            preview.verified = verified;
             false
+        }
+        Err(error) if phase == Some(SetupPhase::Active) => {
+            if preview.operation == CaptureSetupOperation::Uninstall {
+                preview.issues.push(error.message);
+            }
+            true
         }
         Err(error) => return Err(error),
     };
@@ -488,16 +587,13 @@ fn preview_codex(
             "Codex has interrupted setup. Preview recovery to finish its recorded intent before installing.",
         ));
     }
-    if preview.operation == CaptureSetupOperation::Recover && !preview.recovery_pending {
-        preview
-            .actions
-            .push("No interrupted intent to recover".into());
+    if nothing_to_repair(preview, phase == Some(SetupPhase::Active)) {
         return Ok(AdapterPlan::Noop);
     }
     preview
         .targets
         .push("Codex user hooks.json (owned hook entries only)".into());
-    if preview.operation == CaptureSetupOperation::Install {
+    if preview.operation != CaptureSetupOperation::Uninstall && !preview.recovery_pending {
         preview.targets.push(
             "Codex hook trust for Cutokyo's entries only, recorded by Codex itself in config.toml"
                 .into(),
@@ -511,6 +607,12 @@ fn preview_codex(
             .actions
             .push("Persist cleanup intent, remove exact owned hooks, preserve user entries".into());
         return Ok(AdapterPlan::Codex(None));
+    }
+    if drifted {
+        preview
+            .actions
+            .push("Remove what is left of the owned hooks, then install them again".into());
+        return Ok(AdapterPlan::CodexReinstall);
     }
     let plan = setup.dry_run()?;
     preview.actions = plan
@@ -534,14 +636,42 @@ fn preview_opencode(
     preview: &mut CaptureSetupPreview,
 ) -> Result<AdapterPlan> {
     let setup = opencode_setup(spec);
-    preview.verified = setup.verify()?;
+    let installed = setup.installed()?;
+    // An edited or deleted plugin fails verification with an error.
+    preview.verified = match setup.verify() {
+        Err(_) if installed => false,
+        verified => verified?,
+    };
     let mode = match preview.operation {
         CaptureSetupOperation::Install => SetupMode::Apply,
         CaptureSetupOperation::Recover => SetupMode::Recover,
         CaptureSetupOperation::Uninstall => SetupMode::Uninstall,
     };
-    let plan = setup.plan(mode)?;
+    if installed && nothing_to_repair(preview, installed) {
+        return Ok(AdapterPlan::Noop);
+    }
+    // Once installed, only a moved receiver leaves a plan; an edited or deleted
+    // plugin file is refused there and installed again instead.
+    let plan = match setup.plan(if installed && mode == SetupMode::Recover {
+        SetupMode::Apply
+    } else {
+        mode
+    }) {
+        Err(_) if installed && !preview.verified && mode != SetupMode::Uninstall => {
+            preview
+                .targets
+                .push("OpenCode auto-loaded plugins/cutokyo.ts (dedicated owned file)".into());
+            preview
+                .actions
+                .push("Keep a copy of the changed plugin, then install it again".into());
+            return Ok(AdapterPlan::OpenCodeReinstall);
+        }
+        plan => plan?,
+    };
     preview.recovery_pending = plan.actions.contains(&OpenCodeAction::ReconcileRecovery);
+    if nothing_to_repair(preview, installed) {
+        return Ok(AdapterPlan::Noop);
+    }
     preview
         .targets
         .push("OpenCode auto-loaded plugins/cutokyo.ts (dedicated owned file)".into());
@@ -617,13 +747,10 @@ fn preview_antigravity(
         .targets
         .push("Antigravity user hooks.json (the \"cutokyo\" hook entry only)".into());
     preview.disclosure.push_str(" Antigravity hooks capture prompts and tool calls; replies and token usage arrive from its transcripts. PreToolUse is never registered, so Cutokyo cannot block a tool call.");
+    if nothing_to_repair(preview, installed.is_some()) {
+        return Ok(AdapterPlan::Noop);
+    }
     match preview.operation {
-        CaptureSetupOperation::Recover => {
-            preview
-                .actions
-                .push("No interrupted intent to recover".into());
-            Ok(AdapterPlan::Noop)
-        }
         CaptureSetupOperation::Uninstall if installed.is_none() => {
             preview
                 .actions
@@ -636,11 +763,11 @@ fn preview_antigravity(
                 .push("Record the original file, then remove only the \"cutokyo\" entry".into());
             Ok(AdapterPlan::Antigravity(None))
         }
-        CaptureSetupOperation::Install if installed.as_ref() == Some(&wanted) => {
+        _ if installed.as_ref() == Some(&wanted) => {
             preview.actions.push("Leave hooks.json unchanged".into());
             Ok(AdapterPlan::Noop)
         }
-        CaptureSetupOperation::Install => {
+        CaptureSetupOperation::Install | CaptureSetupOperation::Recover => {
             preview.actions.push(format!(
                 "Record the original file, then {} the \"cutokyo\" entry for {}",
                 if installed.is_some() {

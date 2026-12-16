@@ -270,7 +270,7 @@ fn replace_checked(recovery: &Path, src: &Copy, target: &Copy) -> InventoryResul
         }
     }
     sync_directory(&dir)?;
-    let mut message = "Replaced native copy. A private recovery copy was retained.".to_owned();
+    let mut message = "Replaced. Cutokyo kept a backup of the previous version.".to_owned();
     if !plan.dropped.is_empty() {
         let _ = write!(message, " Not carried over: {}.", plan.dropped.join("; "));
     }

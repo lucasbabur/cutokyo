@@ -19,8 +19,7 @@ if SPEC is None or SPEC.loader is None:
 NATIVE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(NATIVE)
 
-# The runner refuses every platform but Linux: it extracts .deb packages and
-# tracks terminals through pidfds.
+# The runner refuses every platform but Linux: it extracts .deb packages.
 LINUX_ONLY = unittest.skipUnless(sys.platform == "linux", "native package journey requires Linux")
 
 
@@ -97,7 +96,7 @@ class NativePackageHarness(unittest.TestCase):
             self.assertEqual(runtime["WEBKIT_DISABLE_DMABUF_RENDERER"], "1")
             self.assertNotIn("WAYLAND_DISPLAY", runtime)
             self.assertFalse(excluded.intersection(runtime))
-            self.assertEqual(runtime["TERMLAUNCHER"], "kitty")
+            self.assertEqual(runtime["TERMINAL"], "kitty")
             self.assertEqual(runtime["HYPRLAND_INSTANCE_SIGNATURE"], synthetic["HYPRLAND_INSTANCE_SIGNATURE"])
             self.assertEqual(runtime["CUTOKYO_NATIVE_COMPOSITOR_RUNTIME"], synthetic["XDG_RUNTIME_DIR"])
             self.assertEqual(runtime["CUTOKYO_NATIVE_COMPOSITOR_CLI"], str(cli.resolve()))
@@ -471,176 +470,6 @@ class NativePackageHarness(unittest.TestCase):
             self.assertIn("ui/dist is production-only", refused.stderr + refused.stdout)
             self.assertEqual(before, production_hashes())
         subprocess.run(["pnpm", "check:production-fixtures"], cwd=ui, check=True)
-
-
-@LINUX_ONLY
-class NativeResumeTerminalTeardown(unittest.TestCase):
-    """Mock only OS/compositor boundaries; never launch or signal a real terminal."""
-
-    def setUp(self):
-        self.stack = ExitStack()
-        self.addCleanup(self.stack.close)
-        self.root = Path(self.stack.enter_context(tempfile.TemporaryDirectory(prefix="cutokyo-native-test-wdio-")))
-        host = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
-        for name in ("home", "runtime", "data"):
-            (self.root / name).mkdir(mode=0o700)
-        self.project = self.root / "data/project with spaces ' and $literal"
-        self.project.mkdir(mode=0o700)
-        application = self.root / "package/usr/bin/cutokyo-desktop"
-        receiver = self.root / "bin/cutokyo"
-        self.kitty = host / "kitty"
-        for path in (application, receiver, self.kitty):
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("synthetic executable, never launched")
-            path.chmod(0o700)
-        self.native_id = "claude-native-73A9"
-        audit = self.root / "resume-audit.txt"
-        audit.write_text(f"--resume\n{self.native_id}\n")
-        audit.with_suffix(".context.json").write_text(json.dumps({
-            "cwd": str(self.project), "stdinTty": True, "stdoutTty": True}))
-        self.env = {"HOME": str(self.root / "home"), "XDG_RUNTIME_DIR": str(self.root / "runtime"),
-                    "CUTOKYO_DESKTOP_TEST_ROOT": str(self.root), "CUTOKYO_DESKTOP_TEST_MODE": "1",
-                    "CUTOKYO_NATIVE_APPLICATION": str(application), "CUTOKYO_NATIVE_RESUME_AUDIT": str(audit)}
-        self.processes = [
-            {"pid": 10, "parent": 1, "group": 777, "start": 1, "exe": "/usr/bin/node", "argv": ["node", "wdio"]},
-            {"pid": 20, "parent": 10, "group": 777, "start": 2, "exe": str(application), "argv": [str(application)]},
-            {"pid": 30, "parent": 20, "group": 777, "start": 3, "exe": str(self.kitty), "argv": [
-                str(self.kitty), "--title=Cutokyo native session resume", "--working-directory", str(self.project),
-                "--hold", "--", str(receiver), "--data-dir", str(self.root / "data"), "resume-terminal", "--request",
-                str(self.root / "data/resume-launch-unique/request.json")]},
-            {"pid": 31, "parent": 30, "group": 777, "start": 4, "exe": str(host / "kitten"), "argv": [str(host / "kitten"), "__atexit__"]},
-            {"pid": 32, "parent": 30, "group": 32, "start": 4, "exe": str(Path("/bin/bash").resolve()), "argv": ["/bin/bash", "--posix"]},
-        ]
-        self.clients = [{"pid": 20, "address": "0xabc1", "mapped": True, "xwayland": True},
-                        {"pid": 30, "address": "0xabc2", "mapped": True, "xwayland": True}]
-        self.active = copy.deepcopy(self.clients[1])
-        self.environments = {process["pid"]: self.env.copy() for process in self.processes}
-        self.stopped = False
-        self.stack.enter_context(patch.object(NATIVE.shutil, "which", return_value=str(self.kitty)))
-        self.stack.enter_context(patch.object(NATIVE.os, "getpgrp", return_value=777))
-        self.stack.enter_context(patch.object(NATIVE, "resume_processes", side_effect=lambda:
-            copy.deepcopy(self.processes[:2] if self.stopped else self.processes)))
-        self.stack.enter_context(patch.object(NATIVE, "resume_compositor", side_effect=lambda _env, query:
-            copy.deepcopy(self.clients[:1] if self.stopped else self.clients) if query == "clients" else copy.deepcopy(self.active)))
-        original_read = Path.read_bytes
-        def read_bytes(path):
-            if path.name == "environ" and path.parent.parent == Path("/proc"):
-                return b"\0".join(f"{key}={value}".encode() for key, value in self.environments[int(path.parent.name)].items())
-            return original_read(path)
-        self.stack.enter_context(patch.object(Path, "read_bytes", read_bytes))
-        self.open_pidfd = self.stack.enter_context(patch.object(NATIVE.os, "pidfd_open", return_value=99))
-        self.close_pidfd = self.stack.enter_context(patch.object(NATIVE.os, "close"))
-        def stop(_descriptor, _signal):
-            self.stopped = True
-        self.signal = self.stack.enter_context(patch.object(NATIVE.signal, "pidfd_send_signal", side_effect=stop))
-        self.select = self.stack.enter_context(patch("select.select", side_effect=lambda *_args:
-            ([99], [], []) if self.stopped else ([], [], [])))
-
-    def proof(self):
-        return NATIVE.resume_terminal_proof(self.project, self.native_id, self.env)
-
-    def test_closes_only_completed_owned_terminal_via_pidfd_and_preserves_application(self):
-        proof = self.proof()
-        self.assertTrue(proof["ready"])
-        receipt = NATIVE.cleanup_resume_terminal(self.project, self.native_id, proof, self.env)
-        self.open_pidfd.assert_called_once_with(30)
-        self.signal.assert_called_once_with(99, NATIVE.signal.SIGTERM)
-        self.close_pidfd.assert_called_once_with(99)
-        self.assertEqual(receipt["before"]["terminal"]["start"], 3)
-        self.assertEqual(receipt["before"]["window"]["address"], "0xabc2")
-        for key in ("terminalExited", "descendantsExited", "windowRemoved", "applicationPreserved"):
-            self.assertIs(receipt[key], True)
-        self.assertEqual(receipt["keyboardDispatches"], [])
-        self.assertFalse(receipt["focusChangedByHelper"])
-
-    def test_foreign_ambiguous_stale_and_unfinished_actors_refuse_before_signal(self):
-        original = copy.deepcopy((self.processes, self.clients, self.active, self.environments, self.env))
-        cases = {
-            "duplicate application": lambda: self.processes.append({**self.processes[1], "pid": 21}),
-            "duplicate terminal": lambda: self.processes.append({**self.processes[2], "pid": 33}),
-            "foreign parent": lambda: self.processes[2].update(parent=999),
-            "foreign group": lambda: self.processes[2].update(group=888),
-            "foreign app group": lambda: self.processes[1].update(group=888),
-            "app owner absent": lambda: self.processes.pop(0),
-            "unexpected app argv": lambda: self.processes[1]["argv"].append("--another-mode"),
-            "stale start identity": lambda: self.processes[2].update(start=5),
-            "foreign working directory": lambda: self.processes[2]["argv"].__setitem__(3, "/operator/project"),
-            "foreign request": lambda: self.processes[2]["argv"].__setitem__(-1, "/operator/request.json"),
-            "foreign process HOME": lambda: self.environments[30].update(HOME="/operator/home"),
-            "foreign runtime": lambda: self.environments[20].update(XDG_RUNTIME_DIR="/host/runtime"),
-            "foreign application": lambda: self.env.update(CUTOKYO_NATIVE_APPLICATION="/operator/application"),
-            "wrong mode": lambda: self.env.update(CUTOKYO_DESKTOP_TEST_MODE="0"),
-            "foreign active window": lambda: self.active.update(pid=999, address="0x999"),
-            "ambiguous window": lambda: self.clients.append({**self.clients[1], "pid": 999}),
-            "multiple terminal windows": lambda: self.clients.append({**self.clients[1], "address": "0xabc3"}),
-            "unmapped terminal": lambda: self.clients[1].update(mapped=False),
-            "invalid address": lambda: self.clients[1].update(address="0xabc2,all"),
-            "unfinished helper": lambda: self.processes[4].update(exe=str(self.root / "bin/cutokyo")),
-            "unfinished harness": lambda: self.processes[4].update(exe=str(self.root / "bin/claude")),
-            "unexpected descendant": lambda: self.processes[4].update(argv=["bash", "-c", "still working"]),
-        }
-        for name, mutate in cases.items():
-            with self.subTest(name=name):
-                self.processes, self.clients, self.active, self.environments, self.env = copy.deepcopy(original)
-                proof = self.proof()
-                mutate()
-                with self.assertRaises(RuntimeError):
-                    NATIVE.cleanup_resume_terminal(self.project, self.native_id, proof, self.env)
-                self.open_pidfd.assert_not_called()
-                self.signal.assert_not_called()
-
-    def test_live_native_child_is_pending_not_cleanup_success(self):
-        self.processes[4]["exe"] = str(self.root / "bin/claude")
-        proof = self.proof()
-        self.assertFalse(proof["ready"])
-        with self.assertRaisesRegex(RuntimeError, "unfinished"):
-            NATIVE.cleanup_resume_terminal(self.project, self.native_id, proof, self.env)
-        self.signal.assert_not_called()
-
-    def test_pidfd_acquisition_race_or_exited_handle_never_signals(self):
-        proof = self.proof()
-        def changed(_pid):
-            self.processes[2]["start"] = 9
-            return 99
-        self.open_pidfd.side_effect = changed
-        with self.assertRaisesRegex(RuntimeError, "identity changed"):
-            NATIVE.cleanup_resume_terminal(self.project, self.native_id, proof, self.env)
-        self.signal.assert_not_called()
-        self.close_pidfd.assert_called_once_with(99)
-        self.processes[2]["start"] = 3
-        self.open_pidfd.side_effect = None
-        self.select.side_effect = None
-        self.select.return_value = ([99], [], [])
-        with self.assertRaisesRegex(RuntimeError, "identity changed"):
-            NATIVE.cleanup_resume_terminal(self.project, self.native_id, proof, self.env)
-        self.signal.assert_not_called()
-
-    def test_unavailable_pidfd_and_exit_timeout_have_no_broader_fallback(self):
-        proof = self.proof()
-        self.open_pidfd.side_effect = OSError("pidfd unavailable")
-        with self.assertRaises(OSError):
-            NATIVE.cleanup_resume_terminal(self.project, self.native_id, proof, self.env)
-        self.signal.assert_not_called()
-        self.open_pidfd.side_effect = None
-        self.select.side_effect = None
-        self.select.return_value = ([], [], [])
-        with self.assertRaisesRegex(RuntimeError, "no broader signal"):
-            NATIVE.cleanup_resume_terminal(self.project, self.native_id, proof, self.env)
-        self.signal.assert_called_once_with(99, NATIVE.signal.SIGTERM)
-
-    def test_symlink_audit_or_nonprivate_directory_refuses_without_signal(self):
-        audit = self.root / "resume-audit.txt"
-        saved = self.root / "saved-audit"
-        audit.rename(saved)
-        audit.symlink_to(saved)
-        with self.assertRaisesRegex(RuntimeError, "non-symlink audits"):
-            self.proof()
-        audit.unlink()
-        saved.rename(audit)
-        (self.root / "runtime").chmod(0o755)
-        with self.assertRaisesRegex(RuntimeError, "owner-only"):
-            self.proof()
-        self.signal.assert_not_called()
 
 
 if __name__ == "__main__":

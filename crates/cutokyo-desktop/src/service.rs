@@ -393,6 +393,8 @@ pub(crate) struct DesktopService {
     spool_drain: Mutex<()>,
     /// Why Cutokyo search could not be registered in some agent, if it could not.
     search_mcp_notice: Mutex<Option<String>>,
+    /// Which agents still call a `cutokyo` that an update moved, if any.
+    capture_notice: Mutex<Option<String>>,
     #[cfg(any(test, feature = "native-e2e"))]
     inventory_test_roots: Mutex<Option<cutokyo_core::app::InventoryRoots>>,
 }
@@ -431,7 +433,7 @@ impl HistoryImportProgress {
         // A refresh starts on every window focus; only unread sources are news.
         if !report.complete && sources > 0 {
             parts.push(format!(
-                "Importing past sessions from Claude Code, Codex and OpenCode: {} of {sources} sources read so far.",
+                "Importing past sessions from your agents: {} of {sources} sources read so far.",
                 sources.saturating_sub(pending)
             ));
         }
@@ -510,6 +512,7 @@ impl DesktopService {
             history_import: Mutex::new(HistoryImportProgress::default()),
             spool_drain: Mutex::new(()),
             search_mcp_notice: Mutex::new(None),
+            capture_notice: Mutex::new(None),
             core: Mutex::new(core),
             mutable: Mutex::new(MutableState {
                 persisted,
@@ -692,11 +695,17 @@ impl DesktopService {
             .lock()
             .ok()
             .and_then(|notice| notice.clone());
+        let capture_notice = self
+            .capture_notice
+            .lock()
+            .ok()
+            .and_then(|notice| notice.clone());
         let mut notices = Vec::new();
         for notice in [
             state.desktop_state_notice.as_deref(),
             self.core_startup_notice.as_deref(),
             search_notice.as_deref(),
+            capture_notice.as_deref(),
             core.unavailable_message(),
             import_notice.as_deref(),
         ]
@@ -730,11 +739,12 @@ impl DesktopService {
             Harness::Antigravity,
         ]
         .map(|harness| {
-            self.capture_setup_spec(harness).is_ok_and(|spec| {
-                self.application
-                    .capture_setup_verified(&spec)
-                    .unwrap_or(false)
-            })
+            self.capture_setup_spec(harness, cutokyo_core::app::CaptureSetupOperation::Install)
+                .is_ok_and(|spec| {
+                    self.application
+                        .capture_setup_verified(&spec)
+                        .unwrap_or(false)
+                })
         });
         let mut state = self.mutable()?;
         self.refresh_desktop_state(&mut state)?;
@@ -771,23 +781,23 @@ impl DesktopService {
     fn capture_setup_spec(
         &self,
         harness: Harness,
+        operation: cutokyo_core::app::CaptureSetupOperation,
     ) -> Result<cutokyo_core::app::CaptureSetupSpec, String> {
+        let receiver = self
+            .application
+            .native_hook_receiver(stable_cli(&self.root))
+            .map_err(contract_error)?;
+        let (native_executable, version) = self
+            .application
+            .capture_harness(harness, operation, &receiver)
+            .map_err(contract_error)?;
         Ok(cutokyo_core::app::CaptureSetupSpec {
             roots: self.inventory_roots()?,
             paths: self.paths.clone(),
             harness,
-            receiver: self
-                .application
-                .native_hook_receiver(stable_cli(&self.root))
-                .map_err(contract_error)?,
-            native_executable: self
-                .application
-                .capture_harness_executable(harness)
-                .map_err(contract_error)?,
-            version: self
-                .application
-                .capture_harness_version(harness)
-                .map_err(contract_error)?,
+            receiver,
+            native_executable,
+            version,
         })
     }
 
@@ -796,7 +806,7 @@ impl DesktopService {
         harness: Harness,
         operation: cutokyo_core::app::CaptureSetupOperation,
     ) -> Result<Value, String> {
-        self.retain_capture_plan(self.capture_setup_spec(harness)?, operation)
+        self.retain_capture_plan(self.capture_setup_spec(harness, operation)?, operation)
     }
 
     fn retain_capture_plan(
@@ -836,9 +846,9 @@ impl DesktopService {
             self.reconcile_search_mcp();
         }
         let message = if receipt.verified {
-            "Native capture configuration installed and verified. Restart the harness; live event and transcript coverage remain unknown until evidence arrives."
+            "Capture is installed. Restart any agent that is already open."
         } else {
-            "Recorded cleanup or recovery completed. Native capture is not installed; preview install if you want to enable it."
+            "Capture is removed. Choose Install to turn it back on."
         };
         let mut value = serde_json::to_value(&receipt)
             .map_err(|_| "Capture receipt could not be encoded".to_owned())?;
@@ -877,7 +887,10 @@ impl DesktopService {
                 for harness in &selected {
                     let verified = self
                         .application
-                        .capture_setup_verified(&self.capture_setup_spec(*harness)?)
+                        .capture_setup_verified(&self.capture_setup_spec(
+                            *harness,
+                            cutokyo_core::app::CaptureSetupOperation::Install,
+                        )?)
                         .map_err(contract_error)?;
                     if !verified {
                         return Err(format!(
@@ -897,10 +910,10 @@ impl DesktopService {
         Ok(action_receipt(
             match request.mode {
                 OnboardingMode::Browse => {
-                    "Browse-only mode saved. No capture integration was installed or changed. You can return to setup later."
+                    "Nothing was installed. You can turn on capture later in Settings."
                 }
                 OnboardingMode::Install => {
-                    "Verified capture selections saved. Live capture coverage will update only when native evidence is observed."
+                    "Setup is done. New sessions appear here as you use your agents."
                 }
             },
             "success",
@@ -947,7 +960,7 @@ impl DesktopService {
             "quotas": [],
             "contextBreakdown": Value::Null,
             "conflicts": conflicts,
-            "captureLive": false,
+            "totalSessions": page.total,
         }))
     }
 
@@ -1033,8 +1046,7 @@ impl DesktopService {
         let receipt = self.resume_executor.resume(&plan, &self.paths)?;
         if !receipt.harness_started {
             return Err(
-                "The terminal did not acknowledge an interactive harness; resume is unconfirmed."
-                    .to_owned(),
+                "The agent did not start. Check the terminal window for an error.".to_owned(),
             );
         }
         // Startup was acknowledged; the warning describes activation uncertainty,
@@ -1043,9 +1055,8 @@ impl DesktopService {
             "ok": true,
             "status": "warning",
             "message": format!(
-                "{} started in a visible terminal with exact native ID {}. Check that terminal for session activation or login errors; Cutokyo cannot verify native session activation.",
-                harness_name(result.harness),
-                plan.native_resume_id
+                "{} opened in a new terminal window.",
+                harness_name(result.harness)
             ),
         }))
     }
@@ -1545,7 +1556,7 @@ impl DesktopService {
                 json!({
                     "name": dimension.dimension.replace('_', " "),
                     "state": health_status(dimension.status),
-                    "detail": dimension.detail.as_deref().unwrap_or("No bounded detail is available."),
+                    "detail": crate::health_binding::dimension_detail(dimension),
                 })
             })
             .collect::<Vec<_>>();
@@ -1603,6 +1614,39 @@ impl DesktopService {
         return self.inventory_test_roots.lock().ok()?.clone();
         #[cfg(not(any(test, feature = "native-e2e")))]
         cutokyo_core::app::InventoryRoots::discover(Vec::new()).ok()
+    }
+
+    /// Points capture that is already installed at this app's `cutokyo` after an
+    /// update moved it. Returns whether a page should show something new.
+    pub(crate) fn refresh_moved_capture(&self) -> bool {
+        let mut changed = false;
+        let mut failures = Vec::new();
+        for harness in [
+            Harness::ClaudeCode,
+            Harness::Codex,
+            Harness::OpenCode,
+            Harness::Antigravity,
+        ] {
+            // An agent that is not installed here has nothing to capture.
+            let Ok(spec) =
+                self.capture_setup_spec(harness, cutokyo_core::app::CaptureSetupOperation::Install)
+            else {
+                continue;
+            };
+            match self.application.refresh_moved_capture(spec) {
+                Ok(refreshed) => changed |= refreshed,
+                Err(error) => failures.push(format!(
+                    "{} capture could not be updated and may have stopped. Open Manage capture to repair it. {}",
+                    harness_name(harness),
+                    error.message
+                )),
+            }
+        }
+        changed |= !failures.is_empty();
+        if let Ok(mut notice) = self.capture_notice.lock() {
+            *notice = (!failures.is_empty()).then(|| failures.join("\n"));
+        }
+        changed
     }
 
     /// Keeps Cutokyo search registered in every detected agent while Agent search
@@ -1981,7 +2025,7 @@ impl DesktopService {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
-            antigravity: home.join(".gemini/config"),
+            antigravity: home.join(".gemini").join("config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -2653,7 +2697,7 @@ mod tests {
         assert_eq!(receipt["status"], "warning");
         assert_eq!(
             receipt["message"],
-            "Claude Code started in a visible terminal with exact native ID claude-native-73A9. Check that terminal for session activation or login errors; Cutokyo cannot verify native session activation."
+            "Claude Code opened in a new terminal window."
         );
         let calls = executor
             .calls
@@ -2695,8 +2739,7 @@ mod tests {
 
     #[test]
     fn native_resume_never_returns_success_without_startup_acknowledgement() -> Result<(), String> {
-        let unconfirmed =
-            "The terminal did not acknowledge an interactive harness; resume is unconfirmed.";
+        let unconfirmed = "The agent did not start. Check the terminal window for an error.";
         let cases = [
             (
                 Some("The native harness is unavailable.".to_owned()),
@@ -2885,7 +2928,7 @@ mod tests {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
-            antigravity: home.join(".gemini/config"),
+            antigravity: home.join(".gemini").join("config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -3361,7 +3404,7 @@ mod tests {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
-            antigravity: home.join(".gemini/config"),
+            antigravity: home.join(".gemini").join("config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
@@ -3423,7 +3466,7 @@ mod tests {
             claude: home.join(".claude"),
             codex: home.join(".codex"),
             opencode: home.join(".config/opencode"),
-            antigravity: home.join(".gemini/config"),
+            antigravity: home.join(".gemini").join("config"),
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),

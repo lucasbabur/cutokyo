@@ -48,6 +48,142 @@ fn spec(root: &Path, harness: Harness) -> std::result::Result<CaptureSetupSpec, 
     })
 }
 
+/// Version 0.1.1 registered the `AppImage`'s temporary mount, which is gone after it closes.
+#[test]
+fn installed_capture_follows_a_moved_receiver() -> TestResult {
+    let app = Application::new();
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
+        let root = tempfile::tempdir()?;
+        let old = spec(root.path(), harness)?;
+        let new = CaptureSetupSpec {
+            receiver: root.path().join("bin/cutokyo"),
+            version: "99.0.0".into(),
+            ..old.clone()
+        };
+        fs::create_dir_all(root.path().join("bin"))?;
+        fs::copy(&old.receiver, &new.receiver)?;
+        let target = match harness {
+            Harness::ClaudeCode => old.roots.claude.join("settings.json"),
+            Harness::Codex => old.roots.codex.join("hooks.json"),
+            Harness::OpenCode => old.roots.opencode.join("plugins/cutokyo.ts"),
+            Harness::Antigravity => old.roots.antigravity.join("hooks.json"),
+        };
+        assert!(!app.refresh_moved_capture(new.clone())?);
+        assert!(!target.exists(), "{harness:?} capture was never installed");
+
+        let plan = app.preview_capture_setup(old.clone(), CaptureSetupOperation::Install)?;
+        app.execute_capture_setup(&plan)?;
+        assert!(!app.refresh_moved_capture(old.clone())?);
+        fs::remove_file(&old.receiver)?;
+        assert!(!app.capture_setup_verified(&new)?, "{harness:?}");
+        assert!(app.refresh_moved_capture(new.clone())?, "{harness:?}");
+        assert!(app.capture_setup_verified(&new)?, "{harness:?}");
+        assert!(!app.refresh_moved_capture(new.clone())?);
+        let installed = fs::read_to_string(&target)?;
+        assert!(!installed.contains("cutokyo receiver"), "{harness:?}");
+
+        let plan = app.preview_capture_setup(new, CaptureSetupOperation::Uninstall)?;
+        app.execute_capture_setup(&plan)?;
+        assert!(
+            !fs::read_to_string(&target).is_ok_and(|text| text.contains("native-hook")),
+            "{harness:?}"
+        );
+    }
+    Ok(())
+}
+
+/// People and other tools edit these files; repair must bring capture back.
+#[test]
+fn repair_reinstalls_entries_that_were_edited_or_deleted() -> TestResult {
+    let app = Application::new();
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
+        for deleted in [false, true] {
+            let root = tempfile::tempdir()?;
+            let spec = spec(root.path(), harness)?;
+            let target = match harness {
+                Harness::ClaudeCode => spec.roots.claude.join("settings.json"),
+                Harness::Codex => spec.roots.codex.join("hooks.json"),
+                Harness::OpenCode => spec.roots.opencode.join("plugins/cutokyo.ts"),
+                Harness::Antigravity => spec.roots.antigravity.join("hooks.json"),
+            };
+            let install =
+                app.preview_capture_setup(spec.clone(), CaptureSetupOperation::Install)?;
+            app.execute_capture_setup(&install)?;
+            let text = fs::read_to_string(&target)?;
+            if harness == Harness::OpenCode {
+                if deleted {
+                    fs::remove_file(&target)?;
+                } else {
+                    fs::write(&target, format!("{text}\n// edited\n"))?;
+                }
+            } else {
+                let mut value: serde_json::Value = serde_json::from_str(&text)?;
+                let hooks = if harness == Harness::Antigravity {
+                    &mut value["cutokyo"]
+                } else {
+                    &mut value["hooks"]
+                };
+                let hooks = hooks.as_object_mut().ok_or("hooks")?;
+                let event = hooks.keys().next().ok_or("event")?.clone();
+                if deleted {
+                    hooks.remove(&event);
+                } else {
+                    let edited = hooks[&event].to_string().replace("native-hook", "broken");
+                    hooks.insert(event, serde_json::from_str(&edited)?);
+                }
+                fs::write(&target, serde_json::to_string_pretty(&value)?)?;
+            }
+            assert!(!app.capture_setup_verified(&spec).unwrap_or(false));
+            let label = format!("{harness:?} deleted={deleted}");
+            let repair = app
+                .preview_capture_setup(spec.clone(), CaptureSetupOperation::Recover)
+                .map_err(|error| format!("{label}: {error:?}"))?;
+            let receipt = app
+                .execute_capture_setup(&repair)
+                .map_err(|error| format!("{label}: {error:?}"))?;
+            assert!(receipt.verified && receipt.changed, "{label}");
+            let again = app.preview_capture_setup(spec.clone(), CaptureSetupOperation::Recover)?;
+            assert!(!app.execute_capture_setup(&again)?.changed, "{label}");
+        }
+    }
+    Ok(())
+}
+
+/// Someone removes the agent first and Cutokyo second.
+#[test]
+fn removal_does_not_need_the_harness() -> TestResult {
+    let app = Application::new();
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
+        let root = tempfile::tempdir()?;
+        let installed = spec(root.path(), harness)?;
+        let plan = app.preview_capture_setup(installed.clone(), CaptureSetupOperation::Install)?;
+        app.execute_capture_setup(&plan)?;
+        let gone = CaptureSetupSpec {
+            native_executable: installed.receiver.clone(),
+            version: "unknown".into(),
+            ..installed
+        };
+        let plan = app.preview_capture_setup(gone, CaptureSetupOperation::Uninstall)?;
+        assert!(app.execute_capture_setup(&plan)?.changed, "{harness:?}");
+    }
+    Ok(())
+}
+
 /// Harnesses update themselves between any two setup calls.
 #[test]
 fn capture_setup_survives_a_harness_update() -> TestResult {

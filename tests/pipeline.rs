@@ -709,7 +709,10 @@ fn retention_deletion_is_previewed_confirmed_and_transactional()
     assert!(plan.raw_observations > 0);
     assert!(plan.messages > 0);
     assert_eq!(plan.summaries, 1);
-    assert!(plan.disclosure.contains("not physical secure erasure"));
+    assert!(
+        plan.disclosure
+            .contains("Copies can remain in your backups")
+    );
     let receipt = core.apply_retention(&plan)?;
     assert_eq!(receipt.sessions, 1);
     assert_eq!(receipt.raw_observations, 1);
@@ -736,7 +739,7 @@ fn retention_deletion_is_previewed_confirmed_and_transactional()
     let all = core.delete_all(DELETE_ALL_CONFIRMATION)?;
     assert_eq!(all.sessions, 2);
     assert!(core.search(&SearchQuery::default())?.is_empty());
-    assert!(all.disclosure.contains("existing backups"));
+    assert!(all.disclosure.contains("backups"));
     Ok(())
 }
 

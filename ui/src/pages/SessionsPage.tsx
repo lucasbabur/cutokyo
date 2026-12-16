@@ -340,7 +340,7 @@ function SessionResults({
         !filtersActive && data.total === 0 ? (
           <EmptyState
             title="No sessions yet"
-            description="Sessions from Claude Code, Codex, and OpenCode appear here."
+            description="Sessions from Claude Code, Codex, OpenCode, and Antigravity appear here."
             action={
               <a
                 className="button button--primary button--regular"
@@ -611,9 +611,7 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
         sessionId,
         deletion.previewToken,
       );
-      announce(
-        `Deleted ${result.sessions} session and ${result.ftsRows} search rows.`,
-      );
+      announce("Session deleted.");
       setDeletion(null);
       navigate("/sessions");
     } catch (reason) {
@@ -684,7 +682,7 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
               {session.timeline.map((entry) => (
                 <li key={entry.id}>
                   <div
-                    className={`timeline__mark timeline__mark--${entry.kind}`}
+                    className={`timeline__mark timeline__mark--${entry.state === "failed" ? "failed" : entry.kind}`}
                     aria-hidden="true"
                   />
                   <article>

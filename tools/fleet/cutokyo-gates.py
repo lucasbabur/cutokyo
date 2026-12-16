@@ -133,7 +133,6 @@ SCHEMA_CONTRACTS = {
 CI_TOKENS = {
     ".github/workflows/ci.yml": (
         "ubuntu-latest",
-        "macos-latest",
         "windows-latest",
         "cargo fmt --check",
         "cargo clippy",

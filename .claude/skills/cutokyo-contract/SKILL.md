@@ -6,7 +6,7 @@ description: Cutokyo's architectural, capture, storage, versioning, and extensio
 # Cutokyo contract
 
 Cutokyo is a local-first session observability and control surface for Claude Code,
-Codex, and OpenCode. It preserves searchable history, can resume native sessions,
+Codex, OpenCode, and Antigravity. It preserves searchable history, can resume native sessions,
 shows usage and installed agent infrastructure, and exposes optional local agent
 search. It is not a cloud account system, a replacement harness, or an invisible
 MITM.

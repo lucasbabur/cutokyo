@@ -68,7 +68,7 @@ impl InventoryRoots {
             claude: selected("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude")),
             codex: selected("CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
             opencode: selected("OPENCODE_CONFIG_DIR").unwrap_or_else(|| config.join("opencode")),
-            antigravity: home.join(".gemini/config"),
+            antigravity: home.join(".gemini").join("config"),
             opencode_config: selected("OPENCODE_CONFIG"),
             opencode_global: std::env::var_os("OPENCODE_CONFIG_DIR")
                 .map(|_| config.join("opencode")),
@@ -163,7 +163,7 @@ pub struct InventoryDocument {
     pub removable: bool,
     /// Honest read-only explanation, if applicable.
     pub unavailable_reason: Option<String>,
-    /// Explicit safe/unsupported destinations for all three harnesses.
+    /// Explicit safe/unsupported destinations for every harness.
     pub install_targets: Vec<InventoryInstallTarget>,
     /// Scope, sharing, link and bundle disclosures kept out of the row description.
     pub notes: Vec<String>,
@@ -1300,7 +1300,7 @@ fn preserves_by_move(e: &Entry, s: &Snapshot) -> bool {
         && matches!(e.source, Source::Bundle)
         && (!s.left_out.links.is_empty() || !s.left_out.ignored.is_empty())
 }
-fn harness_label(h: Harness) -> &'static str {
+pub(crate) fn harness_label(h: Harness) -> &'static str {
     match h {
         Harness::ClaudeCode => "Claude Code",
         Harness::Codex => "Codex",
@@ -1407,25 +1407,30 @@ pub(crate) fn document(roots: &InventoryRoots, id: &str) -> InventoryResult<Inve
         .or_else(|| linked_edit_refusal(roots, &e));
     let remove_reason = owned_reason;
     let known = discover_entries(roots)?.0;
-    let install_targets = [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode]
-        .into_iter()
-        .map(|h| {
-            let (path, _, _) = destination(roots, &e, h);
-            let result = install_plan(roots, &known, &e, &s, h);
-            let (dropped_fields, conversions) = result
-                .as_ref()
-                .map(|plan| (plan.dropped.clone(), plan.notes.clone()))
-                .unwrap_or_default();
-            InventoryInstallTarget {
-                harness: h,
-                available: result.is_ok(),
-                reason: result.err(),
-                destination: path.display().to_string(),
-                dropped_fields,
-                conversions,
-            }
-        })
-        .collect();
+    let install_targets = [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ]
+    .into_iter()
+    .map(|h| {
+        let (path, _, _) = destination(roots, &e, h);
+        let result = install_plan(roots, &known, &e, &s, h);
+        let (dropped_fields, conversions) = result
+            .as_ref()
+            .map(|plan| (plan.dropped.clone(), plan.notes.clone()))
+            .unwrap_or_default();
+        InventoryInstallTarget {
+            harness: h,
+            available: result.is_ok(),
+            reason: result.err(),
+            destination: path.display().to_string(),
+            dropped_fields,
+            conversions,
+        }
+    })
+    .collect();
     let notes = document_notes(roots, &e, &s);
     Ok(InventoryDocument {
         item_id: id.into(),
@@ -1868,7 +1873,7 @@ pub(crate) fn save(
     atomic_write(&path, &bytes, Some(&s.bytes))?;
     sync_directory(&recovery_dir)?;
     Ok(receipt(
-        "Saved native source. A private recovery copy was retained.",
+        "Saved. Cutokyo kept a backup of the previous version.",
     ))
 }
 /// Turns one MCP server on or off without removing its configuration.
@@ -2193,9 +2198,10 @@ pub(crate) fn remove(
         }
     }
     sync_directory(&dir)?;
-    Ok(receipt(
-        "Removed native entry. A private recovery copy was retained.",
-    ))
+    Ok(receipt(&format!(
+        "Removed {}. Cutokyo kept a backup copy.",
+        e.item.name
+    )))
 }
 /// Deletes a bundle already moved out of the native namespace, including read-only
 /// directories; its files were copied into recovery storage beforehand.
@@ -2479,8 +2485,7 @@ fn install_checked(
     } else {
         atomic_write(&plan.path, &plan.bytes, plan.previous.as_deref())?;
     }
-    let mut message =
-        "Installed native entry with supporting assets. Recovery copies retained.".to_owned();
+    let mut message = format!("Installed {} in {}.", e.item.name, harness_label(h));
     if !plan.dropped.is_empty() {
         let _ = write!(message, " Not carried over: {}.", plan.dropped.join("; "));
     }

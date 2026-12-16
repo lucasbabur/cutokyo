@@ -201,6 +201,9 @@ struct SetupState {
     plugin_mode: Option<u32>,
     previous_plugin_api: Option<OpenCodePluginApi>,
     previous_plugin_digest: Option<String>,
+    /// Additive: the receiver of the plugin being replaced.
+    #[serde(default)]
+    previous_receiver: Option<String>,
 }
 
 /// Filesystem setup service with explicit roots, suitable for disposable HOME/XDG
@@ -295,6 +298,52 @@ impl OpenCodeSetup {
         Ok(state.plugin_api == self.plugin_api
             && state.spool_root == self.spool_root
             && state.receiver == self.receiver)
+    }
+
+    /// Whether the installed plugin calls another `cutokyo` than this one, as it does
+    /// after an update moved it.
+    ///
+    /// # Errors
+    /// Refuses corrupt state and unsafe targets.
+    pub fn receiver_moved(&self) -> Result<bool> {
+        Ok(self
+            .read_state()?
+            .is_some_and(|state| state.phase == SetupPhase::Applied && !self.publishes(&state)))
+    }
+
+    /// Whether setup finished here and was not removed since, whatever the plugin
+    /// file looks like now.
+    ///
+    /// # Errors
+    ///
+    /// Refuses corrupt state and state for other paths.
+    pub fn installed(&self) -> Result<bool> {
+        Ok(self
+            .read_state()?
+            .is_some_and(|state| state.phase == SetupPhase::Applied))
+    }
+
+    /// Whether `state` records the plugin this setup would install.
+    fn publishes(&self, state: &SetupState) -> bool {
+        state.plugin_api == self.plugin_api && state.receiver == self.receiver
+    }
+
+    /// Installs again after the plugin file was edited or deleted. An edited file is
+    /// kept beside the setup state first.
+    ///
+    /// # Errors
+    ///
+    /// Refuses symlinks, non-regular targets and interrupted states.
+    pub fn reinstall(&self) -> Result<SetupReport> {
+        self.validate_capture_paths()?;
+        if snapshot_target(&self.plugin_path())?.is_present() {
+            create_private_directory(&self.state_root)?;
+            fs::copy(self.plugin_path(), self.state_root.join("edited-plugin.ts"))
+                .and_then(|_| fs::remove_file(self.plugin_path()))
+                .map_err(|error| io_error("set the edited OpenCode plugin aside", &error))?;
+        }
+        self.run(SetupMode::Uninstall, SetupFault::None)?;
+        self.run(SetupMode::Apply, SetupFault::None)
     }
 
     /// Computes a snapshot-checked plan without mutation.
@@ -427,7 +476,7 @@ impl OpenCodeSetup {
                 }
                 Some(state) if state.phase == SetupPhase::Applied => {
                     verify_state_managed_plugin(plugin, state)?;
-                    if state.plugin_api == self.plugin_api {
+                    if self.publishes(state) {
                         Ok(vec![SetupAction::NoOp])
                     } else {
                         Ok(vec![
@@ -511,27 +560,32 @@ impl OpenCodeSetup {
         }
         let existing = snapshot_target(&self.plugin_path())?;
         let current_state = self.read_state()?;
-        let (previous_plugin_api, previous_plugin_digest) = match current_state.as_ref() {
-            Some(state) if state.phase == SetupPhase::Applied => {
-                verify_state_managed_plugin(&existing, state)?;
-                if state.plugin_api == self.plugin_api {
-                    return Err(ContractError::new(
-                        ErrorCode::Internal,
-                        "OpenCode setup apply plan requested a redundant managed publication",
-                    ));
+        let (previous_plugin_api, previous_plugin_digest, previous_receiver) =
+            match current_state.as_ref() {
+                Some(state) if state.phase == SetupPhase::Applied => {
+                    verify_state_managed_plugin(&existing, state)?;
+                    if self.publishes(state) {
+                        return Err(ContractError::new(
+                            ErrorCode::Internal,
+                            "OpenCode setup apply plan requested a redundant managed publication",
+                        ));
+                    }
+                    (
+                        Some(state.plugin_api),
+                        Some(state.plugin_digest.clone()),
+                        state.receiver.clone(),
+                    )
                 }
-                (Some(state.plugin_api), Some(state.plugin_digest.clone()))
-            }
-            Some(state) if state.phase == SetupPhase::Restored => {
-                ensure_installable_collision(&existing, &self.plugin_source())?;
-                (None, None)
-            }
-            None => {
-                ensure_installable_collision(&existing, &self.plugin_source())?;
-                (None, None)
-            }
-            Some(_) => return Err(recovery_required()),
-        };
+                Some(state) if state.phase == SetupPhase::Restored => {
+                    ensure_installable_collision(&existing, &self.plugin_source())?;
+                    (None, None, None)
+                }
+                None => {
+                    ensure_installable_collision(&existing, &self.plugin_source())?;
+                    (None, None, None)
+                }
+                Some(_) => return Err(recovery_required()),
+            };
         let state = SetupState {
             format_version: 1,
             phase: SetupPhase::Installing,
@@ -543,6 +597,7 @@ impl OpenCodeSetup {
             plugin_mode: existing.mode(),
             previous_plugin_api,
             previous_plugin_digest,
+            previous_receiver,
         };
         self.write_state(&state)?;
         if fault == SetupFault::AfterIntent {
@@ -572,6 +627,7 @@ impl OpenCodeSetup {
             phase: SetupPhase::Applied,
             previous_plugin_api: None,
             previous_plugin_digest: None,
+            previous_receiver: None,
             ..state
         };
         self.write_state(&applied)?;
@@ -690,10 +746,12 @@ impl OpenCodeSetup {
                     "OpenCode migration recovery lost its previous plugin digest",
                 )
             })?;
+            state.receiver = state.previous_receiver.clone();
         }
         state.phase = SetupPhase::Applied;
         state.previous_plugin_api = None;
         state.previous_plugin_digest = None;
+        state.previous_receiver = None;
         self.write_state(&state)?;
         Ok(SetupReport {
             mode: SetupMode::Recover,
@@ -775,18 +833,16 @@ impl OpenCodeSetup {
             (None, None) => {}
             (Some(api), Some(digest))
                 if state.phase == SetupPhase::Installing
-                    && api != state.plugin_api
+                    && (api, &state.previous_receiver) != (state.plugin_api, &state.receiver)
                     && digest
                         == plugin_digest(&configured_plugin_source(
                             api,
                             state.spool_root.as_deref(),
-                            state.receiver.as_deref(),
+                            state.previous_receiver.as_deref(),
                         )) => {}
             _ => return Err(corrupt_state("inconsistent lifecycle migration intent")),
         }
-        if (state.spool_root != self.spool_root || state.receiver != self.receiver)
-            && state.phase != SetupPhase::Restored
-        {
+        if state.spool_root != self.spool_root && state.phase != SetupPhase::Restored {
             return Err(ContractError::new(
                 ErrorCode::Unhealthy,
                 "OpenCode capture destination changed. Use the original data directory to recover or uninstall before changing it.",
@@ -1050,7 +1106,11 @@ fn verify_installing_plugin(
     ) && verify_managed_snapshot(
         plugin,
         digest,
-        &configured_plugin_source(api, state.spool_root.as_deref(), state.receiver.as_deref()),
+        &configured_plugin_source(
+            api,
+            state.spool_root.as_deref(),
+            state.previous_receiver.as_deref(),
+        ),
     )
     .is_ok()
     {
@@ -1240,6 +1300,38 @@ mod tests {
             root.path().join("spool"),
             root.path().join("cutokyo"),
         )
+    }
+
+    /// An update moves `cutokyo`; the plugin follows it, even when interrupted.
+    #[test]
+    fn plugin_follows_a_moved_receiver() -> Result<(), Box<dyn std::error::Error>> {
+        for (fault, installs) in [
+            (SetupFault::None, true),
+            (SetupFault::AfterIntent, false),
+            (SetupFault::AfterPluginWrite, true),
+        ] {
+            let root = TempDir::new()?;
+            let moved = OpenCodeSetup::new(
+                root.path().join("config/opencode"),
+                root.path().join("state/cutokyo"),
+                root.path().join("spool"),
+                root.path().join("moved/cutokyo"),
+            );
+            setup(&root).run(SetupMode::Apply, SetupFault::None)?;
+            assert!(moved.receiver_moved()?);
+            assert!(!moved.verify()?);
+            let applied = moved.run(SetupMode::Apply, fault);
+            if fault != SetupFault::None {
+                assert!(applied.is_err());
+                moved.run(SetupMode::Recover, SetupFault::None)?;
+            }
+            assert_eq!(moved.verify()?, installs);
+            moved.run(SetupMode::Apply, SetupFault::None)?;
+            assert!(moved.verify()? && !moved.receiver_moved()?);
+            setup(&root).run(SetupMode::Uninstall, SetupFault::None)?;
+            assert!(!moved.plugin_path().exists());
+        }
+        Ok(())
     }
 
     #[test]

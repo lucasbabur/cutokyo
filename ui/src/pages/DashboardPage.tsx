@@ -113,14 +113,11 @@ function DashboardContent({
           <section className="stat-grid" aria-label="Totals">
             <article className="stat-card">
               <div className="stat-card__topline">
-                <span>Sessions in view</span>
-                {data.captureLive ? (
-                  <span className="live-indicator">
-                    <span aria-hidden="true" /> Live capture
-                  </span>
-                ) : (
-                  <span className="quiet-indicator">Capture idle</span>
-                )}
+                <span>
+                  {data.totalSessions > data.sessions.length
+                    ? `Latest of ${data.totalSessions.toLocaleString("en-US")} sessions`
+                    : "Sessions"}
+                </span>
               </div>
               <strong className="stat-card__value">{usage.sessions}</strong>
             </article>
@@ -145,7 +142,7 @@ function DashboardContent({
               aria-labelledby={`${costId}-title ${costId}-value`}
             >
               <div className="stat-card__topline">
-                <span id={`${costId}-title`}>Cost in view (USD)</span>
+                <span id={`${costId}-title`}>Estimated cost (USD)</span>
               </div>
               <strong id={`${costId}-value`} className="stat-card__value">
                 {formatMicros(estimatedCost)}

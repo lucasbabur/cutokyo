@@ -20,7 +20,7 @@ use crate::{
     config,
     ingest::{IngestContract, Spool, SpoolCapReason, SpoolStatus},
     proxy::{ProxyState, ProxyStateStore},
-    redaction::{RedactionBoundary, RedactionError, RedactionErrorCode, Redactor},
+    redaction::{RedactionError, RedactionErrorCode, Redactor},
     store::{ReadStore, StoreContract, WriterStore, health_persistence_marker_present},
 };
 
@@ -38,12 +38,12 @@ pub use crate::{
     store::{
         BackupInfo, BackupManifest, BackupRestorePlan, CheckpointMode, CheckpointResult,
         ConnectionEvidence, DELETE_ALL_CONFIRMATION, DELETION_DISCLOSURE, DeletionReceipt,
-        DiagnosticRowCounts, HarnessMetrics, HealthSnapshot, HealthStatus, InlineProgramPage,
-        InlineProgramQuery, LockOwner, McpServerMetrics, MetricsWindow, ModelUsage, ProjectUsage,
-        RepeatFailure, RestoreReceipt, RetentionPlan, SearchMode, SearchPage, SearchQuery,
-        SearchResult, SearchSort, SessionDetail, SetupMetrics, SqlQueryResult, ToolCallFilter,
-        ToolCallOutcome, ToolCallSample, ToolCallSamplePage, ToolCallSampleQuery, ToolCallStat,
-        UsageTotals, unused_names,
+        DiagnosticRowCounts, HarnessMetrics, HealthDimension, HealthSnapshot, HealthStatus,
+        InlineProgramPage, InlineProgramQuery, LockOwner, McpServerMetrics, MetricsWindow,
+        ModelUsage, ProjectUsage, RepeatFailure, RestoreReceipt, RetentionPlan, SearchMode,
+        SearchPage, SearchQuery, SearchResult, SearchSort, SessionDetail, SetupMetrics,
+        SqlQueryResult, ToolCallFilter, ToolCallOutcome, ToolCallSample, ToolCallSamplePage,
+        ToolCallSampleQuery, ToolCallStat, UsageTotals, unused_names,
     },
 };
 
@@ -1041,7 +1041,7 @@ impl LocalCore {
     pub fn capture(&self, observation: &RawObservation) -> Result<SpoolReceipt> {
         let guarded = self
             .guard
-            .redact_json(RedactionBoundary::Spool, &observation.payload)
+            .redact_observation(&observation.payload)
             .map_err(redaction_contract_error)?;
         let mut sanitized = observation.clone();
         sanitized.payload = guarded.value;

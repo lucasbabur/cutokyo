@@ -319,7 +319,6 @@ fn shell_behavior_and_stable_json_schema() -> Result<(), Box<dyn std::error::Err
         "drain",
         "plugin",
         "mcp",
-        "analyze",
         "doctor",
         "bundle",
         "backup",

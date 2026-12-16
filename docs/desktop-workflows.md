@@ -10,11 +10,13 @@ Recover follows recorded installation or cleanup intent. Removal deletes only
 unchanged Cutokyo-owned entries and retains modified user entries with an issue.
 
 Automatic capture setup works on macOS, Linux and Windows, for any installed
-version of Claude Code, Codex and OpenCode. Parsers were tested on Claude Code
-`2.1.278`, Codex `0.153.4` and OpenCode `1.18.28`; those versions and newer ones
-are captured fully, and older ones are captured with unknown-version coverage.
+version of Claude Code, Codex, OpenCode and Antigravity. Parsers were tested on
+Claude Code `2.1.278`, Codex `0.153.4`, OpenCode `1.18.28` and Antigravity
+`1.5.27`; those versions and newer ones are captured fully, and older ones are
+captured with unknown-version coverage.
 Missing binaries, unsafe paths or uninspectable configuration make automatic
-setup unavailable; Browse still works. Cutokyo finds harnesses on `PATH` and in
+setup unavailable; Browse still works. When an update moves Cutokyo, the app points
+capture that is already installed at the new location the next time it starts. Cutokyo finds harnesses on `PATH` and in
 their usual install directories, so an app started from Finder or the Start
 menu sees them too. On Windows, Claude Code hooks use exec form and Codex hooks
 are quoted for `cmd.exe`, so paths with spaces work. Current Codex releases only
@@ -52,9 +54,10 @@ are not advertised as portable.
 ordering, match excerpts, filters, and paginated results. Returning from session
 detail keeps the search and page. **Today** means the machine's local calendar
 day. Resume preserves the exact native identity and recorded project directory,
-then opens a visible interactive terminal: Kitty, WezTerm, Ghostty, Alacritty,
-Foot or st when installed, otherwise Terminal.app on macOS or a new console
-window on Windows. Missing terminal, harness, or display
+then opens a visible interactive terminal. On Linux that is `$TERMINAL`, then the
+desktop's default, then the first installed one that starts, among GNOME Terminal,
+Ptyxis, Konsole, Xfce Terminal, Kitty, Ghostty, WezTerm, Alacritty, Foot, st and xterm.
+On macOS it is the default terminal app, and on Windows a new console window. Missing terminal, harness, or display
 access fails with a retryable explanation. Success means the native process
 acknowledged a real TTY and survived startup. It does not prove session activation;
 check the terminal for native login or session errors. Codex hook session IDs

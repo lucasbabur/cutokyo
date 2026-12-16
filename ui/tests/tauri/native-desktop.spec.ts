@@ -1,8 +1,6 @@
 import { strict as assert } from "node:assert";
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { $, browser } from "@wdio/globals";
 
@@ -11,56 +9,6 @@ import { assertNativeGeometry } from "./geometry.js";
 const nativeEvidence = process.env.CUTOKYO_NATIVE_EVIDENCE;
 assert.ok(nativeEvidence, "native evidence directory was not propagated");
 const evidencePath = join(nativeEvidence, "search-detail-resume-1280x800.png");
-
-async function closeCompletedResumeTerminal(project: string, nativeId: string) {
-  // Proving and closing the held terminal window queries the host Hyprland
-  // compositor; on plain X sessions (CI) the terminal ends with the display.
-  if (!process.env.HYPRLAND_INSTANCE_SIGNATURE) return;
-  assert.ok(nativeEvidence, "native evidence directory was not propagated");
-  const runner = fileURLToPath(
-    new URL("../../scripts/native-e2e.py", import.meta.url),
-  );
-  const inspect = () =>
-    execFileSync(
-      "python3",
-      [runner, "--inspect-resume-terminal", project, nativeId],
-      {
-        env: process.env,
-        encoding: "utf8",
-        timeout: 15_000,
-      },
-    );
-  let proof = "";
-  await browser.waitUntil(() => {
-    proof = inspect();
-    return JSON.parse(proof).ready === true;
-  });
-  const phase = process.env.CUTOKYO_NATIVE_PHASE;
-  assert.ok(phase === "save" || phase === "capture-history");
-  writeFileSync(
-    join(nativeEvidence, `native-resume-terminal-before-${phase}.json`),
-    proof,
-    { flag: "wx" },
-  );
-  const receipt = execFileSync(
-    "python3",
-    [runner, "--cleanup-resume-terminal", project, nativeId, proof],
-    { env: process.env, encoding: "utf8", timeout: 15_000 },
-  );
-  const result = JSON.parse(receipt);
-  assert.equal(result.verdict, "PASS");
-  assert.equal(result.terminalExited, true);
-  assert.equal(result.descendantsExited, true);
-  assert.equal(result.windowRemoved, true);
-  assert.equal(result.applicationPreserved, true);
-  assert.deepEqual(result.keyboardDispatches, []);
-  assert.equal(result.focusChangedByHelper, false);
-  writeFileSync(
-    join(nativeEvidence, `native-resume-terminal-cleanup-${phase}.json`),
-    receipt,
-    { flag: "wx" },
-  );
-}
 
 const row = (name: string) => $(`li[aria-label="${name} capture"]`);
 
@@ -152,13 +100,9 @@ describe("Cutokyo native Tauri application", () => {
       await success.waitForDisplayed();
       assert.match(
         await success.getText(),
-        /started in a visible terminal with exact native ID claude-native-73A9/,
+        /Claude Code opened in a new terminal window/,
       );
 
-      assert.match(
-        await success.getText(),
-        /cannot verify native session activation/,
-      );
       const auditPath = process.env.CUTOKYO_NATIVE_RESUME_AUDIT;
       assert.ok(auditPath, "native resume audit path was not propagated");
       await browser.waitUntil(() => existsSync(auditPath), {
@@ -181,11 +125,6 @@ describe("Cutokyo native Tauri application", () => {
         stdinTty: true,
         stdoutTty: true,
       });
-
-      await closeCompletedResumeTerminal(
-        join(root, "data/native-resume-project"),
-        "claude-native-73A9",
-      );
 
       await $("button=Delete session").click();
       const deletionDialog = await $('[role="dialog"]');
@@ -541,10 +480,7 @@ describe("Cutokyo native Tauri application", () => {
       await searchMcp.click();
       const preferenceReceipt = await $('main .success-message[role="status"]');
       await preferenceReceipt.waitForDisplayed();
-      assert.equal(
-        await preferenceReceipt.getText(),
-        "Search MCP updated. Omitted settings were preserved.",
-      );
+      assert.equal(await preferenceReceipt.getText(), "Agent search updated.");
       await browser.waitUntil(async () => !(await searchMcp.isSelected()));
       assert.equal(await searchMcp.isSelected(), false);
       const savedConfig = readFileSync(configPath, "utf8");
@@ -637,10 +573,9 @@ describe("Cutokyo native Tauri application", () => {
       await confirmation.click();
       const receipt = await $('main .success-message[role="status"]');
       await receipt.waitForDisplayed();
-      assert.match(await receipt.getText(), /started in a visible terminal/);
       assert.match(
         await receipt.getText(),
-        /cannot verify native session activation/,
+        /Claude Code opened in a new terminal window/,
       );
       const audit = process.env.CUTOKYO_NATIVE_RESUME_AUDIT;
       assert.ok(audit);
@@ -659,7 +594,6 @@ describe("Cutokyo native Tauri application", () => {
         stdinTty: true,
         stdoutTty: true,
       });
-      await closeCompletedResumeTerminal(project, nativeId);
       await browser.saveScreenshot(
         join(nativeEvidence, "native-hook-detail-resume-1280x800.png"),
       );

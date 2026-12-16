@@ -113,7 +113,7 @@ describe("desktop route components", () => {
     expect(screen.getByText("Unknown")).toBeTruthy();
     expect(
       screen.getByRole("article", {
-        name: "Cost in view (USD) $0.63",
+        name: "Estimated cost (USD) $0.63",
       }),
     ).toBeTruthy();
   });
@@ -249,8 +249,7 @@ describe("desktop route components", () => {
     }
     await user.keyboard("{Escape}");
     expect(screen.getByRole("dialog")).toBe(dialog);
-    const message =
-      "Claude Code started in a visible terminal with exact native ID claude-jev-73A9. Check that terminal for session activation or login errors; Cutokyo cannot verify native session activation.";
+    const message = "Claude Code opened in a new terminal window.";
     await act(async () => {
       release?.({ ok: true, status: "warning", message });
       await retry;
@@ -507,9 +506,7 @@ describe("desktop route components", () => {
     const preview = vi
       .fn(base.previewCaptureSetup)
       .mockRejectedValueOnce(
-        new Error(
-          "Native harness missing. Install the supported version or browse without installing.",
-        ),
+        new Error("Native harness missing. Install it, then restart Cutokyo."),
       );
     const user = userEvent.setup();
     renderWithClient(
@@ -529,6 +526,31 @@ describe("desktop route components", () => {
     await repair();
     expect(await screen.findByRole("dialog")).toBeTruthy();
     expect(preview).toHaveBeenNthCalledWith(2, "codex", "recover");
+  });
+
+  it("lets the person go on when a chosen agent is not installed", async () => {
+    const base = createBrowserFixtureClient("onboarding-empty");
+    const user = userEvent.setup();
+    renderWithClient(
+      {
+        ...base,
+        previewCaptureSetup: async () => {
+          throw new Error("OpenCode is not installed.");
+        },
+      },
+      <OnboardingPage mode="onboarding" onComplete={() => undefined} />,
+    );
+    const openCode = await screen.findByRole<HTMLInputElement>("checkbox", {
+      name: "Capture OpenCode",
+    });
+    await user.click(openCode);
+    await user.click(screen.getByRole("checkbox", { name: /unencrypted/ }));
+    await user.click(screen.getByRole("button", { name: "Install selected" }));
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "OpenCode is not installed.",
+    );
+    expect(openCode.checked).toBe(false);
+    expect(screen.getByRole("button", { name: "Skip for now" })).toBeTruthy();
   });
 
   it("says which agent is being checked until its plan is ready", async () => {

@@ -560,6 +560,8 @@
 
   /* Paths, hashes and tool output arrive as long unbroken tokens. */
   .main-content {
+    /* Keeps hidden labels inside the scroll area instead of stretching the page. */
+    position: relative;
     overflow-wrap: anywhere;
     min-width: 0;
     min-height: 0;
@@ -684,10 +686,6 @@
     box-shadow: var(--shadow-lg);
   }
 
-  .toast > * {
-    margin: 0;
-  }
-
   .data-control-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -769,6 +767,7 @@
     font-size: var(--font-size-sm);
     font-weight: 700;
     line-height: 1.25;
+    overflow-wrap: break-word;
     text-decoration: none;
   }
 
@@ -825,35 +824,6 @@
 
   .button--danger svg {
     color: var(--danger-icon);
-  }
-
-  .live-indicator {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--danger-text);
-    font-size: var(--font-size-2xs);
-    font-weight: 760;
-    letter-spacing: 0.045em;
-    text-transform: uppercase;
-    white-space: nowrap;
-  }
-
-  .live-indicator > span {
-    width: 7px;
-    height: 7px;
-    border-radius: 99px;
-    background: var(--danger-icon);
-    box-shadow: 0 0 0 3px rgb(196 71 47 / 12%);
-  }
-
-  .quiet-indicator,
-  .quiet-label {
-    color: var(--text-muted);
-    font-size: var(--font-size-2xs);
-    font-weight: 680;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
   }
 
   .startup-notice {
@@ -1223,6 +1193,10 @@
     color: var(--success-text);
   }
 
+  .toast > .success-message {
+    margin: 0;
+  }
+
   .success-message svg {
     width: 16px;
   }
@@ -1383,7 +1357,12 @@
     color: var(--text-muted);
     font-size: var(--font-size-2xs);
     letter-spacing: 0.05em;
+    overflow-wrap: normal;
     text-transform: uppercase;
+  }
+
+  .data-table .harness-label {
+    white-space: nowrap;
   }
 
   .data-table tfoot th,
@@ -1760,6 +1739,7 @@
   }
 
   .session-row {
+    position: relative;
     display: grid;
     min-width: 0;
     grid-template-columns: 28px minmax(0, 1fr) 120px 34px;
@@ -1809,6 +1789,13 @@
     text-decoration: none;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* The card lights up as one target, so all of it opens the session. */
+  .session-row__title a::after {
+    position: absolute;
+    inset: 0;
+    content: "";
   }
 
   .session-row__title a:hover {
@@ -1964,6 +1951,10 @@
 
   .timeline__mark--tool {
     background: var(--series-codex);
+  }
+
+  .timeline__mark--failed {
+    background: var(--danger-icon);
   }
 
   .timeline__mark--agent {
@@ -2569,13 +2560,6 @@
     display: grid;
     min-width: 0;
     gap: 16px;
-  }
-
-  .inventory-manager .quiet-label {
-    font-size: var(--font-size-xs);
-    font-weight: 400;
-    letter-spacing: normal;
-    text-transform: none;
   }
 
   .inventory-manager__actions {
@@ -3945,6 +3929,8 @@
     color: var(--link);
     font-size: var(--font-size-xs);
     font-weight: 650;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .tool-row__title .quiet-badge {

@@ -4,6 +4,7 @@
 mod bundle;
 mod inventory;
 mod logging;
+mod render;
 mod sync;
 
 use std::{
@@ -153,8 +154,6 @@ enum CliCommand {
         #[command(subcommand)]
         command: McpCommand,
     },
-    /// Preview explicit AI-analysis egress; confirmation never defaults on.
-    Analyze(AnalyzeArgs),
     /// Diagnose liveness, readiness, storage, harnesses, plugins, and config.
     Doctor,
     /// Preview or create a content-free diagnostic archive.
@@ -202,9 +201,9 @@ enum HistoryCommand {
 #[derive(Debug, Subcommand)]
 enum SessionsCommand {
     /// List recent sessions.
-    List(SearchArgs),
+    List(Box<SearchArgs>),
     /// Search stored session metadata and transcript with exact filters.
-    Search(SearchArgs),
+    Search(Box<SearchArgs>),
     /// Show one exact session and attributable usage.
     Show { session_id: String },
     /// Preview or explicitly execute the exact native resume target.
@@ -230,7 +229,10 @@ enum SessionsCommand {
 #[derive(Clone, Debug, Default, Args)]
 struct SearchArgs {
     /// Literal words in session metadata and transcript. FTS operators are not accepted.
-    #[arg(long)]
+    #[arg(value_name = "WORDS")]
+    words: Vec<String>,
+    /// The same words as one option.
+    #[arg(long, conflicts_with = "words")]
     query: Option<String>,
     /// Match consecutive words instead of all terms.
     #[arg(long)]
@@ -335,20 +337,6 @@ enum McpCommand {
     Enable,
     /// Disable the read-only search MCP in the user file.
     Disable,
-}
-
-#[derive(Debug, Args)]
-struct AnalyzeArgs {
-    /// Exact source sessions; repeat for multiple sources.
-    #[arg(long = "session", required = true)]
-    sessions: Vec<String>,
-    #[arg(long)]
-    provider: String,
-    #[arg(long)]
-    model: String,
-    /// Acknowledge the displayed egress plan. No provider is contacted by preview.
-    #[arg(long)]
-    confirm: bool,
 }
 
 #[derive(Debug, Args)]
@@ -636,7 +624,6 @@ fn run(
         Some(CliCommand::Drain) => drain(app, paths),
         Some(CliCommand::Plugin { command }) => plugin(app, paths, command),
         Some(CliCommand::Mcp { command }) => mcp(app, paths, overrides, &command),
-        Some(CliCommand::Analyze(arguments)) => analyze(&arguments),
         Some(CliCommand::Doctor) => {
             let report = app.doctor(paths, overrides);
             let exit = match report.outcome {
@@ -703,9 +690,9 @@ fn sessions(
     command: SessionsCommand,
 ) -> Result<CommandSuccess, ContractError> {
     match command {
-        SessionsCommand::List(arguments) => session_search(app, paths, arguments, "sessions.list"),
+        SessionsCommand::List(arguments) => session_search(app, paths, *arguments, "sessions.list"),
         SessionsCommand::Search(arguments) => {
-            session_search(app, paths, arguments, "sessions.search")
+            session_search(app, paths, *arguments, "sessions.search")
         }
         SessionsCommand::Show { session_id } => {
             let queries = app.open_read_only(&paths.database_file)?;
@@ -1125,8 +1112,11 @@ fn capture_setup(
     } else {
         cutokyo_core::app::CaptureSetupOperation::Install
     };
-    let install = !dry_run && operation == cutokyo_core::app::CaptureSetupOperation::Install;
-    let plan = app.preview_capture_setup(capture_spec(app, paths, harness, install)?, operation)?;
+    let install = !dry_run && operation != cutokyo_core::app::CaptureSetupOperation::Uninstall;
+    let plan = app.preview_capture_setup(
+        capture_spec(app, paths, harness, operation, install)?,
+        operation,
+    )?;
     if dry_run {
         json_success("capture-setup", &plan.preview)
     } else {
@@ -1138,14 +1128,17 @@ fn capture_spec(
     app: &Application,
     paths: &RuntimePaths,
     harness: cutokyo_domain::Harness,
+    operation: cutokyo_core::app::CaptureSetupOperation,
     install: bool,
 ) -> Result<cutokyo_core::app::CaptureSetupSpec, ContractError> {
+    let receiver = cli_path(paths, install)?;
+    let (native_executable, version) = app.capture_harness(harness, operation, &receiver)?;
     Ok(cutokyo_core::app::CaptureSetupSpec {
         roots: inventory_roots()?,
         paths: paths.clone(),
-        receiver: cli_path(paths, install)?,
-        native_executable: app.capture_harness_executable(harness)?,
-        version: app.capture_harness_version(harness)?,
+        receiver,
+        native_executable,
+        version,
         harness,
     })
 }
@@ -1215,21 +1208,13 @@ fn uninstall(app: &Application, paths: &RuntimePaths) -> Result<CommandSuccess, 
         Harness::Antigravity,
     ] {
         let key = harness.as_str();
-        let outcome = match capture_spec(app, paths, harness, false).and_then(|spec| {
-            app.preview_capture_setup(spec, cutokyo_core::app::CaptureSetupOperation::Uninstall)
-        }) {
-            Ok(plan) => {
-                if app.execute_capture_setup(&plan)?.changed {
-                    json!("removed")
-                } else {
-                    json!("not_installed")
-                }
-            }
-            // Without the harness there is nothing to inspect or call the hooks.
-            Err(error) if error.code == ErrorCode::CapabilityUnavailable => {
-                json!("harness_not_found")
-            }
-            Err(error) => return Err(error),
+        let operation = cutokyo_core::app::CaptureSetupOperation::Uninstall;
+        let spec = capture_spec(app, paths, harness, operation, false)?;
+        let plan = app.preview_capture_setup(spec, operation)?;
+        let outcome = if app.execute_capture_setup(&plan)?.changed {
+            json!("removed")
+        } else {
+            json!("not_installed")
         };
         capture.insert(key.to_owned(), outcome);
     }
@@ -1508,26 +1493,6 @@ fn mcp_probe_response(request: &Value) -> Value {
     }
 }
 
-fn analyze(arguments: &AnalyzeArgs) -> Result<CommandSuccess, ContractError> {
-    let preview = json!({
-        "preview": true,
-        "source_sessions": arguments.sessions,
-        "content_scope": "redacted selected session text only; credentials are excluded",
-        "provider": arguments.provider,
-        "model": arguments.model,
-        "prompt_version": "analysis-v1",
-        "redaction": "required before provider egress",
-        "confirmed": arguments.confirm
-    });
-    if arguments.confirm {
-        return Err(ContractError::new(
-            ErrorCode::CapabilityUnavailable,
-            "no analysis provider adapter is configured; no request was sent",
-        ));
-    }
-    Ok(success("analyze", preview))
-}
-
 fn bundle_command(
     app: &Application,
     paths: &RuntimePaths,
@@ -1564,7 +1529,9 @@ fn bundle_command(
 
 fn search_request(arguments: SearchArgs) -> SessionSearch {
     SessionSearch {
-        text: arguments.query,
+        text: arguments
+            .query
+            .or_else(|| (!arguments.words.is_empty()).then(|| arguments.words.join(" "))),
         project: arguments.project,
         branch: arguments.branch,
         harness: arguments.harness,
@@ -1896,11 +1863,7 @@ fn render_human(success: &CommandSuccess) {
         sync::render(&success.data);
         return;
     }
-    println!("{}", success.command.replace('.', " "));
-    match serde_json::to_string_pretty(&success.data) {
-        Ok(value) => println!("{value}"),
-        Err(_) => println!("completed"),
-    }
+    print!("{}", render::text(success.command, &success.data));
 }
 
 fn render_failure(
@@ -1974,7 +1937,6 @@ fn command_name(command: Option<&CliCommand>) -> &'static str {
         Some(CliCommand::Drain) => "drain",
         Some(CliCommand::Plugin { .. }) => "plugin",
         Some(CliCommand::Mcp { .. }) => "mcp",
-        Some(CliCommand::Analyze(_)) => "analyze",
         Some(CliCommand::Doctor) => "doctor",
         Some(CliCommand::Bundle(_)) => "bundle",
         Some(CliCommand::Backup { .. }) => "backup",

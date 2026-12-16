@@ -44,7 +44,7 @@ pub const WAL_AUTOCHECKPOINT_PAGES: u32 = 1_000;
 /// Minimum bundled SQLite version containing the FTS5 fixes required by Cutokyo.
 pub const MIN_SAFE_SQLITE_VERSION_NUMBER: u32 = 3_053_002;
 /// Honest deletion language shared by application surfaces.
-pub const DELETION_DISCLOSURE: &str = "Deletion removes selected rows and search projections transactionally. It is not physical secure erasure from SQLite WAL history, SSD flash translation layers, filesystem snapshots, or existing backups.";
+pub const DELETION_DISCLOSURE: &str = "This removes the selected history from Cutokyo. Copies can remain in your backups and in free disk space until they are overwritten.";
 /// Exact destructive confirmation phrase used by the core use case.
 pub const DELETE_ALL_CONFIRMATION: &str = "DELETE ALL LOCAL HISTORY";
 /// Writer page cache: 256 MiB, as a negative KiB count. Memory is only used as needed.
@@ -1901,6 +1901,11 @@ impl WriterStore {
             ),
             ("schema", format!("schema {DATABASE_SCHEMA_VERSION}")),
             ("derive", format!("derive {DERIVE_VERSION}")),
+            // The restored file predates its own backup receipt.
+            (
+                "backup",
+                "the restored backup was verified and is still available".to_owned(),
+            ),
         ] {
             set_dimension_tx(
                 &transaction,
@@ -3548,20 +3553,33 @@ fn upsert_session_tx(
     )
 }
 
+/// Agents spell the same Windows folder as `C:\\work` or `c:/work`; one spelling keeps it one project.
+fn project_path(path: &str) -> String {
+    match path.as_bytes() {
+        [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic() => {
+            let (drive, rest) = path.split_at(1);
+            drive.to_ascii_uppercase() + &rest.replace('/', "\\")
+        }
+        _ => path.to_owned(),
+    }
+}
+
 fn derive_project_tx(
     transaction: &Transaction<'_>,
     observation: &RawObservation,
 ) -> Result<Option<String>> {
     let payload = &observation.payload;
+    let path = payload
+        .get("project_path")
+        .and_then(Value::as_str)
+        .map(project_path);
+    let path = path.as_deref();
     let id = payload
         .get("project_id")
         .and_then(Value::as_str)
         .map(str::to_owned)
         .or_else(|| {
-            payload
-                .get("project_path")
-                .and_then(Value::as_str)
-                .or_else(|| payload.get("project").and_then(Value::as_str))
+            path.or_else(|| payload.get("project").and_then(Value::as_str))
                 .map(|value| format!("project:sha256:{}", sha256_bytes(value.as_bytes())))
         });
     let Some(project_id) = id else {
@@ -3572,7 +3590,6 @@ fn derive_project_tx(
     }
     let native = payload.get("native_project_id").and_then(Value::as_str);
     let name = payload.get("project").and_then(Value::as_str);
-    let path = payload.get("project_path").and_then(Value::as_str);
     let priority = i64::from(observation.source.channel.priority());
     let captured = observation.source.captured_at.unix_timestamp();
     let existing = transaction
@@ -3806,6 +3823,10 @@ fn derive_message_tx(
         .iter()
         .any(|key| observation.payload.get(*key).is_some());
     if text.is_none() && !(observation.kind.contains("message") && names_message) {
+        return Ok(());
+    }
+    // OpenCode opens every text part empty; one it never fills is not a message.
+    if text == Some("") && observation.payload.get("role").is_none() {
         return Ok(());
     }
     let message_id = projected_message_id(transaction, observation, session_id)?;
@@ -5663,7 +5684,7 @@ fn refuse_symlink_components(path: &Path) -> Result<()> {
                 if let Some(refusal) = unsafe_backup_path_entry(
                     metadata.is_dir(),
                     metadata.mode(),
-                    metadata.uid(),
+                    (metadata.uid(), metadata.gid()),
                     current_uid,
                 ) {
                     return Err(unsafe_backup_path_error(&prefix, refusal));
@@ -5688,11 +5709,15 @@ enum UnsafeBackupPathEntry {
 
 /// Decides whether one existing path entry is unsafe. `current_uid` is `None`
 /// where the effective user ID is unavailable, which skips only the owner check.
+///
+/// Debian, Ubuntu and Fedora give each user a private group numbered like the user,
+/// and create directories that group can write to. That group is the user alone, so
+/// its write permission is not another user's.
 #[cfg(unix)]
 fn unsafe_backup_path_entry(
     is_dir: bool,
     mode: u32,
-    owner: u32,
+    (owner, group): (u32, u32),
     current_uid: Option<u32>,
 ) -> Option<UnsafeBackupPathEntry> {
     if let Some(current) = current_uid
@@ -5701,7 +5726,9 @@ fn unsafe_backup_path_entry(
     {
         return Some(UnsafeBackupPathEntry::ForeignOwner { owner, current });
     }
-    if is_dir && mode & 0o022 != 0 && mode & 0o1000 == 0 {
+    let private_group = current_uid == Some(owner) && owner == group && owner != 0;
+    let others = if private_group { 0o002 } else { 0o022 };
+    if is_dir && mode & others != 0 && mode & 0o1000 == 0 {
         return Some(UnsafeBackupPathEntry::WritableByOthers {
             mode: mode & 0o7777,
         });
@@ -6673,6 +6700,35 @@ mod tests {
     }
 
     #[test]
+    fn a_text_part_opened_empty_is_a_message_only_once_it_has_text()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("cutokyo.db");
+        let store = WriterStore::open(&path, owner("empty-part")?)?;
+        for (id, part, text) in [
+            ("obs:a", "prt_a", ""),
+            ("obs:b", "prt_b", ""),
+            ("obs:c", "prt_b", "hello"),
+        ] {
+            let mut raw = observation(
+                id,
+                "ses_parts",
+                CaptureChannel::HookOrPlugin,
+                json!({ "session_id": "ses_parts", "message_id": format!("message:{part}"), "text": text }),
+                "2026-12-16T04:14:19Z",
+            )?;
+            raw.kind = "opencode.message.part.updated".into();
+            store.ingest_observation(&format!("{}.jsonl", id.replace(':', "-")), &raw)?;
+        }
+        let texts: Vec<String> = open_read_connection(&path)?
+            .prepare("SELECT text FROM messages")?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert_eq!(texts, ["hello"]);
+        Ok(())
+    }
+
+    #[test]
     fn raw_only_native_events_remain_evidence_without_sessions_fts_or_resume_after_rebuild()
     -> std::result::Result<(), Box<dyn std::error::Error>> {
         let directory = tempfile::tempdir()?;
@@ -7033,6 +7089,13 @@ mod tests {
             .ok_or_else(|| std::io::Error::other("restore health missing"))?;
         assert_eq!(restore_dimension.status, HealthStatus::Healthy);
         assert_eq!(
+            restored_health
+                .dimensions
+                .get("backup")
+                .map(|dimension| &dimension.status),
+            Some(&HealthStatus::Healthy)
+        );
+        assert_eq!(
             restore_dimension.failure_category.as_deref(),
             Some("verification_failed")
         );
@@ -7307,6 +7370,16 @@ mod tests {
             )?;
         }
         Ok(())
+    }
+
+    #[test]
+    fn one_windows_folder_is_one_project() {
+        for spelling in [r"C:\work\app", "C:/work/app", "c:/work/app"] {
+            assert_eq!(super::project_path(spelling), r"C:\work\app");
+        }
+        for path in ["/work/app", "app", r"\\server\work", "ünicode"] {
+            assert_eq!(super::project_path(path), path);
+        }
     }
 
     fn set_raw_delete_failure(store: &WriterStore, enabled: bool) -> cutokyo_domain::Result<()> {

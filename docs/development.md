@@ -30,7 +30,8 @@ keeps private HOME and XDG directories. Unsupported compositor/input prerequisit
 fail the journey, without skipping it or falling back to global keys or window
 focus commands. Run native GUI acceptance without another native runner in parallel.
 
-CI lints once on Linux and builds/tests on Linux, macOS, and Windows. RustSec,
+CI lints once on Linux and builds/tests on Linux and Windows. macOS is tested by
+hand before a release. RustSec,
 cargo-pup, cargo-machete, and Knip are visible non-gating drift reports. Release
 tests produce local or dry-run artifacts only; publishing requires an authorized
 tag and all signing credentials.

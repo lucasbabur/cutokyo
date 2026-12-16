@@ -206,7 +206,7 @@ const KNOWN_OPENCODE: &[&str] = &[
     "oauth",
     "cwd",
 ];
-/// Maps the OAuth keys all three harnesses can express; anything else is listed.
+/// Maps the OAuth keys every harness can express; anything else is listed.
 fn oauth_fields(n: &mut Neutral, oauth: &Map<String, Value>, keys: [&str; 3]) {
     let [id, port, scope] = keys;
     n.client_id = text_of(oauth, id);

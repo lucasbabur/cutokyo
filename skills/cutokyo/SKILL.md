@@ -1,6 +1,6 @@
 ---
 name: cutokyo
-description: Local agent-session history for Claude Code, Codex and OpenCode, through the cutokyo-search MCP. Find a past session or its resume ID ("the session where we…", "what did I do last week"). Measure how well the agent setup works (error rates, interrupts, cache hits, unused skills). Audit tool-call failures and errors by tool or MCP server. Measure token usage and cost. Inventory installed skills, hooks, MCP servers and plugins. Load it before answering any of these from memory or by grepping transcripts.
+description: Local agent-session history for Claude Code, Codex, OpenCode and Antigravity, through the cutokyo-search MCP. Find a past session or its resume ID ("the session where we…", "what did I do last week"). Measure how well the agent setup works (error rates, interrupts, cache hits, unused skills). Audit tool-call failures and errors by tool or MCP server. Measure token usage and cost. Inventory installed skills, hooks, MCP servers and plugins. Load it before answering any of these from memory or by grepping transcripts.
 ---
 
 # Cutokyo

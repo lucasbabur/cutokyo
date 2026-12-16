@@ -85,14 +85,12 @@ describe("Native inventory management on real isolated harness files", () => {
       assert.ok(
         (await panel("release-checklist").getText()).includes(sourceSkill),
       );
-      // An independent copy now exists, so no harness offers another install.
-      assert.equal(
-        (
-          await $$(
-            'ul[aria-label="Harnesses"] button[aria-label^="Install to"]',
-          )
-        ).length,
-        0,
+      // OpenCode reads the other copies, so only Antigravity still lacks the skill.
+      assert.deepEqual(
+        await $$(
+          'ul[aria-label="Harnesses"] button[aria-label^="Install to"]',
+        ).map((button) => button.getAttribute("aria-label")),
+        ["Install to Antigravity"],
       );
       await panel("release-checklist").$("button=File").click();
       await $("button*=Remove").click();

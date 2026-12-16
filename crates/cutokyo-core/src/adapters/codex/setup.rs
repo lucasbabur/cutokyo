@@ -411,6 +411,21 @@ impl CodexSetup {
         }
     }
 
+    /// Whether this installation's hooks run another command than this one, as they do
+    /// after an update moved `cutokyo`.
+    ///
+    /// # Errors
+    /// Refuses unsafe targets and corrupt state.
+    pub fn receiver_moved(&self) -> Result<bool> {
+        let StateRead::Present(state) = self.read_state()? else {
+            return Ok(false);
+        };
+        self.require_matching_state(&state)?;
+        Ok(state.phase == SetupPhase::Active
+            && super::super::without_version(state.hook_command()?)
+                != super::super::without_version(&self.spec.hook_command))
+    }
+
     /// Verifies active state and every configured capture hook without mutation.
     ///
     /// # Errors

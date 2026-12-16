@@ -1,8 +1,23 @@
 //! Stable projection from persisted core health into desktop binding fields.
 
-use cutokyo_core::app::{HealthSnapshot, HealthStatus, LockOwner};
+use cutokyo_core::app::{HealthDimension, HealthSnapshot, HealthStatus, LockOwner};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+
+/// What a check found, or why it has nothing to report yet.
+pub(crate) fn dimension_detail(dimension: &HealthDimension) -> &str {
+    if let Some(detail) = &dimension.detail {
+        return detail;
+    }
+    match dimension.dimension.as_str() {
+        "backup" => "No backup made yet.",
+        "restore" => "No backup restored yet.",
+        "integrity" => "Runs with diagnostics.",
+        "health_persistence" => "No failed health record.",
+        "quarantine" => "No unreadable events.",
+        _ => "Nothing recorded yet.",
+    }
+}
 
 /// Projects the shared persisted health snapshot into the desktop binding contract.
 ///
@@ -28,7 +43,7 @@ pub fn health_binding_value(snapshot: &HealthSnapshot) -> Result<Value, String> 
                 "id": dimension.dimension,
                 "name": dimension.dimension.replace('_', " "),
                 "state": health_status(dimension.status),
-                "detail": dimension.detail.as_deref().unwrap_or("No bounded detail is available."),
+                "detail": dimension_detail(dimension),
                 "actionLabel": action,
                 "lastSuccessAt": dimension.last_success_at_epoch.and_then(timestamp_from_epoch),
                 "lastFailureAt": dimension.last_failure_at_epoch.and_then(timestamp_from_epoch),
