@@ -253,6 +253,32 @@ fn mcp_conversion_edit_remove_preserves_native_comments_credentials_and_permissi
     Ok(())
 }
 #[test]
+fn hook_rows_name_the_program_in_a_quoted_path() {
+    for (command, program) in [
+        (
+            "'/Users/me/Library/Application Support/cutokyo/bin/cutokyo' --data-dir '/Users/me/Library/Application Support/cutokyo' native-hook",
+            "cutokyo",
+        ),
+        (
+            r#"popd ; & "C:/Program Files/Cutokyo/cutokyo.exe" "native-hook""#,
+            "cutokyo.exe",
+        ),
+        (
+            "MODE=fast node '/opt/my tools/check.js' --strict",
+            "node check.js",
+        ),
+        ("user-hook", "user-hook"),
+    ] {
+        let group = json!({"hooks": [{"type": "command", "command": command}]});
+        assert_eq!(
+            describe::hook_name("Stop", &group),
+            format!("Stop · {program}")
+        );
+        assert_eq!(describe::hook("Stop", &group), format!("Runs {program}"));
+    }
+}
+
+#[test]
 fn hooks_plugins_instructions_are_real_nodes_and_owned_entries_are_protected()
 -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;

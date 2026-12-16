@@ -110,11 +110,27 @@ const RUNNERS: &[&str] = &[
     "bash", "sh", "zsh", "node", "python", "python3", "uv", "uvx", "npx", "bunx", "bun", "deno",
     "env", "sudo",
 ];
-/// Executable and (for interpreters) script name only; assignments and flags are omitted.
+/// Splits a command line at spaces outside quotes, so a quoted path such as
+/// `'~/Library/Application Support/…'` stays whole. Backslashes are kept for Windows.
+fn words(command: &str) -> impl Iterator<Item = &str> {
+    let mut quote = None;
+    command
+        .split(move |c: char| {
+            match quote {
+                Some(open) if c == open => quote = None,
+                None if matches!(c, '\'' | '"') => quote = Some(c),
+                _ => {}
+            }
+            quote.is_none() && c.is_whitespace()
+        })
+        .filter(|word| !word.is_empty())
+}
+/// Executable and (for interpreters) script name only; assignments and flags are
+/// omitted, and so is anything before a PowerShell call (`popd ; & "program"`).
 fn command_summary(argv: &[String]) -> String {
     let mut tokens = argv
         .iter()
-        .flat_map(|part| part.split_whitespace())
+        .flat_map(|part| words(part.split_once("; & ").map_or(part, |(_, call)| call)))
         .filter(|t| !t.contains('=') || t.starts_with(['/', '\'', '"', '.']));
     let Some(first) = tokens.next() else {
         return "an empty command".into();
