@@ -214,6 +214,34 @@ impl Redactor {
         Ok(redacted(channel, self.redact_json_value(channel, value)?))
     }
 
+    /// Redacts one captured observation, keeping the names its harness assigned (session,
+    /// model, tool and project directory). The scanner takes some of them for secrets,
+    /// such as `gemini-4-hydrogen-low`, and search, filters and prices need them.
+    ///
+    /// # Errors
+    /// The same refusals as [`Self::redact_json`].
+    pub fn redact_observation(&self, payload: &Value) -> Result<Redacted<Value>, RedactionError> {
+        const NAMES: [&str; 8] = [
+            "/session_id",
+            "/model",
+            "/usage/model",
+            "/tool_name",
+            "/project",
+            "/native_payload/session_id",
+            "/native_payload/model",
+            "/native_payload/tool_name",
+        ];
+        let mut redacted = self.redact_json(RedactionBoundary::Spool, payload)?;
+        for name in NAMES {
+            if let Some(Value::String(original)) = payload.pointer(name)
+                && let Some(kept) = redacted.value.pointer_mut(name)
+            {
+                *kept = Value::String(original.clone());
+            }
+        }
+        Ok(redacted)
+    }
+
     /// Redacts retained header metadata. Never used to mutate forwarded traffic.
     ///
     /// # Errors

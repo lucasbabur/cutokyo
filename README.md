@@ -86,8 +86,8 @@ MCP server, skill and instruction file each harness is missing in one command, a
 
 Token usage per harness and quota windows. When two sources report the same
 request, Cutokyo shows which one it counted and why, so nothing is counted
-twice. Cost appears only when a harness reports it. Cutokyo doesn't make up
-prices.
+twice. Cost is an estimate at public API list prices, with the harness's own
+figure for models that have none.
 
 </td>
 </tr>

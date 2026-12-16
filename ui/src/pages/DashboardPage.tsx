@@ -145,7 +145,7 @@ function DashboardContent({
               aria-labelledby={`${costId}-title ${costId}-value`}
             >
               <div className="stat-card__topline">
-                <span id={`${costId}-title`}>Cost in view (USD)</span>
+                <span id={`${costId}-title`}>Estimated cost (USD)</span>
               </div>
               <strong id={`${costId}-value`} className="stat-card__value">
                 {formatMicros(estimatedCost)}

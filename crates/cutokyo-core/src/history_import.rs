@@ -35,7 +35,6 @@ use crate::{
         antigravity as antigravity_history, claude, codex, opencode as opencode_history,
     },
     config::RuntimePaths,
-    redaction::RedactionBoundary,
     store::{
         HistoryImportPolicy, HistorySourceState, HistorySourceStatus, HistorySourceSummary,
         LockOwner, OpenCodeDatabase,
@@ -815,10 +814,7 @@ impl LocalCore {
         observations
             .into_iter()
             .map(|mut observation| {
-                if let Ok(redacted) = self
-                    .guard
-                    .redact_json(RedactionBoundary::Spool, &observation.payload)
-                {
+                if let Ok(redacted) = self.guard.redact_observation(&observation.payload) {
                     observation.payload = redacted.value;
                 } else {
                     observation.payload = serde_json::json!({
