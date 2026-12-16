@@ -181,6 +181,10 @@ export function OnboardingPage({
       setVerified(harness, plan.verified);
     } catch (reason) {
       setQueue([]);
+      // Unticked, the missing agent no longer stands between the person and Continue.
+      setSelected(
+        (current) => new Set([...current].filter((item) => item !== harness)),
+      );
       setSubmitError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       mutationPending.current = false;

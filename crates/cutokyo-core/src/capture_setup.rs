@@ -119,7 +119,7 @@ impl Application {
     /// Returns actionable absence or incompatible-CLI errors without configuration writes.
     pub fn native_hook_receiver(&self, receiver: Option<PathBuf>) -> Result<PathBuf> {
         use claude_code::CommandRunner as _;
-        let receiver = receiver.or_else(crate::executables::find_cutokyo_cli).ok_or_else(|| unavailable("Install the matching Cutokyo CLI beside the app or on PATH before capture setup, or browse without installing."))?;
+        let receiver = receiver.or_else(crate::executables::find_cutokyo_cli).ok_or_else(|| unavailable("Install the matching Cutokyo CLI beside the app or on PATH before capture setup."))?;
         let output = claude_code::SystemCommandRunner.run(&receiver, &["native-hook", "--help"])?;
         if output.exit_code != Some(0) {
             return Err(unavailable(
@@ -140,7 +140,7 @@ impl Application {
             Harness::OpenCode => "opencode",
             Harness::Antigravity => "agy",
         };
-        crate::executables::find(name).ok_or_else(|| unavailable(format!("{name} was not found on PATH or in its usual install locations. Install it and restart Cutokyo, or browse without installing.")))
+        crate::executables::find(name).ok_or_else(|| unavailable(format!("{} is not installed, or Cutokyo cannot find its {name} command. Install it, then restart Cutokyo.", crate::inventory_management::harness_label(harness))))
     }
 
     /// Reads the selected native executable's version without mutation.

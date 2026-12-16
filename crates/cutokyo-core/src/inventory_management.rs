@@ -1300,7 +1300,7 @@ fn preserves_by_move(e: &Entry, s: &Snapshot) -> bool {
         && matches!(e.source, Source::Bundle)
         && (!s.left_out.links.is_empty() || !s.left_out.ignored.is_empty())
 }
-fn harness_label(h: Harness) -> &'static str {
+pub(crate) fn harness_label(h: Harness) -> &'static str {
     match h {
         Harness::ClaudeCode => "Claude Code",
         Harness::Codex => "Codex",
