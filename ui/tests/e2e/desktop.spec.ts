@@ -284,7 +284,7 @@ test("dashboard and setup confirmation pass browser accessibility checks", async
   expect(consent.violations).toEqual([]);
 });
 
-test("metrics pass accessibility checks and never widen the window", async ({
+test("metrics pass accessibility checks and never outgrow the window", async ({
   page,
 }) => {
   await openCase(page, "populated-dashboard", "/metrics", "Metrics");
@@ -296,11 +296,7 @@ test("metrics pass accessibility checks and never widen the window", async ({
   expect(audit.violations).toEqual([]);
   for (const width of [1280, 900]) {
     await page.setViewportSize({ width, height: 800 });
-    const widths = await page.evaluate(() => ({
-      inner: window.innerWidth,
-      document: document.documentElement.scrollWidth,
-    }));
-    expect(widths.document).toBeLessThanOrEqual(widths.inner);
+    await expectNoWindowOverflow(page);
   }
 });
 

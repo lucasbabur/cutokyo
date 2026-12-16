@@ -54,7 +54,7 @@ describe("data policy and restored history", () => {
         screen.getByRole("button", { name: "Preview 30-day cleanup" }),
       );
       const apply = within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Apply exactly this preview",
+        name: "Delete these sessions",
       });
       await waitFor(() =>
         expect((apply as HTMLButtonElement).disabled).toBe(false),
@@ -176,7 +176,7 @@ describe("data policy and restored history", () => {
       const confirm = within(dialog).getByRole("button", {
         name:
           kind === "retention"
-            ? "Apply exactly this preview"
+            ? "Delete these sessions"
             : "Delete all local history",
       });
       await waitFor(() =>
@@ -250,7 +250,7 @@ describe("data policy and restored history", () => {
     );
     const modal = screen.getByRole("dialog");
     const confirm = within(modal).getByRole("button", {
-      name: "Apply exactly this preview",
+      name: "Delete these sessions",
     });
     await waitFor(() =>
       expect((confirm as HTMLButtonElement).disabled).toBe(false),

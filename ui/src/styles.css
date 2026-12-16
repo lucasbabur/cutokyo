@@ -560,6 +560,8 @@
 
   /* Paths, hashes and tool output arrive as long unbroken tokens. */
   .main-content {
+    /* Keeps hidden labels inside the scroll area instead of stretching the page. */
+    position: relative;
     overflow-wrap: anywhere;
     min-width: 0;
     min-height: 0;

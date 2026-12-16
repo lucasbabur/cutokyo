@@ -16,6 +16,7 @@ import {
   Modal,
   PageHeader,
   SuccessMessage,
+  formatDateTime,
 } from "../components/Primitives.js";
 
 const ALL_SESSIONS: SessionFilters = DEFAULT_SESSION_FILTERS;
@@ -267,7 +268,7 @@ export function DataControlsPage() {
       {retention === null ? null : (
         <Modal
           title={`Preview ${days}-day retention policy`}
-          description="This is an immutable selection preview. Nothing has been deleted yet."
+          description="Nothing has been deleted yet. Check the list before you continue."
           onClose={closeRetention}
           closeDisabled={busy}
           size="wide"
@@ -281,7 +282,7 @@ export function DataControlsPage() {
                 disabled={typeof retention === "string" || busy}
                 onClick={() => void applyRetention()}
               >
-                {busy ? "Applying…" : "Apply exactly this preview"}
+                {busy ? "Deleting…" : "Delete these sessions"}
               </Button>
             </>
           }
@@ -297,7 +298,10 @@ export function DataControlsPage() {
             <>
               <DefinitionList
                 rows={[
-                  { term: "Cutoff", value: retention.cutoff },
+                  {
+                    term: "Older than",
+                    value: formatDateTime(retention.cutoff),
+                  },
                   { term: "Sessions", value: retention.sessionIds.length },
                   {
                     term: "Records",
@@ -308,10 +312,10 @@ export function DataControlsPage() {
                 ]}
               />
               {retention.sessionTitles.length === 0 ? (
-                <p>No sessions are older than this cutoff.</p>
+                <p>No sessions are older than this date.</p>
               ) : (
                 <section>
-                  <h3>Exact sessions selected</h3>
+                  <h3>Sessions to delete</h3>
                   <ul>
                     {retention.sessionTitles.map((title) => (
                       <li key={title}>{title}</li>
