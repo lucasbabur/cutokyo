@@ -311,9 +311,39 @@ impl OpenCodeSetup {
             .is_some_and(|state| state.phase == SetupPhase::Applied && !self.publishes(&state)))
     }
 
+    /// Whether setup finished here and was not removed since, whatever the plugin
+    /// file looks like now.
+    ///
+    /// # Errors
+    ///
+    /// Refuses corrupt state and state for other paths.
+    pub fn installed(&self) -> Result<bool> {
+        Ok(self
+            .read_state()?
+            .is_some_and(|state| state.phase == SetupPhase::Applied))
+    }
+
     /// Whether `state` records the plugin this setup would install.
     fn publishes(&self, state: &SetupState) -> bool {
         state.plugin_api == self.plugin_api && state.receiver == self.receiver
+    }
+
+    /// Installs again after the plugin file was edited or deleted. An edited file is
+    /// kept beside the setup state first.
+    ///
+    /// # Errors
+    ///
+    /// Refuses symlinks, non-regular targets and interrupted states.
+    pub fn reinstall(&self) -> Result<SetupReport> {
+        self.validate_capture_paths()?;
+        if snapshot_target(&self.plugin_path())?.is_present() {
+            create_private_directory(&self.state_root)?;
+            fs::copy(self.plugin_path(), self.state_root.join("edited-plugin.ts"))
+                .and_then(|_| fs::remove_file(self.plugin_path()))
+                .map_err(|error| io_error("set the edited OpenCode plugin aside", &error))?;
+        }
+        self.run(SetupMode::Uninstall, SetupFault::None)?;
+        self.run(SetupMode::Apply, SetupFault::None)
     }
 
     /// Computes a snapshot-checked plan without mutation.

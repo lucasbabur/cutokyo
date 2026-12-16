@@ -301,6 +301,8 @@ export function OnboardingPage({
                 <>
                   <Check aria-hidden="true" /> Ready
                 </>
+              ) : management ? (
+                <span className="harness-row__checking">Not capturing</span>
               ) : null}
             </span>
             <RowMenu

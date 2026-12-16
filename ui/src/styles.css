@@ -684,10 +684,6 @@
     box-shadow: var(--shadow-lg);
   }
 
-  .toast > .success-message {
-    margin: 0;
-  }
-
   .data-control-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1221,6 +1217,10 @@
     background: var(--success-bg);
     padding: 10px 12px;
     color: var(--success-text);
+  }
+
+  .toast > .success-message {
+    margin: 0;
   }
 
   .success-message svg {

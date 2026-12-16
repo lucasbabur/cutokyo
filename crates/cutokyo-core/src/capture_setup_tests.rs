@@ -97,6 +97,68 @@ fn installed_capture_follows_a_moved_receiver() -> TestResult {
     Ok(())
 }
 
+/// People and other tools edit these files; repair must bring capture back.
+#[test]
+fn repair_reinstalls_entries_that_were_edited_or_deleted() -> TestResult {
+    let app = Application::new();
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
+        for deleted in [false, true] {
+            let root = tempfile::tempdir()?;
+            let spec = spec(root.path(), harness)?;
+            let target = match harness {
+                Harness::ClaudeCode => spec.roots.claude.join("settings.json"),
+                Harness::Codex => spec.roots.codex.join("hooks.json"),
+                Harness::OpenCode => spec.roots.opencode.join("plugins/cutokyo.ts"),
+                Harness::Antigravity => spec.roots.antigravity.join("hooks.json"),
+            };
+            let install =
+                app.preview_capture_setup(spec.clone(), CaptureSetupOperation::Install)?;
+            app.execute_capture_setup(&install)?;
+            let text = fs::read_to_string(&target)?;
+            if harness == Harness::OpenCode {
+                if deleted {
+                    fs::remove_file(&target)?;
+                } else {
+                    fs::write(&target, format!("{text}\n// edited\n"))?;
+                }
+            } else {
+                let mut value: serde_json::Value = serde_json::from_str(&text)?;
+                let hooks = if harness == Harness::Antigravity {
+                    &mut value["cutokyo"]
+                } else {
+                    &mut value["hooks"]
+                };
+                let hooks = hooks.as_object_mut().ok_or("hooks")?;
+                let event = hooks.keys().next().ok_or("event")?.clone();
+                if deleted {
+                    hooks.remove(&event);
+                } else {
+                    let edited = hooks[&event].to_string().replace("native-hook", "broken");
+                    hooks.insert(event, serde_json::from_str(&edited)?);
+                }
+                fs::write(&target, serde_json::to_string_pretty(&value)?)?;
+            }
+            assert!(!app.capture_setup_verified(&spec).unwrap_or(false));
+            let label = format!("{harness:?} deleted={deleted}");
+            let repair = app
+                .preview_capture_setup(spec.clone(), CaptureSetupOperation::Recover)
+                .map_err(|error| format!("{label}: {error:?}"))?;
+            let receipt = app
+                .execute_capture_setup(&repair)
+                .map_err(|error| format!("{label}: {error:?}"))?;
+            assert!(receipt.verified && receipt.changed, "{label}");
+            let again = app.preview_capture_setup(spec.clone(), CaptureSetupOperation::Recover)?;
+            assert!(!app.execute_capture_setup(&again)?.changed, "{label}");
+        }
+    }
+    Ok(())
+}
+
 /// Harnesses update themselves between any two setup calls.
 #[test]
 fn capture_setup_survives_a_harness_update() -> TestResult {

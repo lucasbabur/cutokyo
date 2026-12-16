@@ -1117,8 +1117,9 @@ mod tests {
             append(index)?;
         }
         let other = Spool::open(directory.path())?;
+        let backlog = other.pending_entries()?;
         let drain = thread::spawn(move || -> cutokyo_domain::Result<()> {
-            for entry in other.pending_entries()? {
+            for entry in backlog {
                 other.delete_fully_ingested(&entry)?;
             }
             Ok(())

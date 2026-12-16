@@ -484,10 +484,7 @@ describe("Cutokyo native Tauri application", () => {
       await searchMcp.click();
       const preferenceReceipt = await $('main .success-message[role="status"]');
       await preferenceReceipt.waitForDisplayed();
-      assert.equal(
-        await preferenceReceipt.getText(),
-        "Search MCP updated. Omitted settings were preserved.",
-      );
+      assert.equal(await preferenceReceipt.getText(), "Agent search updated.");
       await browser.waitUntil(async () => !(await searchMcp.isSelected()));
       assert.equal(await searchMcp.isSelected(), false);
       const savedConfig = readFileSync(configPath, "utf8");

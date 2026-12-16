@@ -96,7 +96,7 @@ export function SettingsPage({
     setError(null);
     try {
       await commands.patchSettings(settingsPatch);
-      const next = `${name} updated. Omitted settings were preserved.`;
+      const next = `${name} updated.`;
       setMessage(next);
       announce(next);
       resource.reload();
@@ -368,7 +368,7 @@ export function SettingsPage({
                 checked={data.search_mcp_enabled}
                 disabled={busy !== null}
                 onChange={() =>
-                  void patch("Search MCP", {
+                  void patch("Agent search", {
                     search_mcp_enabled: !data.search_mcp_enabled,
                   })
                 }

@@ -6,17 +6,17 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 /// What a check found, or why it has nothing to report yet.
 pub(crate) fn dimension_detail(dimension: &HealthDimension) -> &str {
-    dimension
-        .detail
-        .as_deref()
-        .unwrap_or_else(|| match dimension.dimension.as_str() {
-            "backup" => "No backup made yet.",
-            "restore" => "No backup restored yet.",
-            "integrity" => "Runs with diagnostics.",
-            "health_persistence" => "No failed health record.",
-            "quarantine" => "No unreadable events.",
-            _ => "Nothing recorded yet.",
-        })
+    if let Some(detail) = &dimension.detail {
+        return detail;
+    }
+    match dimension.dimension.as_str() {
+        "backup" => "No backup made yet.",
+        "restore" => "No backup restored yet.",
+        "integrity" => "Runs with diagnostics.",
+        "health_persistence" => "No failed health record.",
+        "quarantine" => "No unreadable events.",
+        _ => "Nothing recorded yet.",
+    }
 }
 
 /// Projects the shared persisted health snapshot into the desktop binding contract.
