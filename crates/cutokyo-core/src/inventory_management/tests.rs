@@ -253,6 +253,27 @@ fn mcp_conversion_edit_remove_preserves_native_comments_credentials_and_permissi
     Ok(())
 }
 #[test]
+fn cutokyo_hooks_are_owned_in_both_command_forms() {
+    let mark = "--cutokyo-owner=cutokyo-claude-v1:00000000-0000-0000-0000-000000000001";
+    for (hook, expected) in [
+        (
+            json!({"command": format!("cutokyo native-hook {mark}")}),
+            true,
+        ),
+        (
+            json!({"command": "C:\\cutokyo.exe", "args": ["native-hook", mark]}),
+            true,
+        ),
+        (
+            json!({"command": "C:\\mine.exe", "args": ["--quiet"]}),
+            false,
+        ),
+    ] {
+        assert_eq!(owned("Stop", &json!({"hooks": [hook]})), expected);
+    }
+}
+
+#[test]
 fn hook_rows_name_the_program_in_a_quoted_path() {
     for (command, program) in [
         (

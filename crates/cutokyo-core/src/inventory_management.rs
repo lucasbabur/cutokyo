@@ -313,7 +313,8 @@ fn owned(name: &str, value: &Value) -> bool {
     ) || match value {
         Value::String(command) => command.contains("--cutokyo-owner=cutokyo-claude-v1:"),
         Value::Array(values) => values.iter().any(|v| owned("", v)),
-        Value::Object(values) => ["command", "hooks"]
+        // Windows hooks run the program directly, with the owner mark in `args`.
+        Value::Object(values) => ["command", "args", "hooks"]
             .iter()
             .filter_map(|key| values.get(*key))
             .any(|v| owned("", v)),
