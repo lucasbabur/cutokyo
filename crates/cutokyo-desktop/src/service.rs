@@ -33,6 +33,10 @@ const STATE_FILE: &str = "desktop-state.json";
 /// Spool entries ingested per batch while the desktop runs; small enough that a
 /// batch finishes quickly even for multi-kilobyte transcript entries.
 const SPOOL_DRAIN_BATCH: usize = 100;
+
+/// Events ingested before the window opens: a normal day's worth shows at once, and a
+/// larger backlog drains in the background instead of holding the window back.
+const STARTUP_DRAIN: usize = 1_000;
 const DIAGNOSTIC_DIRECTORY: &str = "diagnostics";
 /// Longest a starting window waits for the writer lock. A running `cutokyo mcp serve`
 /// refreshes history in passes of about five seconds and releases the lock between
@@ -467,7 +471,8 @@ impl DesktopService {
             &owner,
         ) {
             Ok(core) => {
-                let notice = core.drain().err().map(|error| {
+                // The rest of a backlog drains in the background once the window is up.
+                let notice = core.drain_batch(STARTUP_DRAIN).err().map(|error| {
                     format!(
                         "Cutokyo opened the local store, but the startup spool drain is degraded: {}",
                         error.message
@@ -648,36 +653,22 @@ impl DesktopService {
         }
     }
 
-    /// Ingests one bounded batch of spooled hook events. The core lock is held only
-    /// to clone the writer handle, so queries keep answering while the batch runs.
-    /// Returns the observations inserted and the entries still pending.
-    pub(crate) fn drain_spool_batch(&self) -> Result<(u64, u64), String> {
+    /// Drains every pending spool entry, pausing between bounded batches. The core
+    /// lock is held only to clone the writer handle, so queries keep answering.
+    /// Returns how many observations were inserted.
+    pub(crate) fn drain_spool(&self, pause: std::time::Duration) -> Result<u64, String> {
         let owner = match &*self.core()? {
             DesktopCore::Owner(core) => Arc::clone(core),
-            DesktopCore::ReadOnly(_) | DesktopCore::Unavailable(_) => return Ok((0, 0)),
+            DesktopCore::ReadOnly(_) | DesktopCore::Unavailable(_) => return Ok(0),
         };
         let _drain = self
             .spool_drain
             .lock()
             .map_err(|_| "The spool drain lock is poisoned.".to_owned())?;
-        let report = owner
-            .drain_batch(SPOOL_DRAIN_BATCH)
-            .map_err(contract_error)?;
-        Ok((report.inserted, report.status.pending_entries))
-    }
-
-    /// Drains every pending spool entry in bounded batches, pausing between them.
-    /// Returns how many observations were inserted.
-    pub(crate) fn drain_spool(&self, pause: std::time::Duration) -> Result<u64, String> {
-        let mut inserted = 0_u64;
-        loop {
-            let (added, remaining) = self.drain_spool_batch()?;
-            inserted = inserted.saturating_add(added);
-            if remaining == 0 {
-                return Ok(inserted);
-            }
-            std::thread::sleep(pause);
-        }
+        owner
+            .drain_in_batches(usize::MAX, SPOOL_DRAIN_BATCH, || std::thread::sleep(pause))
+            .map(|report| report.inserted)
+            .map_err(contract_error)
     }
 
     #[cfg(test)]
@@ -2777,21 +2768,27 @@ mod tests {
                 _ => return Err("spool batch test requires the writer".to_owned()),
             }
         }
-        let batch = u64::try_from(SPOOL_DRAIN_BATCH).map_err(|error| error.to_string())?;
         let total = u64::try_from(total).map_err(|error| error.to_string())?;
 
-        let (inserted, remaining) = service.drain_spool_batch()?;
+        let owner = match &*service.core()? {
+            DesktopCore::Owner(core) => Arc::clone(core),
+            _ => return Err("spool batch test requires the writer".to_owned()),
+        };
+        let mut answered = Vec::new();
+        owner
+            .drain_in_batches(usize::MAX, SPOOL_DRAIN_BATCH, || {
+                answered.push(service.search_sessions(&SessionFilters::default()).is_ok());
+            })
+            .map_err(contract_error)?;
+        assert_eq!(answered, [true, true], "a query answers between batches");
         assert_eq!(
-            inserted, batch,
-            "one batch ingests at most SPOOL_DRAIN_BATCH"
+            owner
+                .diagnostic_row_counts()
+                .map_err(contract_error)?
+                .raw_observations,
+            total
         );
-        assert_eq!(remaining, total - batch);
-        // The core lock is released between batches, so a query answers mid-backlog.
-        service.search_sessions(&SessionFilters::default())?;
-
-        let inserted = service.drain_spool(std::time::Duration::ZERO)?;
-        assert_eq!(inserted, total - batch);
-        assert_eq!(service.drain_spool_batch()?, (0, 0));
+        assert_eq!(service.drain_spool(std::time::Duration::ZERO)?, 0);
         Ok(())
     }
 
