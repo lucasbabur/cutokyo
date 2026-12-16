@@ -852,6 +852,13 @@ fn ms_to_stamp(millis: Option<i64>) -> Option<Timestamp> {
     millis.and_then(super::millis_timestamp)
 }
 
+/// The identity history import gives a turn's user prompt, so a live
+/// `UserPromptSubmit` hook projects into the same message instead of a copy.
+#[must_use]
+pub fn prompt_message_id(key: &str, turn: &str, prompt: &str) -> String {
+    message_id(key, "user", turn, &cap_text(prompt, MAX_TEXT_CHARS).0)
+}
+
 fn message_id(key: &str, role: &str, turn: &str, text: &str) -> String {
     let digest = sha256_hex(format!("{role}\0{turn}\0{text}").as_bytes());
     format!("message:codex:{key}:{}", &digest[..24])

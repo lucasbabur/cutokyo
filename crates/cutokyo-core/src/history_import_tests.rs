@@ -1275,6 +1275,81 @@ fn live_capture_and_import_merge_instead_of_duplicating() -> TestResult {
     Ok(())
 }
 
+fn codex_prompt_count(import_first: bool) -> Result<usize, Box<dyn Error>> {
+    let world = world()?;
+    let path = write_codex(&world, &codex_lines(&world, "0.153.4"))?;
+    settle(&path)?;
+    if import_first {
+        run(&world, &[Harness::Codex])?;
+    }
+    // Codex's UserPromptSubmit names the session and turn but carries no prompt id.
+    let payload = json!({
+        "session_id": CODEX_ID, "turn_id": "turn-1", "hook_event_name": "UserPromptSubmit",
+        "cwd": world.project, "model": "synthetic-codex", "prompt": "Explain the synthetic build",
+    });
+    Application::new().capture_native_hook(
+        &runtime_paths(world.dir.path())?,
+        Harness::Codex,
+        "0.153.4",
+        &serde_json::to_vec(&payload)?,
+        cutokyo_domain::Timestamp::parse("2026-10-01T10:00:02Z")?,
+    )?;
+    world.core.drain()?;
+    run(&world, &[Harness::Codex])?;
+    let sessions = all(&world)?;
+    assert_eq!(sessions.len(), 1, "hook and import project one session");
+    let detail = world
+        .core
+        .session_detail(sessions[0].session_id.as_str())?
+        .ok_or("detail")?;
+    Ok(detail
+        .messages
+        .iter()
+        .filter(|m| m.text.as_deref() == Some("Explain the synthetic build"))
+        .count())
+}
+
+#[test]
+fn live_codex_prompt_hook_and_import_merge_in_either_order() -> TestResult {
+    assert_eq!(codex_prompt_count(false)?, 1, "hook first, then import");
+    assert_eq!(codex_prompt_count(true)?, 1, "import first, then hook");
+    Ok(())
+}
+
+#[test]
+fn same_second_tool_calls_keep_transcript_order() -> TestResult {
+    let world = world()?;
+    let mut lines = codex_lines(&world, "0.153.4");
+    // Every fixture item shares one start second; add commands after the first so
+    // only capture order can tell them apart.
+    for (ordinal, id) in [(8, "cmd-zz"), (9, "cmd-aa"), (10, "cmd-mm"), (11, "cmd-00")] {
+        lines.push(codex_item(
+            ordinal,
+            "2026-10-01T10:00:06.000Z",
+            &json!({"type":"CommandExecution","id":id,"command":["echo",id],"cwd":world.project,"status":"completed","exit_code":0,"aggregated_output":id}),
+        ));
+    }
+    let path = write_codex(&world, &lines)?;
+    settle(&path)?;
+    run(&world, &[Harness::Codex])?;
+    let sessions = all(&world)?;
+    let detail = world
+        .core
+        .session_detail(sessions[0].session_id.as_str())?
+        .ok_or("detail")?;
+    let order: Vec<String> = detail
+        .tool_calls
+        .iter()
+        .filter_map(|tool| tool.input.as_ref().map(ToString::to_string))
+        .collect();
+    let expected = ["synthetic", "cmd-zz", "cmd-aa", "cmd-mm", "cmd-00"];
+    assert_eq!(order.len(), expected.len(), "{order:?}");
+    for (got, want) in order.iter().zip(expected) {
+        assert!(got.contains(want), "tool order {order:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn deleted_sessions_stay_deleted_until_explicitly_restored() -> TestResult {
     let world = world()?;
