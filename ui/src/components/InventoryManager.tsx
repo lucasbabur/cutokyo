@@ -19,6 +19,7 @@ import {
   type Harness,
   type InventoryItem,
 } from "../contracts.js";
+import { LITERAL_TEXT } from "../domain/literalText.js";
 import { routeHref } from "../router.js";
 import { HARNESS_NAMES, HarnessMark } from "./HarnessMark.js";
 import { KIND_LABEL, KindIcon } from "./KindIcon.js";
@@ -380,12 +381,12 @@ export function InventoryManager({
               </Button>
             ) : null}
             <textarea
+              {...LITERAL_TEXT}
               className="source-editor tool-panel__editor"
               aria-label="Source content"
               value={content}
               readOnly={!document.editable}
               disabled={busy}
-              spellCheck={false}
               onChange={(event) => setDraft(event.currentTarget.value)}
             />
           </>

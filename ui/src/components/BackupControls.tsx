@@ -7,6 +7,7 @@ import type {
   BackupRestorePreview,
   BackupRestoreReceipt,
 } from "../contracts.js";
+import { LITERAL_TEXT } from "../domain/literalText.js";
 import { useAnnounce } from "./Announcer.js";
 import {
   Button,
@@ -182,6 +183,7 @@ export function BackupControls({
         <label className="field-stack">
           <span>Restore a backup from another location</span>
           <input
+            {...LITERAL_TEXT}
             value={otherPath}
             onChange={(event) => setOtherPath(event.currentTarget.value)}
             placeholder="Full path to a Cutokyo backup directory"
@@ -243,6 +245,7 @@ export function BackupControls({
                 <label className="field-stack">
                   <span>New backup directory</span>
                   <input
+                    {...LITERAL_TEXT}
                     disabled={busy}
                     value={destination}
                     onChange={(event) =>

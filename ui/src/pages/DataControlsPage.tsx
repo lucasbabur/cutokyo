@@ -5,6 +5,7 @@ import { useCommands, useCommandResource } from "../commands/context.js";
 import type { RetentionPreview, SessionFilters } from "../contracts.js";
 import { useAnnounce } from "../components/Announcer.js";
 import { BackupControls } from "../components/BackupControls.js";
+import { LITERAL_TEXT } from "../domain/literalText.js";
 import { DEFAULT_SESSION_FILTERS } from "../domain/sessionSearch.js";
 import {
   Button,
@@ -359,6 +360,7 @@ export function DataControlsPage() {
               Type <code>DELETE ALL LOCAL HISTORY</code> to confirm
             </span>
             <input
+              {...LITERAL_TEXT}
               value={confirmation}
               disabled={busy}
               onChange={(event) => setConfirmation(event.currentTarget.value)}

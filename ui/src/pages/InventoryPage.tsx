@@ -30,6 +30,7 @@ import {
   LoadingState,
   SuccessMessage,
 } from "../components/Primitives.js";
+import { LITERAL_TEXT } from "../domain/literalText.js";
 import { RouteNotice } from "../components/Notices.js";
 
 const SECTIONS: readonly {
@@ -238,6 +239,7 @@ export function InventoryPage() {
         <label className="search-field tools-header__search">
           <Search aria-hidden="true" />
           <input
+            {...LITERAL_TEXT}
             type="search"
             aria-label="Search installed tools"
             value={query}

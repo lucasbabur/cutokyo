@@ -17,6 +17,7 @@ import type { ActionReceipt, CommandClient } from "../contracts.js";
 import { createBrowserFixtureClient } from "../fixtures/browserAdapter.js";
 import { DashboardPage } from "./DashboardPage.js";
 import { HealthPage } from "./HealthPage.js";
+import { InventoryPage } from "./InventoryPage.js";
 import { OnboardingPage } from "./OnboardingPage.js";
 import { SessionsPage } from "./SessionsPage.js";
 
@@ -56,6 +57,16 @@ describe("desktop route components", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("region", { name: /Warnings for/ })).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it.each([
+    ["Agent tools", <InventoryPage key="tools" />],
+    ["Sessions", <SessionsPage key="sessions" sessionId={null} />],
+  ])("never autocorrects what is typed to search %s", async (_, page) => {
+    renderWithClient(createBrowserFixtureClient("populated-dashboard"), page);
+    const field = await screen.findByRole("searchbox");
+    expect(field.getAttribute("autocorrect")).toBe("off");
+    expect(field.getAttribute("spellcheck")).toBe("false");
   });
 
   it("moves focus to a route heading that renders after loading", async () => {
