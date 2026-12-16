@@ -34,6 +34,10 @@ const STATE_FILE: &str = "desktop-state.json";
 /// batch finishes quickly even for multi-kilobyte transcript entries.
 const SPOOL_DRAIN_BATCH: usize = 100;
 
+/// Shown when a second window is asked to change the history.
+const READ_ONLY_WINDOW: &str =
+    "Another Cutokyo window is already open, so this one is read-only. Use the other window.";
+
 /// Events ingested before the window opens: a normal day's worth shows at once, and a
 /// larger backlog drains in the background instead of holding the window back.
 const STARTUP_DRAIN: usize = 1_000;
@@ -486,7 +490,7 @@ impl DesktopService {
                 Ok(core) => (
                     DesktopCore::ReadOnly(core),
                     Some(format!(
-                        "Another local writer owns the store. This window is read-only: {}",
+                        "Another Cutokyo window is already open, so this one is read-only: {}",
                         write_error.message
                     )),
                 ),
@@ -950,9 +954,7 @@ impl DesktopService {
             })
             .collect::<Vec<_>>();
         if matches!(&*self.core()?, DesktopCore::ReadOnly(_)) {
-            notices.push(
-                "This window is read-only while another Cutokyo process owns writes.".to_owned(),
-            );
+            notices.push(READ_ONLY_WINDOW.to_owned());
         }
         Ok(json!({
             "meta": route_meta(if notices.is_empty() { "complete" } else { "partial" }, &notices)?,
@@ -1101,9 +1103,7 @@ impl DesktopService {
         let receipt = match &*self.core()? {
             DesktopCore::Owner(core) => core.delete_session(&id).map_err(contract_error)?,
             DesktopCore::ReadOnly(_) => {
-                return Err(
-                    "This window is read-only; the writer must perform deletion.".to_owned(),
-                );
+                return Err(READ_ONLY_WINDOW.to_owned());
             }
             DesktopCore::Unavailable(message) => return Err(message.clone()),
         };
@@ -1158,7 +1158,7 @@ impl DesktopService {
         let receipt = match &*self.core()? {
             DesktopCore::Owner(core) => core.apply_retention(&plan).map_err(contract_error)?,
             DesktopCore::ReadOnly(_) => {
-                return Err("This window is read-only; the writer must apply retention.".to_owned());
+                return Err(READ_ONLY_WINDOW.to_owned());
             }
             DesktopCore::Unavailable(message) => return Err(message.clone()),
         };
@@ -1175,7 +1175,7 @@ impl DesktopService {
         let receipt = match &*self.core()? {
             DesktopCore::Owner(core) => core.delete_all(confirmation).map_err(contract_error)?,
             DesktopCore::ReadOnly(_) => {
-                return Err("This window is read-only; the writer must delete history.".to_owned());
+                return Err(READ_ONLY_WINDOW.to_owned());
             }
             DesktopCore::Unavailable(message) => return Err(message.clone()),
         };
@@ -1224,10 +1224,7 @@ impl DesktopService {
         let backup = match &*core {
             DesktopCore::Owner(core) => core.create_backup(destination).map_err(contract_error)?,
             DesktopCore::ReadOnly(_) => {
-                return Err(
-                    "This window is read-only; the owning writer must create the backup."
-                        .to_owned(),
-                );
+                return Err(READ_ONLY_WINDOW.to_owned());
             }
             DesktopCore::Unavailable(message) => return Err(message.clone()),
         };
@@ -1238,10 +1235,7 @@ impl DesktopService {
         let backups = match &*self.core()? {
             DesktopCore::Owner(core) => core.list_backups().map_err(contract_error)?,
             DesktopCore::ReadOnly(_) => {
-                return Err(
-                    "This window is read-only; backup management requires the owning writer."
-                        .to_owned(),
-                );
+                return Err(READ_ONLY_WINDOW.to_owned());
             }
             DesktopCore::Unavailable(message) => return Err(message.clone()),
         };
@@ -1254,9 +1248,7 @@ impl DesktopService {
                 .preview_backup_restore(Path::new(path))
                 .map_err(contract_error)?,
             DesktopCore::ReadOnly(_) => {
-                return Err(
-                    "This window is read-only; the owning writer must restore history.".to_owned(),
-                );
+                return Err(READ_ONLY_WINDOW.to_owned());
             }
             DesktopCore::Unavailable(message) => return Err(message.clone()),
         };
@@ -1297,9 +1289,7 @@ impl DesktopService {
         };
         let result = match &*core {
             DesktopCore::Owner(core) => core.restore_backup(&plan).map_err(contract_error),
-            DesktopCore::ReadOnly(_) => {
-                Err("This window is read-only; the owning writer must restore history.".to_owned())
-            }
+            DesktopCore::ReadOnly(_) => Err(READ_ONLY_WINDOW.to_owned()),
             DesktopCore::Unavailable(message) => Err(message.clone()),
         };
         match result {
@@ -1527,9 +1517,7 @@ impl DesktopService {
                     local.integrity_check().map_err(contract_error)?;
                 }
                 (DesktopCore::ReadOnly(_), "spool_drain" | "integrity") => {
-                    return Err(
-                        "This window is read-only; retry from the writer process.".to_owned()
-                    );
+                    return Err(READ_ONLY_WINDOW.to_owned());
                 }
                 (_, "writer_lock") => {}
                 (_, _) => {

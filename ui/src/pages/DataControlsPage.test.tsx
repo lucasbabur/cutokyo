@@ -26,21 +26,14 @@ function setup(client = createBrowserFixtureClient("retention-delete")) {
 }
 
 describe("data policy and restored history", () => {
-  it.each([
-    [0, 0],
-    [1, 1],
-    [1, 2],
-    [2, 1],
-    [2, 2],
-  ])(
-    "uses independent singular/plural nouns for a retention receipt with %i sessions and %i search rows",
-    async (sessions, ftsRows) => {
+  it.each([0, 1, 2])(
+    "uses correct session noun when cleanup reports %i removed",
+    async (sessions) => {
       const client = createBrowserFixtureClient("retention-delete");
       const applyRetention = client.applyRetention;
       vi.spyOn(client, "applyRetention").mockImplementation(async (token) => ({
         ...(await applyRetention(token)),
         sessions,
-        ftsRows,
       }));
       const { user } = setup(client);
       const policy = await screen.findByRole("combobox", {
@@ -60,7 +53,7 @@ describe("data policy and restored history", () => {
         expect((apply as HTMLButtonElement).disabled).toBe(false),
       );
       await user.click(apply);
-      const expected = `Retention applied exactly as previewed: ${sessions} ${sessions === 1 ? "session" : "sessions"} and ${ftsRows} search ${ftsRows === 1 ? "row" : "rows"} deleted.`;
+      const expected = `Deleted ${sessions} ${sessions === 1 ? "session" : "sessions"}, as previewed.`;
       expect(await screen.findByText(expected)).toBeTruthy();
     },
   );
@@ -256,9 +249,7 @@ describe("data policy and restored history", () => {
       expect((confirm as HTMLButtonElement).disabled).toBe(false),
     );
     await user.click(confirm);
-    expect(
-      await screen.findByText(/Retention applied exactly as previewed/),
-    ).toBeTruthy();
+    expect(await screen.findByText(/Deleted .* as previewed/)).toBeTruthy();
     expect(apply).toHaveBeenCalledTimes(1);
     expect(patch).not.toHaveBeenCalled();
   });
