@@ -208,6 +208,7 @@ impl Application {
             Harness::ClaudeCode => claude_setup(spec)?.verify(),
             Harness::Codex => codex_setup(spec)?.verify(),
             Harness::OpenCode => opencode_setup(spec).verify(),
+            Harness::Antigravity => antigravity_verified(spec),
         }
     }
 
