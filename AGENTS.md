@@ -1,7 +1,7 @@
 # Agent guide
 
-Cutokyo is a local-only observability and control surface for Claude Code, Codex
-and OpenCode: one Rust application with a CLI and a Tauri desktop. Read
+Cutokyo is a local-only observability and control surface for Claude Code, Codex,
+OpenCode and Antigravity: one Rust application with a CLI and a Tauri desktop. Read
 [`README.md`](README.md) for the product and [`docs/`](docs/) for depth.
 
 ## Before changing code

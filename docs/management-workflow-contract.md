@@ -41,7 +41,7 @@ Overview totals intentionally cover at most the latest 500 sessions. Their route
 metadata visibly reports the bounded count and exact retained-history total
 whenever more sessions exist. Sessions search reaches all retained history.
 
-CLI examples use `cutokyo sessions search --query 'database migration' --page`,
+CLI examples use `cutokyo sessions search 'database migration' --page`,
 `--phrase`, `--sort newest`, and `--offset 500 --limit 50`. Without `--page`, the
 published structured CLI array shape remains available under its versioned
 contract. The read-only MCP `session_search` input adds `query_mode`, `sort`,

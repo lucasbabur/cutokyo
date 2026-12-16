@@ -186,7 +186,7 @@ with safe error codes and distinct exit codes (`64` usage, `65` invalid
 contract, `69` unavailable, `70` internal, `78` unhealthy).
 
 ```bash
-cutokyo sessions search --query "migration" --project my-project
+cutokyo sessions search "migration" --project my-project
 cutokyo sessions show SESSION_ID
 cutokyo sessions resume SESSION_ID --execute
 
@@ -202,7 +202,7 @@ cutokyo doctor --json
 <summary><b>Full command tour</b></summary>
 
 ```bash
-cutokyo sessions search --query "migration" --project my-project --json
+cutokyo sessions search "migration" --project my-project --json
 cutokyo sessions show SESSION_ID
 cutokyo sessions resume SESSION_ID            # exact command preview
 cutokyo sessions resume SESSION_ID --execute  # acknowledged visible-terminal startup
