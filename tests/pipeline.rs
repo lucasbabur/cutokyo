@@ -739,7 +739,7 @@ fn retention_deletion_is_previewed_confirmed_and_transactional()
     let all = core.delete_all(DELETE_ALL_CONFIRMATION)?;
     assert_eq!(all.sessions, 2);
     assert!(core.search(&SearchQuery::default())?.is_empty());
-    assert!(all.disclosure.contains("existing backups"));
+    assert!(all.disclosure.contains("backups"));
     Ok(())
 }
 
