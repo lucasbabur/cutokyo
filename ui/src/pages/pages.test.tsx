@@ -520,6 +520,34 @@ describe("desktop route components", () => {
     expect(preview).toHaveBeenNthCalledWith(2, "codex", "recover");
   });
 
+  it("says which agent is being checked until its plan is ready", async () => {
+    const base = createBrowserFixtureClient("onboarding-empty");
+    let finish: () => void = () => undefined;
+    const started = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const user = userEvent.setup();
+    renderWithClient(
+      {
+        ...base,
+        previewCaptureSetup: async (harness, operation) => {
+          await started;
+          return base.previewCaptureSetup(harness, operation);
+        },
+      },
+      <OnboardingPage mode="onboarding" onComplete={() => undefined} />,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "More actions for Codex" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Install Codex" }));
+    const row = screen.getByRole("listitem", { name: "Codex capture" });
+    expect(within(row).getByText("Checking…")).toBeTruthy();
+    finish();
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    expect(within(row).queryByText("Checking…")).toBeNull();
+  });
+
   it("requires the storage acknowledgement before skipping, and keeps optional egress off", async () => {
     const client = createBrowserFixtureClient("onboarding-empty");
     const user = userEvent.setup();

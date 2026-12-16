@@ -128,6 +128,8 @@ export function OnboardingPage({
   const mutationPending = useRef(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [preview, setPreview] = useState<CaptureSetupPreview | null>(null);
+  // Inspecting starts the agent itself, which can take many seconds.
+  const [inspecting, setInspecting] = useState<Harness | null>(null);
   // Results checked in this visit override the status read when the page loaded.
   const [checked, setChecked] = useState<ReadonlyMap<Harness, boolean>>(
     () => new Map(),
@@ -170,7 +172,9 @@ export function OnboardingPage({
     mutationPending.current = true;
     setSubmitting(true);
     setPreview(null);
+    setInspecting(harness);
     setSubmitError(null);
+    announce(`Checking ${HARNESS_NAMES[harness]}`);
     try {
       const plan = await commands.previewCaptureSetup(harness, operation);
       setPreview(plan);
@@ -180,6 +184,7 @@ export function OnboardingPage({
       setSubmitError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       mutationPending.current = false;
+      setInspecting(null);
       setSubmitting(false);
     }
   };
@@ -290,7 +295,9 @@ export function OnboardingPage({
               <HarnessLabel harness={item.harness} size={20} />
             </strong>
             <span className="harness-row__status">
-              {isReady(item.harness) ? (
+              {inspecting === item.harness ? (
+                <span className="harness-row__checking">Checking…</span>
+              ) : isReady(item.harness) ? (
                 <>
                   <Check aria-hidden="true" /> Ready
                 </>
@@ -379,7 +386,7 @@ export function OnboardingPage({
                 disabled={submitting}
                 onClick={() => void apply()}
               >
-                Confirm
+                {submitting ? "Working…" : "Confirm"}
               </Button>
             </>
           }
