@@ -573,10 +573,9 @@ describe("Cutokyo native Tauri application", () => {
       await confirmation.click();
       const receipt = await $('main .success-message[role="status"]');
       await receipt.waitForDisplayed();
-      assert.match(await receipt.getText(), /started in a visible terminal/);
       assert.match(
         await receipt.getText(),
-        /cannot verify native session activation/,
+        /Claude Code opened in a new terminal window/,
       );
       const audit = process.env.CUTOKYO_NATIVE_RESUME_AUDIT;
       assert.ok(audit);
