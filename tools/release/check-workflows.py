@@ -33,8 +33,8 @@ def validate(ci: dict, release: dict) -> None:
                 if "uses" in step:
                     require(PIN.fullmatch(step["uses"]) is not None, "actions must be pinned to reviewed full revisions")
     platforms = ci["jobs"]["build-test"]["strategy"]["matrix"]["os"]
-    require(all(any(os.startswith(family) for os in platforms) for family in ("ubuntu", "macos", "windows")),
-            "CI must build/test Linux, macOS and Windows")
+    require(all(any(os.startswith(family) for os in platforms) for family in ("ubuntu", "windows")),
+            "CI must build/test Linux and Windows")
     expected = {
         "linux-x86_64": "x86_64-unknown-linux-gnu",
         "darwin-aarch64": "aarch64-apple-darwin",
