@@ -253,6 +253,27 @@ fn mcp_conversion_edit_remove_preserves_native_comments_credentials_and_permissi
     Ok(())
 }
 #[test]
+fn cutokyo_hooks_are_owned_in_both_command_forms() {
+    let mark = "--cutokyo-owner=cutokyo-claude-v1:00000000-0000-0000-0000-000000000001";
+    for (hook, expected) in [
+        (
+            json!({"command": format!("cutokyo native-hook {mark}")}),
+            true,
+        ),
+        (
+            json!({"command": "C:\\cutokyo.exe", "args": ["native-hook", mark]}),
+            true,
+        ),
+        (
+            json!({"command": "C:\\mine.exe", "args": ["--quiet"]}),
+            false,
+        ),
+    ] {
+        assert_eq!(owned("Stop", &json!({"hooks": [hook]})), expected);
+    }
+}
+
+#[test]
 fn hook_rows_name_the_program_in_a_quoted_path() {
     for (command, program) in [
         (
@@ -1651,5 +1672,34 @@ fn antigravity_named_hooks_are_listed_and_only_the_users_can_be_removed()
     let v = json_value(&fs::read(&path)?)?;
     assert!(v.get("mine").is_none());
     assert!(v["cutokyo"]["PostToolUse"].is_array());
+    Ok(())
+}
+
+#[test]
+fn codex_hooks_are_listed_and_read_only() -> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let r = roots(temp.path());
+    let path = r.codex.join("hooks.json");
+    write(
+        &path,
+        br#"{"hooks": {"Stop": [
+  {"hooks": [{"type": "command", "command": "notify-send done"}]},
+  {"hooks": [{"type": "command", "command": "/bin/cutokyo --data-dir /data native-hook --harness codex --version 0.177.0"}]},
+  {"hooks": [{"type": "command", "command": "popd ; & \"C:/Apps/cutokyo.exe\" \"native-hook\" \"--harness\" \"codex\""}]}
+]}}"#,
+    )?;
+    let before = fs::read(&path)?;
+    for (name, managed) in [
+        ("Stop · notify-send", false),
+        ("Stop · cutokyo", true),
+        ("Stop · cutokyo.exe", true),
+    ] {
+        let hook = item(&r, "hook", name, Harness::Codex)?;
+        assert_eq!(hook.managed_by_cutokyo, managed, "{name}");
+        let doc = document(&r, &hook.id)?;
+        assert!(!doc.editable && !doc.removable && doc.unavailable_reason.is_some());
+        assert!(remove(&r, &temp.path().join("recovery"), &hook.id, &doc.revision).is_err());
+    }
+    assert_eq!(fs::read(&path)?, before);
     Ok(())
 }

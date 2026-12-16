@@ -39,6 +39,7 @@ import {
   HarnessMark,
 } from "../components/HarnessMark.js";
 import { RouteNotice } from "../components/Notices.js";
+import { LITERAL_TEXT } from "../domain/literalText.js";
 import { formatInteger } from "../domain/reconcile.js";
 import {
   DEFAULT_SESSION_FILTERS,
@@ -197,6 +198,7 @@ function SessionHistory() {
           <span className="sr-only">Search session content</span>
           <Search aria-hidden="true" />
           <input
+            {...LITERAL_TEXT}
             ref={searchRef}
             type="search"
             aria-label="Search session content"

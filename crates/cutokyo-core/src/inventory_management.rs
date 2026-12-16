@@ -24,6 +24,7 @@ pub(crate) use sync::{apply as sync_apply, preview as sync_preview};
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_FILES: usize = 2048;
+const CODEX_HOOK: &str = "Codex trusts hooks by their position in the file, so a change here could make it stop running the others, including Cutokyo's. Edit the file, then review it with /hooks in Codex.";
 const OWNED: &str = "This is a Cutokyo-owned capture/search entry. Manage it through Cutokyo setup or Settings, not the inventory editor.";
 /// Management failure messages omit document contents and credentials.
 pub type InventoryResult<T> = Result<T, String>;
@@ -311,9 +312,16 @@ fn owned(name: &str, value: &Value) -> bool {
             | "cutokyo-capture"
             | "cutokyo-capture@local"
     ) || match value {
-        Value::String(command) => command.contains("--cutokyo-owner=cutokyo-claude-v1:"),
+        Value::String(command) => {
+            command.contains("--cutokyo-owner=cutokyo-claude-v1:")
+                // Codex hooks carry no owner mark; PowerShell quotes every argument.
+                || command
+                    .replace('"', "")
+                    .contains(" native-hook --harness codex")
+        }
         Value::Array(values) => values.iter().any(|v| owned("", v)),
-        Value::Object(values) => ["command", "hooks"]
+        // Windows hooks run the program directly, with the owner mark in `args`.
+        Value::Object(values) => ["command", "args", "hooks"]
             .iter()
             .filter_map(|key| values.get(*key))
             .any(|v| owned("", v)),
@@ -907,7 +915,7 @@ fn scan_harness(
     let root = roots.root(h, project);
     for name in match h {
         Harness::ClaudeCode => vec!["settings.json", "settings.local.json", "mcp.json"],
-        Harness::Codex => vec!["config.toml"],
+        Harness::Codex => vec!["config.toml", "hooks.json"],
         Harness::OpenCode => vec!["opencode.json", "opencode.jsonc"],
         Harness::Antigravity => vec!["mcp_config.json", "hooks.json"],
     } {
@@ -1251,6 +1259,11 @@ fn source_value(e: &Entry, snapshot: &Snapshot) -> InventoryResult<Value> {
         _ => Err("Not a configuration node".into()),
     }
 }
+/// Why a Codex hook group is read-only here: moving one untrusts those after it.
+fn codex_hook_refusal(e: &Entry) -> Option<String> {
+    let grouped = matches!(&e.source, Source::Node { index: Some(_), .. });
+    (e.harness == Harness::Codex && e.item.kind == "hook" && grouped).then(|| CODEX_HOOK.to_owned())
+}
 /// A linked skill is edited through its resolved `SKILL.md`, which must be a regular
 /// file owned by the user (the owner of the home directory) outside dependency trees.
 fn linked_edit_refusal(roots: &InventoryRoots, e: &Entry) -> Option<String> {
@@ -1384,7 +1397,11 @@ pub(crate) fn document(roots: &InventoryRoots, id: &str) -> InventoryResult<Inve
             },
         ),
     };
-    let owned_reason = e.item.managed_by_cutokyo.then(|| OWNED.to_owned());
+    let owned_reason = e
+        .item
+        .managed_by_cutokyo
+        .then(|| OWNED.to_owned())
+        .or_else(|| codex_hook_refusal(&e));
     let edit_reason = owned_reason
         .clone()
         .or_else(|| linked_edit_refusal(roots, &e));
@@ -1426,6 +1443,9 @@ fn checked(roots: &InventoryRoots, id: &str, revision: &str) -> InventoryResult<
     let e = resolve(roots, id)?;
     if e.item.managed_by_cutokyo {
         return Err(OWNED.into());
+    }
+    if let Some(reason) = codex_hook_refusal(&e) {
+        return Err(reason);
     }
     let s = snapshot(&e)?;
     if s.revision != revision {
