@@ -159,6 +159,31 @@ fn repair_reinstalls_entries_that_were_edited_or_deleted() -> TestResult {
     Ok(())
 }
 
+/// Someone removes the agent first and Cutokyo second.
+#[test]
+fn removal_does_not_need_the_harness() -> TestResult {
+    let app = Application::new();
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
+        let root = tempfile::tempdir()?;
+        let installed = spec(root.path(), harness)?;
+        let plan = app.preview_capture_setup(installed.clone(), CaptureSetupOperation::Install)?;
+        app.execute_capture_setup(&plan)?;
+        let gone = CaptureSetupSpec {
+            native_executable: installed.receiver.clone(),
+            version: "unknown".into(),
+            ..installed
+        };
+        let plan = app.preview_capture_setup(gone, CaptureSetupOperation::Uninstall)?;
+        assert!(app.execute_capture_setup(&plan)?.changed, "{harness:?}");
+    }
+    Ok(())
+}
+
 /// Harnesses update themselves between any two setup calls.
 #[test]
 fn capture_setup_survives_a_harness_update() -> TestResult {

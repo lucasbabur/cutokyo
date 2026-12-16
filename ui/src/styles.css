@@ -824,35 +824,6 @@
     color: var(--danger-icon);
   }
 
-  .live-indicator {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--danger-text);
-    font-size: var(--font-size-2xs);
-    font-weight: 760;
-    letter-spacing: 0.045em;
-    text-transform: uppercase;
-    white-space: nowrap;
-  }
-
-  .live-indicator > span {
-    width: 7px;
-    height: 7px;
-    border-radius: 99px;
-    background: var(--danger-icon);
-    box-shadow: 0 0 0 3px rgb(196 71 47 / 12%);
-  }
-
-  .quiet-indicator,
-  .quiet-label {
-    color: var(--text-muted);
-    font-size: var(--font-size-2xs);
-    font-weight: 680;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-  }
-
   .startup-notice {
     display: flex;
     align-items: flex-start;
@@ -2583,13 +2554,6 @@
     display: grid;
     min-width: 0;
     gap: 16px;
-  }
-
-  .inventory-manager .quiet-label {
-    font-size: var(--font-size-xs);
-    font-weight: 400;
-    letter-spacing: normal;
-    text-transform: none;
   }
 
   .inventory-manager__actions {

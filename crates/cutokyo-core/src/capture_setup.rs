@@ -133,7 +133,7 @@ impl Application {
     ///
     /// # Errors
     /// Returns actionable executable absence, timeout or invalid version output.
-    pub fn capture_harness_executable(&self, harness: Harness) -> Result<PathBuf> {
+    fn capture_harness_executable(harness: Harness) -> Result<PathBuf> {
         let name = match harness {
             Harness::ClaudeCode => "claude",
             Harness::Codex => "codex",
@@ -143,13 +143,33 @@ impl Application {
         crate::executables::find(name).ok_or_else(|| unavailable(format!("{} is not installed, or Cutokyo cannot find its {name} command. Install it, then restart Cutokyo.", crate::inventory_management::harness_label(harness))))
     }
 
+    /// The harness executable and version a setup plan binds. Removal edits files
+    /// only, so a harness that was uninstalled first must not keep hooks that call
+    /// Cutokyo: the receiver stands in for it.
+    ///
+    /// # Errors
+    /// Returns actionable executable absence, timeout or invalid version output.
+    pub fn capture_harness(
+        &self,
+        harness: Harness,
+        operation: CaptureSetupOperation,
+        receiver: &Path,
+    ) -> Result<(PathBuf, String)> {
+        let found = Self::capture_harness_executable(harness)
+            .and_then(|executable| Ok((executable, Self::capture_harness_version(harness)?)));
+        if operation == CaptureSetupOperation::Uninstall {
+            return Ok(found.unwrap_or_else(|_| (receiver.to_path_buf(), "unknown".to_owned())));
+        }
+        found
+    }
+
     /// Reads the selected native executable's version without mutation.
     ///
     /// # Errors
     /// Returns actionable executable absence, timeout or invalid version output.
-    pub fn capture_harness_version(&self, harness: Harness) -> Result<String> {
+    fn capture_harness_version(harness: Harness) -> Result<String> {
         use claude_code::CommandRunner as _;
-        let executable = self.capture_harness_executable(harness)?;
+        let executable = Self::capture_harness_executable(harness)?;
         let output = claude_code::SystemCommandRunner.run(&executable, &["--version"])?;
         if output.exit_code != Some(0) {
             return Err(unavailable(format!(

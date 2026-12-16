@@ -1112,8 +1112,11 @@ fn capture_setup(
     } else {
         cutokyo_core::app::CaptureSetupOperation::Install
     };
-    let install = !dry_run && operation == cutokyo_core::app::CaptureSetupOperation::Install;
-    let plan = app.preview_capture_setup(capture_spec(app, paths, harness, install)?, operation)?;
+    let install = !dry_run && operation != cutokyo_core::app::CaptureSetupOperation::Uninstall;
+    let plan = app.preview_capture_setup(
+        capture_spec(app, paths, harness, operation, install)?,
+        operation,
+    )?;
     if dry_run {
         json_success("capture-setup", &plan.preview)
     } else {
@@ -1125,14 +1128,17 @@ fn capture_spec(
     app: &Application,
     paths: &RuntimePaths,
     harness: cutokyo_domain::Harness,
+    operation: cutokyo_core::app::CaptureSetupOperation,
     install: bool,
 ) -> Result<cutokyo_core::app::CaptureSetupSpec, ContractError> {
+    let receiver = cli_path(paths, install)?;
+    let (native_executable, version) = app.capture_harness(harness, operation, &receiver)?;
     Ok(cutokyo_core::app::CaptureSetupSpec {
         roots: inventory_roots()?,
         paths: paths.clone(),
-        receiver: cli_path(paths, install)?,
-        native_executable: app.capture_harness_executable(harness)?,
-        version: app.capture_harness_version(harness)?,
+        receiver,
+        native_executable,
+        version,
         harness,
     })
 }
@@ -1202,21 +1208,13 @@ fn uninstall(app: &Application, paths: &RuntimePaths) -> Result<CommandSuccess, 
         Harness::Antigravity,
     ] {
         let key = harness.as_str();
-        let outcome = match capture_spec(app, paths, harness, false).and_then(|spec| {
-            app.preview_capture_setup(spec, cutokyo_core::app::CaptureSetupOperation::Uninstall)
-        }) {
-            Ok(plan) => {
-                if app.execute_capture_setup(&plan)?.changed {
-                    json!("removed")
-                } else {
-                    json!("not_installed")
-                }
-            }
-            // Without the harness there is nothing to inspect or call the hooks.
-            Err(error) if error.code == ErrorCode::CapabilityUnavailable => {
-                json!("harness_not_found")
-            }
-            Err(error) => return Err(error),
+        let operation = cutokyo_core::app::CaptureSetupOperation::Uninstall;
+        let spec = capture_spec(app, paths, harness, operation, false)?;
+        let plan = app.preview_capture_setup(spec, operation)?;
+        let outcome = if app.execute_capture_setup(&plan)?.changed {
+            json!("removed")
+        } else {
+            json!("not_installed")
         };
         capture.insert(key.to_owned(), outcome);
     }

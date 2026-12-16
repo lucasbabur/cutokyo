@@ -739,11 +739,12 @@ impl DesktopService {
             Harness::Antigravity,
         ]
         .map(|harness| {
-            self.capture_setup_spec(harness).is_ok_and(|spec| {
-                self.application
-                    .capture_setup_verified(&spec)
-                    .unwrap_or(false)
-            })
+            self.capture_setup_spec(harness, cutokyo_core::app::CaptureSetupOperation::Install)
+                .is_ok_and(|spec| {
+                    self.application
+                        .capture_setup_verified(&spec)
+                        .unwrap_or(false)
+                })
         });
         let mut state = self.mutable()?;
         self.refresh_desktop_state(&mut state)?;
@@ -780,23 +781,23 @@ impl DesktopService {
     fn capture_setup_spec(
         &self,
         harness: Harness,
+        operation: cutokyo_core::app::CaptureSetupOperation,
     ) -> Result<cutokyo_core::app::CaptureSetupSpec, String> {
+        let receiver = self
+            .application
+            .native_hook_receiver(stable_cli(&self.root))
+            .map_err(contract_error)?;
+        let (native_executable, version) = self
+            .application
+            .capture_harness(harness, operation, &receiver)
+            .map_err(contract_error)?;
         Ok(cutokyo_core::app::CaptureSetupSpec {
             roots: self.inventory_roots()?,
             paths: self.paths.clone(),
             harness,
-            receiver: self
-                .application
-                .native_hook_receiver(stable_cli(&self.root))
-                .map_err(contract_error)?,
-            native_executable: self
-                .application
-                .capture_harness_executable(harness)
-                .map_err(contract_error)?,
-            version: self
-                .application
-                .capture_harness_version(harness)
-                .map_err(contract_error)?,
+            receiver,
+            native_executable,
+            version,
         })
     }
 
@@ -805,7 +806,7 @@ impl DesktopService {
         harness: Harness,
         operation: cutokyo_core::app::CaptureSetupOperation,
     ) -> Result<Value, String> {
-        self.retain_capture_plan(self.capture_setup_spec(harness)?, operation)
+        self.retain_capture_plan(self.capture_setup_spec(harness, operation)?, operation)
     }
 
     fn retain_capture_plan(
@@ -886,7 +887,10 @@ impl DesktopService {
                 for harness in &selected {
                     let verified = self
                         .application
-                        .capture_setup_verified(&self.capture_setup_spec(*harness)?)
+                        .capture_setup_verified(&self.capture_setup_spec(
+                            *harness,
+                            cutokyo_core::app::CaptureSetupOperation::Install,
+                        )?)
                         .map_err(contract_error)?;
                     if !verified {
                         return Err(format!(
@@ -956,7 +960,7 @@ impl DesktopService {
             "quotas": [],
             "contextBreakdown": Value::Null,
             "conflicts": conflicts,
-            "captureLive": false,
+            "totalSessions": page.total,
         }))
     }
 
@@ -1626,7 +1630,9 @@ impl DesktopService {
             Harness::Antigravity,
         ] {
             // An agent that is not installed here has nothing to capture.
-            let Ok(spec) = self.capture_setup_spec(harness) else {
+            let Ok(spec) =
+                self.capture_setup_spec(harness, cutokyo_core::app::CaptureSetupOperation::Install)
+            else {
                 continue;
             };
             match self.application.refresh_moved_capture(spec) {

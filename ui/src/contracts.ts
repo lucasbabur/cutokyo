@@ -344,7 +344,8 @@ export interface DashboardResponse {
     readonly provenance: Provenance;
   } | null;
   readonly conflicts: readonly SourceConflict[];
-  readonly captureLive: boolean;
+  /** Every stored session; `sessions` holds only the latest 500. */
+  readonly totalSessions: number;
 }
 
 export interface SessionMatch {
