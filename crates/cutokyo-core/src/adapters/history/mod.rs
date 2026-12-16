@@ -208,7 +208,7 @@ pub(crate) fn parse_timestamp(value: Option<&str>) -> Option<Timestamp> {
 }
 
 pub(crate) fn millis_timestamp(millis: i64) -> Option<Timestamp> {
-    Timestamp::from_unix_timestamp(millis.div_euclid(1000)).ok()
+    Timestamp::from_unix_timestamp_millis(millis).ok()
 }
 
 /// Splits an absolute working directory into the project fields every observation

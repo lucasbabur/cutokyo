@@ -1790,10 +1790,14 @@ fn opencode_shell_commands_that_exit_non_zero_are_failed_calls() -> TestResult {
         "INSERT INTO message(id, session_id, time_created, time_updated, data) VALUES ('msg_a',?1,1790000002000,1790000002000,?2)",
         rusqlite::params![OPENCODE_ID, json!({"role":"assistant","modelID":"synthetic-model"}).to_string()],
     )?;
-    for (part, exit) in [("prt_fail", 1), ("prt_ok", 0)] {
+    // Both calls start in the same second; the one that worked started first.
+    for (part, exit, start) in [
+        ("prt_fail", 1, 1_790_000_002_500_i64),
+        ("prt_ok", 0, 1_790_000_002_100),
+    ] {
         let data = json!({"type":"tool","tool":"bash","callID":format!("call_{part}"),"state":{
             "status":"completed","input":{"command":"cat missing"},"output":"out",
-            "metadata":{"exit":exit},"time":{"start":1_790_000_002_000_i64,"end":1_790_000_003_000_i64}}});
+            "metadata":{"exit":exit},"time":{"start":start,"end":1_790_000_003_000_i64}}});
         db.execute(
             "INSERT INTO part(id, message_id, session_id, time_created, time_updated, data) VALUES (?1,'msg_a',?2,1790000003000,1790000003000,?3)",
             rusqlite::params![part, OPENCODE_ID, data.to_string()],
@@ -1805,14 +1809,19 @@ fn opencode_shell_commands_that_exit_non_zero_are_failed_calls() -> TestResult {
     run(&world, &[Harness::OpenCode])?;
     let connection = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
     let mut statement =
-        connection.prepare("SELECT input_json, state FROM tool_calls ORDER BY state")?;
+        connection.prepare("SELECT started_at, state FROM tool_calls ORDER BY started_at")?;
     let rows = statement
         .query_map([], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
-    let states: Vec<&str> = rows.iter().map(|(_, state)| state.as_str()).collect();
-    assert_eq!(states, vec!["failed", "succeeded"]);
+    assert_eq!(
+        rows,
+        [
+            ("2026-09-21T14:13:22.1Z".into(), "succeeded".into()),
+            ("2026-09-21T14:13:22.5Z".into(), "failed".into()),
+        ]
+    );
     Ok(())
 }
 
