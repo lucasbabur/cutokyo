@@ -830,6 +830,11 @@ impl DesktopService {
             .application
             .execute_capture_setup(&plan)
             .map_err(contract_error)?;
+        if receipt.verified {
+            // Setup may have just created the agent's configuration directory, so
+            // the registration done at startup could not include this agent.
+            self.reconcile_search_mcp();
+        }
         let message = if receipt.verified {
             "Native capture configuration installed and verified. Restart the harness; live event and transcript coverage remain unknown until evidence arrives."
         } else {

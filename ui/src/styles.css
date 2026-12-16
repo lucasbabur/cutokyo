@@ -3504,6 +3504,10 @@
     font-weight: 650;
   }
 
+  .harness-row__checking {
+    color: var(--text-muted);
+  }
+
   .harness-row__status svg {
     width: 14px;
     height: 14px;

@@ -26,6 +26,24 @@ fn browse() -> CompleteOnboardingRequest {
     }
 }
 
+/// Setup may create the agent's configuration directory, so the search server is
+/// registered again. Test binaries have no CLI beside them: the attempt leaves a notice.
+#[cfg(unix)]
+fn apply_offers_search(
+    service: &DesktopService,
+    roots: &InventoryRoots,
+    token: &str,
+) -> TestResult {
+    let notice = || service.search_mcp_notice.lock().map_or(None, |n| n.clone());
+    if let Ok(mut test_roots) = service.inventory_test_roots.lock() {
+        *test_roots = Some(roots.clone());
+    }
+    assert_eq!(notice(), None);
+    assert_eq!(service.apply_capture_setup(token)?["verified"], true);
+    assert!(notice().is_some());
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn setup_tokens_are_snapshot_bound_consumed_once_and_browse_saves_no_capture_claim() -> TestResult {
@@ -105,7 +123,7 @@ fn setup_tokens_are_snapshot_bound_consumed_once_and_browse_saves_no_capture_cla
         );
         let fresh = service.retain_capture_plan(spec, CaptureSetupOperation::Install)?;
         let token = fresh["previewToken"].as_str().ok_or("fresh token")?;
-        assert_eq!(service.apply_capture_setup(token)?["verified"], true);
+        apply_offers_search(&service, &roots, token)?;
         assert!(
             service.apply_capture_setup(token).is_err(),
             "consumed token cannot execute twice"
