@@ -18,7 +18,7 @@ Local history, exact resume and tool management for Claude Code, Codex, OpenCode
 
 <br />
 
-<img src="docs/assets/overview.png" alt="The Cutokyo desktop app showing sessions, token usage per harness, and quota windows (sample data)" width="900" />
+<img src="docs/assets/overview.png" alt="The Cutokyo desktop app showing sessions, tokens and estimated cost per agent (sample data)" width="900" />
 <br /><sub>Overview with sample data</sub>
 
 </div>
@@ -84,7 +84,7 @@ MCP server, skill and instruction file each harness is missing in one command, a
 
 ### 📊 See usage across harnesses
 
-Token usage per harness and quota windows. When two sources report the same
+Token usage and estimated cost per harness. When two sources report the same
 request, Cutokyo shows which one it counted and why, so nothing is counted
 twice. Cost is an estimate at public API list prices, with the harness's own
 figure for models that have none.
@@ -115,7 +115,7 @@ action.
 
 <div align="center">
 <img src="docs/assets/sessions.png" alt="Searching sessions with highlighted matches across harnesses" width="49%" />
-<img src="docs/assets/agent-tools.png" alt="Agent tools inventory with a skill open for management" width="49%" />
+<img src="docs/assets/agent-tools.png" alt="Skills, MCP servers and instruction files across four agents" width="49%" />
 </div>
 
 ## Supported harnesses
