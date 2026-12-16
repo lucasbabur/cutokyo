@@ -66,13 +66,13 @@ jobs:
           pnpm --dir ui exec prettier --check .
           pnpm --dir ui exec vitest run
           pnpm --dir ui knip
-      - name: Browser journeys and accessibility
-        run: pnpm --dir ui test:e2e:web
       - name: cargo deny check licenses bans
         # Built here: the packaged action needs Docker Hub, which has refused GitHub's runners.
         run: |
           python3 tools/scripts/source-snapshot.py --root "${{ github.workspace }}" --manifest "$RUNNER_TEMP/install-deny-source.json" -- cargo install cargo-deny --version 0.20.2 --locked
           cargo deny check licenses bans
+      - name: Browser journeys and accessibility
+        run: pnpm --dir ui test:e2e:web
       - name: typos
         uses: crate-ci/typos@68c865732f1410b4c54c201789de2b2f914ef2ec # v1
 
