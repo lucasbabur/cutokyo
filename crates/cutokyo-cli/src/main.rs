@@ -92,17 +92,7 @@ enum CliCommand {
         command: inventory::InventoryCommand,
     },
     /// Make MCP servers, skills and instruction files match across all harnesses.
-    Sync {
-        /// Harness whose copy wins when copies differ.
-        #[arg(long, value_parser = ["claude_code", "codex", "opencode", "antigravity"])]
-        from: Option<String>,
-        /// Also sync this project's native files, not only user-level ones.
-        #[arg(long)]
-        project: Option<PathBuf>,
-        /// Write the previewed changes, keeping private recovery copies.
-        #[arg(long)]
-        apply: bool,
-    },
+    Sync(sync::Arguments),
     /// Preview or apply a stable retention plan.
     Retention {
         #[command(subcommand)]
@@ -622,11 +612,7 @@ fn run(
         Some(CliCommand::Uninstall) => uninstall(app, paths),
         Some(CliCommand::Sessions { command }) => sessions(app, paths, command),
         Some(CliCommand::History { command }) => history(app, paths, command),
-        Some(CliCommand::Sync {
-            from,
-            project,
-            apply,
-        }) => sync::run(app, paths, from.as_deref(), project.as_ref(), apply),
+        Some(CliCommand::Sync(arguments)) => sync::run(app, paths, arguments),
         Some(CliCommand::Inventory { project, command }) => {
             inventory::run(app, paths, project.as_ref(), command)
         }
@@ -1977,7 +1963,7 @@ fn command_name(command: Option<&CliCommand>) -> &'static str {
         Some(CliCommand::Sessions { .. }) => "sessions",
         Some(CliCommand::History { .. }) => "history",
         Some(CliCommand::Inventory { .. }) => "inventory",
-        Some(CliCommand::Sync { .. }) => "sync",
+        Some(CliCommand::Sync(_)) => "sync",
         Some(CliCommand::Retention { .. }) => "retention",
         Some(CliCommand::Config { .. }) => "config",
         Some(CliCommand::CaptureSetup { .. }) => "capture-setup",
@@ -2032,6 +2018,20 @@ mod tests {
                 .is_ok()
         );
         assert!(Cli::try_parse_from(["cutokyo", "sync", "--from", "cursor"]).is_err());
+        assert!(
+            Cli::try_parse_from([
+                "cutokyo",
+                "sync",
+                "--from",
+                "claude_code",
+                "--to",
+                "codex,antigravity",
+                "--only",
+                "skill",
+            ])
+            .is_ok()
+        );
+        assert!(Cli::try_parse_from(["cutokyo", "sync", "--to", "codex"]).is_err());
         assert!(Cli::try_parse_from(["cutokyo", "sync", "--project"]).is_err());
     }
 

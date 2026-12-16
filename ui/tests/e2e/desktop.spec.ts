@@ -791,7 +791,7 @@ test("agent tool rows show description, kind symbols, harness marks and an align
         return { top: box.top, bottom: box.bottom };
       }),
     );
-  expect(boxes).toHaveLength(2);
+  expect(boxes).toHaveLength(3);
   for (const box of boxes) {
     expect(Math.abs(box.bottom - box.top - 34)).toBeLessThanOrEqual(1);
     expect(Math.abs(box.top - boxes[0]!.top)).toBeLessThanOrEqual(1);

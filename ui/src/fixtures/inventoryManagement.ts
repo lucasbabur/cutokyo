@@ -5,6 +5,7 @@ import {
   type Harness,
   type InventoryDocument,
   type InventoryItem,
+  type SkillCopyPlan,
 } from "../contracts.js";
 import type { FixtureState } from "./scenarios.js";
 
@@ -21,6 +22,7 @@ type ManagementCommands = Pick<
   | "saveInventoryDocument"
   | "removeInventoryItem"
   | "installInventoryItem"
+  | "copySkills"
   | "setInventoryItemEnabled"
 >;
 
@@ -124,6 +126,52 @@ export function createInventoryFixtureManagement(
   });
 
   return {
+    async copySkills(from, to, apply): Promise<SkillCopyPlan> {
+      const skills = state.inventory.items.filter(
+        (item) => item.kind === "skill" && !item.managedByCutokyo,
+      );
+      const source = skills.filter((item) => item.harnesses.includes(from));
+      const missing = source.flatMap((item) =>
+        to
+          .filter(
+            (harness) =>
+              !skills.some(
+                (entry) =>
+                  entry.name === item.name && entry.harnesses.includes(harness),
+              ),
+          )
+          .map((harness) => ({ item, harness })),
+      );
+      if (apply) {
+        state.inventory = {
+          ...state.inventory,
+          items: [
+            ...state.inventory.items,
+            ...missing.map(({ item, harness }) => ({
+              ...item,
+              id: `${item.id}-copy-${harness}`,
+              harnesses: [harness],
+              origin: `~/${ROOTS[harness]}/skills/${item.name}`,
+            })),
+          ],
+        };
+      }
+      const copied = new Set(missing.map(({ item }) => item.name));
+      return {
+        actions: missing.map(({ item, harness }) => ({
+          name: item.name,
+          operation: "add",
+          to: [harness],
+          destination: `~/${ROOTS[harness]}/skills/${item.name}`,
+          droppedFields: [],
+          status: apply ? "applied" : "planned",
+          message: null,
+        })),
+        conflicts: [],
+        skipped: [],
+        inSync: source.filter((item) => !copied.has(item.name)).length,
+      };
+    },
     async getInventoryDocument(itemId) {
       return structuredClone(document(itemId));
     },

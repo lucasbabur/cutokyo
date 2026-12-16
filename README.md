@@ -76,7 +76,8 @@ own session.
 One inventory of every MCP server, skill, hook, plugin and instruction file
 across all three harnesses. Read the real source, edit or remove it with a recovery copy kept,
 or copy a skill into another harness with a preview first. `cutokyo sync` copies every
-MCP server, skill and instruction file each harness is missing in one command.
+MCP server, skill and instruction file each harness is missing in one command, and
+**Copy skills** moves all your skills from one agent to the others.
 
 </td>
 <td valign="top">
@@ -227,6 +228,7 @@ cutokyo inventory remove ITEM_ID --revision REVISION --confirm-item ITEM_ID
 cutokyo sync                              # preview what each harness is missing
 cutokyo sync --from claude_code           # Claude Code's copy wins where copies differ
 cutokyo sync --from claude_code --apply   # write it, keeping recovery copies
+cutokyo sync --from claude_code --to codex,antigravity --only skill   # copy skills one way
 cutokyo sync --project ./my-project       # include that project's native files
 ```
 

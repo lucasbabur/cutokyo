@@ -33,7 +33,7 @@ pub use crate::{
     },
     inventory_management::{
         InventoryDocument, InventoryReceipt, InventoryRoots, LiveInventory, LiveInventoryItem,
-        SyncAction, SyncConflict, SyncPlan, SyncSkip,
+        SyncAction, SyncConflict, SyncPlan, SyncRequest, SyncSkip,
     },
     store::{
         BackupInfo, BackupManifest, BackupRestorePlan, CheckpointMode, CheckpointResult,
@@ -452,7 +452,7 @@ impl Application {
     }
 
     /// Previews, or with `apply` writes, the copies that make MCP servers, skill bundles
-    /// and instruction files match across harnesses. `source` wins when copies differ.
+    /// and instruction files match across harnesses, within what `request` selects.
     ///
     /// # Errors
     /// Fails when discovery or the mutation lock is unavailable; individual copy
@@ -461,13 +461,13 @@ impl Application {
         &self,
         roots: &InventoryRoots,
         recovery: &Path,
-        source: Option<Harness>,
+        request: &SyncRequest,
         apply: bool,
     ) -> std::result::Result<SyncPlan, String> {
         if apply {
-            crate::inventory_management::sync_apply(roots, recovery, source)
+            crate::inventory_management::sync_apply(roots, recovery, request)
         } else {
-            crate::inventory_management::sync_preview(roots, source)
+            crate::inventory_management::sync_preview(roots, request)
         }
     }
 

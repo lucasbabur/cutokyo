@@ -19,7 +19,7 @@ use toml_edit::{DocumentMut, Item};
 mod describe;
 mod mcp_convert;
 mod sync;
-pub use sync::{SyncAction, SyncConflict, SyncPlan, SyncSkip};
+pub use sync::{SyncAction, SyncConflict, SyncPlan, SyncRequest, SyncSkip};
 pub(crate) use sync::{apply as sync_apply, preview as sync_preview};
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;

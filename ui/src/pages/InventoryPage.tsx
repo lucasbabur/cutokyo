@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Copy,
   LayoutGrid,
   Plus,
   RefreshCw,
@@ -14,6 +15,7 @@ import {
   type InventoryItem,
   type InventoryKind,
 } from "../contracts.js";
+import { CopySkills } from "../components/CopySkills.js";
 import { useAnnounce } from "../components/Announcer.js";
 import { HARNESS_NAMES, HarnessMark } from "../components/HarnessMark.js";
 import {
@@ -119,6 +121,7 @@ export function InventoryPage() {
   );
   const [receipt, setReceipt] = useState<string | null>(null);
   const [toggleError, setToggleError] = useState<string | null>(null);
+  const [copying, setCopying] = useState(false);
   const [toggling, setToggling] = useState<ReadonlySet<string>>(new Set());
   const announce = useAnnounce();
   const rowButtons = useRef(new Map<string, HTMLButtonElement>());
@@ -242,6 +245,10 @@ export function InventoryPage() {
             placeholder="Search tools"
           />
         </label>
+        <Button size="small" onClick={() => setCopying(true)}>
+          <Copy aria-hidden="true" />
+          Copy skills
+        </Button>
         <Button
           size="small"
           aria-label="Rescan installations"
@@ -252,6 +259,16 @@ export function InventoryPage() {
           <RefreshCw aria-hidden="true" />
         </Button>
       </header>
+      {copying ? (
+        <CopySkills
+          present={new Set(data.items.flatMap((item) => item.harnesses))}
+          onClose={() => setCopying(false)}
+          onComplete={(message) => {
+            setCopying(false);
+            complete(message);
+          }}
+        />
+      ) : null}
       <RouteNotice meta={data.meta} />
       {resource.state === "error" ? (
         <ErrorState

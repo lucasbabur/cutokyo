@@ -23,6 +23,7 @@ import type {
   HealthResponse,
   InventoryDocument,
   InventoryResponse,
+  SkillCopyPlan,
   OnboardingResponse,
   PluginVerification,
   ProxyPreview,
@@ -132,6 +133,8 @@ export function createTauriCommandClient(): CommandClient {
         revision,
         harness,
       }),
+    copySkills: (from, to, apply) =>
+      command<SkillCopyPlan>("copy_skills", { from, to, apply }),
     setInventoryItemEnabled: (itemId, revision, enabled) =>
       command<ActionReceipt>("set_inventory_item_enabled", {
         itemId,

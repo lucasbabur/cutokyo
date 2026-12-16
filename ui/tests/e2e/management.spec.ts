@@ -69,6 +69,27 @@ test("skill install and removal keep the independent original", async ({
   ).toBeVisible();
 });
 
+test("copying skills previews, stays usable at 900px, and reports the result", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 900, height: 700 });
+  await page.goto(inventoryUrl);
+  const open = page.getByRole("button", { name: "Copy skills", exact: true });
+  const label = await open.boundingBox();
+  expect(label!.width).toBeGreaterThan(label!.height * 2);
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Copy skills" });
+  await dialog
+    .getByRole("combobox", { name: "Copy from" })
+    .selectOption("opencode");
+  await expect(dialog.getByText("protocol-check")).toBeVisible();
+  const scan = await new AxeBuilder({ page }).analyze();
+  expect(scan.violations).toEqual([]);
+  await dialog.getByRole("button", { name: "Copy 1 skill" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(/^Copied 1 skill to/).first()).toBeVisible();
+});
+
 test("shared instructions explain affected harnesses and editor passes accessibility", async ({
   page,
 }) => {

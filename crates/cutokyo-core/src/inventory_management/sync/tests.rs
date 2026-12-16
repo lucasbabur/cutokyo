@@ -15,6 +15,12 @@ fn roots(root: &Path) -> InventoryRoots {
         projects: vec![],
     }
 }
+fn from(source: Option<Harness>) -> SyncRequest {
+    SyncRequest {
+        source,
+        ..SyncRequest::default()
+    }
+}
 fn write(path: &Path, bytes: &[u8]) -> TestResult {
     fs::create_dir_all(path.parent().ok_or("no parent")?)?;
     fs::write(path, bytes)?;
@@ -75,7 +81,7 @@ fn missing_copies_are_added_once_and_a_second_run_finds_everything_in_sync() -> 
     )?;
     fs::create_dir_all(&r.opencode)?;
 
-    let plan = preview(&r, None)?;
+    let plan = preview(&r, &from(None))?;
     let mut planned = adds(&plan);
     planned.sort_by_key(|(label, to)| (label.clone(), format!("{to:?}")));
     assert_eq!(
@@ -97,7 +103,7 @@ fn missing_copies_are_added_once_and_a_second_run_finds_everything_in_sync() -> 
         "preview must not write anything"
     );
 
-    let applied = apply(&r, &recovery, None)?;
+    let applied = apply(&r, &recovery, &from(None))?;
     assert!(applied.applied);
     assert!(
         applied.actions.iter().all(|a| a.status == "applied"),
@@ -124,7 +130,7 @@ fn missing_copies_are_added_once_and_a_second_run_finds_everything_in_sync() -> 
     assert_eq!(fs::read(r.codex.join("AGENTS.md"))?, b"# Rules\n");
     assert!(!r.opencode.join("AGENTS.md").exists());
 
-    let again = preview(&r, None)?;
+    let again = preview(&r, &from(None))?;
     assert!(again.actions.is_empty(), "{:?}", again.actions);
     assert!(again.conflicts.is_empty() && again.skipped.is_empty());
     assert_eq!(again.in_sync, 4);
@@ -144,7 +150,7 @@ fn differing_copies_conflict_until_a_source_harness_wins() -> TestResult {
     write(&r.codex.join("config.toml"), codex_before)?;
     fs::create_dir_all(&r.opencode)?;
 
-    let report = apply(&r, &recovery, None)?;
+    let report = apply(&r, &recovery, &from(None))?;
     assert!(report.actions.is_empty(), "{:?}", report.actions);
     assert_eq!(report.conflicts.len(), 1);
     assert_eq!(report.conflicts[0].name, "notes");
@@ -153,11 +159,11 @@ fn differing_copies_conflict_until_a_source_harness_wins() -> TestResult {
     assert!(!r.opencode.join("opencode.json").exists());
 
     // A source harness without its own copy cannot settle the difference.
-    let report = preview(&r, Some(Harness::OpenCode))?;
+    let report = preview(&r, &from(Some(Harness::OpenCode)))?;
     assert_eq!(report.conflicts.len(), 1);
     assert!(report.conflicts[0].reason.contains("OpenCode has none"));
 
-    let report = apply(&r, &recovery, Some(Harness::ClaudeCode))?;
+    let report = apply(&r, &recovery, &from(Some(Harness::ClaudeCode)))?;
     let mut done = adds(&report);
     done.sort_by_key(|(label, to)| (label.clone(), format!("{to:?}")));
     assert_eq!(
@@ -180,7 +186,7 @@ fn differing_copies_conflict_until_a_source_harness_wins() -> TestResult {
             .any(|text| text.contains("codex.js")),
         "the replaced Codex copy is kept for recovery"
     );
-    assert!(preview(&r, None)?.actions.is_empty());
+    assert!(preview(&r, &from(None))?.actions.is_empty());
     Ok(())
 }
 
@@ -208,7 +214,7 @@ fn skill_bundle_replacement_keeps_the_old_bundle_and_never_rewrites_links() -> T
     #[cfg(unix)]
     std::os::unix::fs::symlink(&elsewhere, r.codex.join("skills/linked"))?;
 
-    let report = apply(&r, &recovery, Some(Harness::ClaudeCode))?;
+    let report = apply(&r, &recovery, &from(Some(Harness::ClaudeCode)))?;
     let replaced: Vec<_> = report
         .actions
         .iter()
@@ -257,7 +263,7 @@ fn disabled_and_cutokyo_owned_servers_are_never_silently_changed() -> TestResult
     )?;
     fs::create_dir_all(&r.codex)?;
 
-    let report = apply(&r, &recovery, None)?;
+    let report = apply(&r, &recovery, &from(None))?;
     assert_eq!(
         adds(&report),
         vec![("add mcp paused".into(), vec![Harness::Codex])]
@@ -303,7 +309,7 @@ fn fields_one_format_cannot_hold_are_not_differences_in_either_direction() -> Te
     write(&r.codex.join("config.toml"), codex.as_bytes())?;
     write(&r.opencode.join("opencode.json"), b"{}")?;
     for source in [None, Some(Harness::ClaudeCode), Some(Harness::Codex)] {
-        let plan = preview(&r, source)?;
+        let plan = preview(&r, &from(source))?;
         assert!(
             plan.conflicts.is_empty(),
             "{source:?}: {:?}",
@@ -315,7 +321,7 @@ fn fields_one_format_cannot_hold_are_not_differences_in_either_direction() -> Te
             plan.actions
         );
     }
-    apply(&r, &recovery, None)?;
+    apply(&r, &recovery, &from(None))?;
     let codex_after = fs::read_to_string(r.codex.join("config.toml"))?;
     assert_eq!(
         codex_after, codex,
@@ -338,7 +344,7 @@ fn a_server_turned_off_in_claude_settings_is_copied_turned_off() -> TestResult {
     )?;
     fs::create_dir_all(&r.codex)?;
     fs::create_dir_all(&r.opencode)?;
-    let report = apply(&r, &temp.path().join("recovery"), None)?;
+    let report = apply(&r, &temp.path().join("recovery"), &from(None))?;
     assert!(report.actions.iter().all(|a| a.status == "applied"));
     let codex = config_value(
         &r.codex.join("config.toml"),
@@ -347,7 +353,7 @@ fn a_server_turned_off_in_claude_settings_is_copied_turned_off() -> TestResult {
     assert_eq!(codex["mcp_servers"]["paused"]["enabled"], json!(false));
     let opencode = json_value(&fs::read(r.opencode.join("opencode.json"))?)?;
     assert_eq!(opencode["mcp"]["paused"]["enabled"], json!(false));
-    assert!(preview(&r, None)?.actions.is_empty());
+    assert!(preview(&r, &from(None))?.actions.is_empty());
     Ok(())
 }
 
@@ -364,7 +370,7 @@ fn a_replace_names_the_fields_it_removes_from_the_replaced_copy() -> TestResult 
         b"[mcp_servers.notes]\ncommand = \"node\"\nargs = [\"old.js\"]\nenabled_tools = [\"read\"]\n",
     )?;
     write(&r.opencode.join("opencode.json"), b"{}")?;
-    let plan = preview(&r, Some(Harness::ClaudeCode))?;
+    let plan = preview(&r, &from(Some(Harness::ClaudeCode)))?;
     let replace = plan
         .actions
         .iter()
@@ -394,7 +400,7 @@ fn a_source_harness_with_two_different_copies_settles_nothing() -> TestResult {
         br#"{"mcpServers":{"dup":{"command":"two"}}}"#,
     )?;
     fs::create_dir_all(&r.codex)?;
-    let plan = preview(&r, Some(Harness::ClaudeCode))?;
+    let plan = preview(&r, &from(Some(Harness::ClaudeCode)))?;
     assert!(plan.actions.is_empty(), "{:?}", plan.actions);
     assert_eq!(plan.conflicts.len(), 1);
     assert!(
@@ -415,7 +421,7 @@ fn project_instructions_sync_through_the_root_files_every_harness_reads() -> Tes
     // Claude's separate .claude/CLAUDE.md layer is its own file, not a copy.
     write(&project.join(".claude/CLAUDE.md"), b"# Local layer\n")?;
     fs::create_dir_all(&r.claude)?;
-    let plan = preview(&r, None)?;
+    let plan = preview(&r, &from(None))?;
     let instructions: Vec<_> = plan
         .actions
         .iter()
@@ -431,13 +437,73 @@ fn project_instructions_sync_through_the_root_files_every_harness_reads() -> Tes
         project.join("AGENTS.md")
     );
     assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
-    apply(&r, &temp.path().join("recovery"), None)?;
+    apply(&r, &temp.path().join("recovery"), &from(None))?;
     assert_eq!(fs::read(project.join("AGENTS.md"))?, b"# Project rules\n");
     assert!(!project.join(".codex").exists() && !project.join(".opencode").exists());
     assert_eq!(
         fs::read(project.join(".claude/CLAUDE.md"))?,
         b"# Local layer\n"
     );
-    assert!(preview(&r, None)?.actions.is_empty());
+    assert!(preview(&r, &from(None))?.actions.is_empty());
+    Ok(())
+}
+
+/// Copying skills from one harness to others is one way, skills only, and ignores
+/// skills Claude Code has already deleted.
+#[test]
+fn copying_skills_to_named_harnesses_leaves_everything_else_alone() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let r = roots(temp.path());
+    let recovery = temp.path().join("recovery");
+    let path = |root: &Path, name: &str| root.join(format!("skills/{name}/SKILL.md"));
+    write(&path(&r.claude, "research"), &skill("research", "# New"))?;
+    write(&path(&r.claude, "shared"), &skill("shared", "# Claude"))?;
+    write(
+        &r.claude.join("skills/.trash/1/research/SKILL.md"),
+        &skill("research", "# Deleted"),
+    )?;
+    write(&path(&r.codex, "shared"), &skill("shared", "# Codex"))?;
+    write(&path(&r.codex, "mine"), &skill("mine", "# Only Codex"))?;
+    write(&r.claude.join("CLAUDE.md"), b"# Rules\n")?;
+    write(
+        &r.home.join(".claude.json"),
+        br#"{"mcpServers":{"notes":{"command":"node"}}}"#,
+    )?;
+    let request = SyncRequest {
+        source: Some(Harness::ClaudeCode),
+        targets: vec![Harness::Codex, Harness::Antigravity],
+        kind: Some("skill".into()),
+    };
+
+    let plan = preview(&r, &request)?;
+    assert_eq!(
+        adds(&plan),
+        vec![
+            ("add skill research".into(), vec![Harness::Codex]),
+            ("add skill research".into(), vec![Harness::Antigravity]),
+            ("replace skill shared".into(), vec![Harness::Codex]),
+            ("add skill shared".into(), vec![Harness::Antigravity]),
+        ]
+    );
+    assert!(plan.conflicts.is_empty(), "{:?}", plan.conflicts);
+    let applied = apply(&r, &recovery, &request)?;
+    assert!(applied.actions.iter().all(|a| a.status == "applied"));
+    for root in [&r.codex, &r.antigravity] {
+        assert_eq!(fs::read(path(root, "shared"))?, skill("shared", "# Claude"));
+        assert_eq!(
+            fs::read(path(root, "research"))?,
+            skill("research", "# New")
+        );
+    }
+    assert!(recovered(&recovery).iter().any(|t| t.contains("# Codex")));
+    assert!(!path(&r.claude, "mine").exists() && !path(&r.antigravity, "mine").exists());
+    assert!(!r.codex.join("AGENTS.md").exists() && !r.codex.join("config.toml").exists());
+    assert!(preview(&r, &request)?.actions.is_empty());
+
+    let without_source = SyncRequest {
+        source: None,
+        ..request
+    };
+    assert!(preview(&r, &without_source).is_err());
     Ok(())
 }
