@@ -163,7 +163,7 @@ pub struct InventoryDocument {
     pub removable: bool,
     /// Honest read-only explanation, if applicable.
     pub unavailable_reason: Option<String>,
-    /// Explicit safe/unsupported destinations for all three harnesses.
+    /// Explicit safe/unsupported destinations for every harness.
     pub install_targets: Vec<InventoryInstallTarget>,
     /// Scope, sharing, link and bundle disclosures kept out of the row description.
     pub notes: Vec<String>,

@@ -340,7 +340,7 @@ function SessionResults({
         !filtersActive && data.total === 0 ? (
           <EmptyState
             title="No sessions yet"
-            description="Sessions from Claude Code, Codex, and OpenCode appear here."
+            description="Sessions from Claude Code, Codex, OpenCode, and Antigravity appear here."
             action={
               <a
                 className="button button--primary button--regular"

@@ -433,7 +433,7 @@ impl HistoryImportProgress {
         // A refresh starts on every window focus; only unread sources are news.
         if !report.complete && sources > 0 {
             parts.push(format!(
-                "Importing past sessions from Claude Code, Codex and OpenCode: {} of {sources} sources read so far.",
+                "Importing past sessions from your agents: {} of {sources} sources read so far.",
                 sources.saturating_sub(pending)
             ));
         }

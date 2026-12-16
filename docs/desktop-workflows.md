@@ -10,11 +10,13 @@ Recover follows recorded installation or cleanup intent. Removal deletes only
 unchanged Cutokyo-owned entries and retains modified user entries with an issue.
 
 Automatic capture setup works on macOS, Linux and Windows, for any installed
-version of Claude Code, Codex and OpenCode. Parsers were tested on Claude Code
-`2.1.278`, Codex `0.153.4` and OpenCode `1.18.28`; those versions and newer ones
-are captured fully, and older ones are captured with unknown-version coverage.
+version of Claude Code, Codex, OpenCode and Antigravity. Parsers were tested on
+Claude Code `2.1.278`, Codex `0.153.4`, OpenCode `1.18.28` and Antigravity
+`1.5.27`; those versions and newer ones are captured fully, and older ones are
+captured with unknown-version coverage.
 Missing binaries, unsafe paths or uninspectable configuration make automatic
-setup unavailable; Browse still works. Cutokyo finds harnesses on `PATH` and in
+setup unavailable; Browse still works. When an update moves Cutokyo, the app points
+capture that is already installed at the new location the next time it starts. Cutokyo finds harnesses on `PATH` and in
 their usual install directories, so an app started from Finder or the Start
 menu sees them too. On Windows, Claude Code hooks use exec form and Codex hooks
 are quoted for `cmd.exe`, so paths with spaces work. Current Codex releases only

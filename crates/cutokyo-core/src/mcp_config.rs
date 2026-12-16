@@ -214,7 +214,7 @@ impl ManagedMcpConfig {
         })
     }
 
-    /// Applies the same central broker node to all three supported harnesses.
+    /// Applies the same central broker node to every supported harness.
     /// Recovery intent for every target is durable before any target mutation.
     ///
     /// # Errors

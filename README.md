@@ -74,7 +74,7 @@ own session.
 ### 🧰 Manage your agent tools
 
 One inventory of every MCP server, skill, hook, plugin and instruction file
-across all three harnesses. Read the real source, edit or remove it with a recovery copy kept,
+across all four harnesses. Read the real source, edit or remove it with a recovery copy kept,
 or copy a skill into another harness with a preview first. `cutokyo sync` copies every
 MCP server, skill and instruction file each harness is missing in one command, and
 **Copy skills** moves all your skills from one agent to the others.
@@ -136,17 +136,27 @@ action.
 
 ## Install
 
-Install the CLI from npm:
+**Desktop app.** Each download has a `.sha256` file beside it on the
+[release page](https://github.com/lucasbabur/cutokyo/releases/latest).
+
+| System                | Download                                                                                                                                                                                                    |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS (Apple Silicon) | [Cutokyo-macOS-arm64.dmg](https://github.com/lucasbabur/cutokyo/releases/latest/download/Cutokyo-macOS-arm64.dmg)                                                                                           |
+| Windows (x64)         | [Cutokyo-Windows-Setup.exe](https://github.com/lucasbabur/cutokyo/releases/latest/download/Cutokyo-Windows-Setup.exe)                                                                                       |
+| Linux (x64)           | [Cutokyo-Linux.AppImage](https://github.com/lucasbabur/cutokyo/releases/latest/download/Cutokyo-Linux.AppImage) or [.deb](https://github.com/lucasbabur/cutokyo/releases/latest/download/Cutokyo-Linux.deb) |
+
+The macOS and Windows packages are not signed by a registered publisher yet, so
+both systems warn on first launch.
+
+**CLI.** The npm package installs the native binary for Linux x64, Windows x64
+and macOS:
 
 ```bash
 npm install --global cutokyo
 cutokyo version
 ```
 
-Release builds ship as cargo-dist **shell**, **PowerShell** and **npm**
-installers, all of which install the same native binary. Verify the published
-SHA-256 manifest before first launch. See
-[clean installation](docs/clean-install.md). Maintainers can use the
+See [clean installation](docs/clean-install.md). Maintainers can use the
 [npm release runbook](docs/release/npm.md) to bootstrap and publish the CLI channel.
 
 From source, with the toolchain from [development](docs/development.md):
