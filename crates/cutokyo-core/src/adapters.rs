@@ -32,6 +32,22 @@ pub fn version_at_least(version: &str, baseline: &str) -> bool {
     matches!((parse(version), parse(baseline)), (Some(found), Some(base)) if found >= base)
 }
 
+/// A hook command without the harness version it was installed for, in any of the
+/// quoting forms Cutokyo writes. Harnesses update themselves, and their hooks stay
+/// Cutokyo's and keep working when they do.
+pub(crate) fn without_version(command: &str) -> String {
+    let mut follows_flag = false;
+    command
+        .split(' ')
+        .filter(|word| {
+            let is_version = follows_flag;
+            follows_flag = word.trim_matches('"') == "--version";
+            !is_version
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Native capture channels ordered before any consented proxy fallback.
 pub const NATIVE_CAPTURE_ORDER: [CaptureChannel; 7] = [
     CaptureChannel::HookOrPlugin,
@@ -107,7 +123,25 @@ mod tests {
 
 #[cfg(test)]
 mod version_tests {
-    use super::version_at_least;
+    use super::{version_at_least, without_version};
+
+    #[test]
+    fn commands_differing_only_by_version_are_the_same() {
+        for (form, other) in [
+            (
+                "/bin/cutokyo native-hook --version VERSION",
+                "/other/cutokyo native-hook --version 2",
+            ),
+            (
+                r#"popd ; & "C:\A  b\cutokyo.exe" "--version" "VERSION""#,
+                r#""C:\A  b\cutokyo.exe" "--version" "2""#,
+            ),
+        ] {
+            let at = |version: &str| without_version(&form.replace("VERSION", version));
+            assert_eq!(at("1.0.0"), at("2.0.0"));
+            assert_ne!(at("1.0.0"), without_version(other));
+        }
+    }
 
     #[test]
     fn tested_and_newer_versions_are_supported() {

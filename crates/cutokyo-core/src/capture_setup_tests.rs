@@ -48,6 +48,51 @@ fn spec(root: &Path, harness: Harness) -> std::result::Result<CaptureSetupSpec, 
     })
 }
 
+/// Harnesses update themselves between any two setup calls.
+#[test]
+fn capture_setup_survives_a_harness_update() -> TestResult {
+    let app = Application::new();
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
+        let root = tempfile::tempdir()?;
+        let at = |version: &str| -> std::result::Result<_, Box<dyn std::error::Error>> {
+            let mut spec = spec(root.path(), harness)?;
+            spec.version = version.to_owned();
+            Ok(spec)
+        };
+        let run =
+            |version: &str, operation| -> std::result::Result<_, Box<dyn std::error::Error>> {
+                let plan = app.preview_capture_setup(at(version)?, operation)?;
+                Ok(app.execute_capture_setup(&plan)?)
+            };
+        let verified = |version: &str| -> std::result::Result<_, Box<dyn std::error::Error>> {
+            let plan = app.preview_capture_setup(at(version)?, CaptureSetupOperation::Install)?;
+            Ok(plan.preview.verified)
+        };
+        assert!(!verified("1.0.0")?);
+        assert!(run("1.0.0", CaptureSetupOperation::Install)?.verified);
+        assert!(verified("2.0.0")?, "{harness:?}");
+        let refreshed = run("2.0.0", CaptureSetupOperation::Install)?;
+        assert!(refreshed.verified);
+        // The OpenCode plugin names the tested version, whichever one is installed.
+        assert_eq!(
+            refreshed.changed,
+            harness != Harness::OpenCode,
+            "{harness:?}"
+        );
+        assert!(
+            run("3.0.0", CaptureSetupOperation::Uninstall)?.changed,
+            "{harness:?}"
+        );
+        assert!(!verified("3.0.0")?, "{harness:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn capture_setup_installs_verifies_and_restores_only_owned_native_configuration() -> TestResult {
     let app = Application::new();
@@ -304,11 +349,23 @@ fn cmd_join_quotes_every_argument_and_refuses_unpassable_characters() -> TestRes
     Ok(())
 }
 
-/// Runs a hook command exactly as Codex does on Windows: `cmd.exe /C` with the
-/// whole command line wrapped in one more pair of quotes.
+#[test]
+fn windows_shell_join_refuses_what_powershell_would_expand() -> TestResult {
+    assert_eq!(
+        super::windows_shell_join(&[r"C:\Joe Smith\cutokyo.exe".to_owned(), "x".to_owned()])?,
+        r#"popd ; & "C:\Joe Smith\cutokyo.exe" "x""#
+    );
+    for bad in [r"C:\$home", r"C:\a`b", r"C:\100%done"] {
+        assert!(super::windows_shell_join(&[bad.to_owned()]).is_err());
+    }
+    Ok(())
+}
+
+/// Runs a hook command in both shells Codex uses on Windows: PowerShell with
+/// `-Command`, and `cmd.exe /C` with the whole line wrapped in one more pair of quotes.
 #[cfg(windows)]
 #[test]
-fn cmd_join_runs_under_codex_windows_hook_shell() -> TestResult {
+fn codex_hook_command_runs_under_both_windows_shells() -> TestResult {
     use std::os::windows::process::CommandExt as _;
     let root = tempfile::tempdir()?;
     let folder = root.path().join("hook dir & (spaces)");
@@ -325,13 +382,19 @@ fn cmd_join_runs_under_codex_windows_hook_shell() -> TestResult {
         "echo".to_owned(),
         "reached with spaces".to_owned(),
     ];
-    let command_line = super::cmd_join(&argv)?;
+    let command_line = super::windows_shell_join(&argv)?;
     let comspec = std::env::var_os("COMSPEC").unwrap_or_else(|| "cmd.exe".into());
-    let output = std::process::Command::new(comspec)
+    let cmd = std::process::Command::new(comspec)
         .arg("/C")
         .raw_arg(format!("\"{command_line}\""))
         .output()?;
-    assert!(output.status.success(), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stdout).contains("reached with spaces"));
+    let powershell = std::process::Command::new("powershell.exe")
+        .args(["-NoProfile", "-Command", &command_line])
+        .output()?;
+    for output in [cmd, powershell] {
+        assert!(output.status.success(), "{output:?}");
+        assert!(output.stderr.is_empty(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("reached with spaces"));
+    }
     Ok(())
 }
