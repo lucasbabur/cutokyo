@@ -8,13 +8,14 @@ import {
 import { useId, useRef, useState, type ReactNode } from "react";
 
 import { useCommands, useCommandResource } from "../commands/context.js";
-import type { Harness, InventoryItem, InventoryKind } from "../contracts.js";
-import { useAnnounce } from "../components/Announcer.js";
 import {
-  HARNESS_NAMES,
   HARNESS_ORDER,
-  HarnessMark,
-} from "../components/HarnessMark.js";
+  type Harness,
+  type InventoryItem,
+  type InventoryKind,
+} from "../contracts.js";
+import { useAnnounce } from "../components/Announcer.js";
+import { HARNESS_NAMES, HarnessMark } from "../components/HarnessMark.js";
 import {
   InventoryManager,
   type InstallRequest,

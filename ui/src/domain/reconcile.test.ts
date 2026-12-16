@@ -111,6 +111,8 @@ describe("usage reconciliation", () => {
     expect(estimateCost([sessionWithUsage(reported, unpriced)])).toBe(
       1_250_000,
     );
+    expect(estimateCost([sessionWithUsage(unpriced)])).toBeNull();
+    expect(estimateCost([])).toBe(0);
   });
 
   it("renders a quota meter only when limit and remaining are both established", () => {

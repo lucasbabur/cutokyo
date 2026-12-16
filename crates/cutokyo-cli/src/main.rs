@@ -94,7 +94,7 @@ enum CliCommand {
     /// Make MCP servers, skills and instruction files match across all harnesses.
     Sync {
         /// Harness whose copy wins when copies differ.
-        #[arg(long, value_parser = ["claude_code", "codex", "opencode"])]
+        #[arg(long, value_parser = ["claude_code", "codex", "opencode", "antigravity"])]
         from: Option<String>,
         /// Also sync this project's native files, not only user-level ones.
         #[arg(long)]
@@ -115,7 +115,7 @@ enum CliCommand {
     },
     /// Preview, install, recover or remove one native capture integration.
     CaptureSetup {
-        #[arg(long, value_parser = ["claude_code", "codex", "opencode"])]
+        #[arg(long, value_parser = ["claude_code", "codex", "opencode", "antigravity"])]
         harness: String,
         /// Inspect only. No file or directory is created.
         #[arg(long)]
@@ -129,7 +129,7 @@ enum CliCommand {
     },
     /// Receive a documented native hook payload. Capture failure never blocks the harness.
     NativeHook {
-        #[arg(long, value_parser = ["claude_code", "codex", "opencode"])]
+        #[arg(long, value_parser = ["claude_code", "codex", "opencode", "antigravity"])]
         harness: String,
         #[arg(long)]
         version: String,
@@ -195,8 +195,8 @@ enum HistoryCommand {
     /// Read each harness's own session storage (never modified) into local history.
     /// Re-running is idempotent and only reads what changed.
     Import {
-        /// Limit to one harness; repeat for several. Default: all three.
-        #[arg(long, value_parser = ["claude_code", "codex", "opencode"])]
+        /// Limit to one harness; repeat for several. Default: all of them.
+        #[arg(long, value_parser = ["claude_code", "codex", "opencode", "antigravity"])]
         harness: Vec<String>,
         /// Bring back sessions you deleted earlier. Without this they stay deleted.
         #[arg(long)]
@@ -258,7 +258,7 @@ struct SearchArgs {
     project: Option<String>,
     #[arg(long)]
     branch: Option<String>,
-    #[arg(long, value_parser = ["claude_code", "claude", "codex", "opencode"])]
+    #[arg(long, value_parser = ["claude_code", "claude", "codex", "opencode", "antigravity"])]
     harness: Option<String>,
     #[arg(long)]
     from: Option<String>,
@@ -1037,6 +1037,10 @@ fn native_hook(
             error.message
         );
     }
+    // agy reads every hook's stdout as a JSON decision; an empty object changes nothing.
+    if harness == "antigravity" {
+        println!("{{}}");
+    }
     let mut receipt = success("native-hook", Value::Null);
     receipt.render = false;
     receipt
@@ -1054,9 +1058,10 @@ fn parse_harness(name: &str) -> Result<Harness, ContractError> {
         "claude_code" => Ok(Harness::ClaudeCode),
         "codex" => Ok(Harness::Codex),
         "opencode" => Ok(Harness::OpenCode),
+        "antigravity" => Ok(Harness::Antigravity),
         _ => Err(ContractError::new(
             ErrorCode::InvalidInput,
-            "harness must be claude_code, codex, or opencode",
+            "harness must be claude_code, codex, opencode, or antigravity",
         )),
     }
 }
@@ -1216,12 +1221,13 @@ fn reconcile_search_mcp(
 fn uninstall(app: &Application, paths: &RuntimePaths) -> Result<CommandSuccess, ContractError> {
     use cutokyo_domain::Harness;
     let mut capture = serde_json::Map::new();
-    for harness in [Harness::ClaudeCode, Harness::Codex, Harness::OpenCode] {
-        let key = match harness {
-            Harness::ClaudeCode => "claude_code",
-            Harness::Codex => "codex",
-            Harness::OpenCode => "opencode",
-        };
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
+        let key = harness.as_str();
         let outcome = match capture_spec(app, paths, harness, false).and_then(|spec| {
             app.preview_capture_setup(spec, cutokyo_core::app::CaptureSetupOperation::Uninstall)
         }) {

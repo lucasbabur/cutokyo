@@ -56,6 +56,7 @@ function withTodayStart(filters: ToolCallFilters): ToolCallFilters {
 /** The production adapter exposes only named application use cases over Tauri IPC. */
 export function createTauriCommandClient(): CommandClient {
   return {
+    waitForHistory: () => command<void>("wait_for_history"),
     getCapabilities: () => command<DesktopCapabilities>("desktop_capabilities"),
     getBootstrap: () => command<BootstrapResponse>("desktop_bootstrap"),
     getOnboarding: () => command<OnboardingResponse>("onboarding_status"),
