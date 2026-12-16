@@ -235,16 +235,16 @@ vyre-conform-enforce = { path = "conform/vyre-conform-enforce" }
 c-grammar-gen = { package = "vyre-grammar-gen", version = "0.7.2", path = "vyre-grammar-gen" }
 
 # Shared third-party pins; every member agrees on versions.
-serde = { version = "=1.0.229", features = ["derive", "rc"] }
+serde = { version = "=1.0.230", features = ["derive", "rc"] }
 serde_json = "1"
-thiserror = "=2.0.19"
+thiserror = "=2.0.21"
 tracing = "=0.1.44"
 tempfile = "=3.27.0"
 proptest = "=1.11.0"
 rand = { version = "=0.10.2", features = ["std", "std_rng"] }
 rand_core = { version = "=0.6.4", features = ["getrandom"] }
 pollster = "=0.4.0"
-tokio = { version = "=1.53.1", features = ["rt", "fs", "time"] }
+tokio = { version = "=1.53.3", features = ["rt", "fs", "time"] }
 wgpu = { version = "=25.0.2", features = ["wgsl", "naga-ir"] }
 metal = "=0.31.0"
 bytemuck = { version = "=1.25.2", features = ["derive"] }

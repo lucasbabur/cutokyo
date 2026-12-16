@@ -29,6 +29,13 @@ Edits after export:
 - `keyhog/Cargo.toml`: the six `vyre` workspace dependencies point at
   `../vyre/<crate>` paths instead of the removed git repository. Versions are
   unchanged.
+- `keyhog`: `serde_json` is `=1.0.157` instead of `=1.0.150` (RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650, RUSTSEC-2026-0659) and `url` is `=2.5.9` instead of `=2.5.8`
+  (RUSTSEC-2026-0592).
+- `keyhog` and `vyre`: `thiserror` is `=2.0.21` instead of `=2.0.19`, because
+  `rusqlite` 0.43 needs at least 2.0.20. `tokio` is `=1.53.3` instead of
+  `=1.53.1` (RUSTSEC-2026-0386) and `serde` is `=1.0.230` instead of the yanked
+  `=1.0.229`.
 - Upstream symlinks are replaced by copies of their targets at the same commit,
   because Git on Windows checks symlinks out as plain text files:
   `crates/scanner/rules` (was `../../rules`) and three files in
