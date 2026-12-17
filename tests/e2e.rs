@@ -3683,7 +3683,7 @@ fn native_binary_name() -> &'static str {
 fn create_native_archive(binary: &Path, archive: &Path) -> TestResult {
     let archive_parent = archive.parent().ok_or("native archive has no parent")?;
     fs::create_dir_all(archive_parent)?;
-    let archive_path = format!("cutokyo-cli-0.2.3/{}", native_binary_name());
+    let archive_path = format!("cutokyo-cli-0.2.4/{}", native_binary_name());
     let script = r"
 import pathlib
 import sys
@@ -3804,7 +3804,7 @@ fn generate_npm_wrapper(checkout: &Path, artifacts: &Path) -> TestResult<PathBuf
     let wrapper = extract_generated_npm_package(&generated, &artifacts.join("generated-wrapper"))?;
     let metadata = json_file(&wrapper.join("package.json"))?;
     assert_eq!(metadata["name"], "cutokyo");
-    assert_eq!(metadata["version"], "0.2.3");
+    assert_eq!(metadata["version"], "0.2.4");
     assert_eq!(metadata["bin"]["cutokyo"], "run-cutokyo.js");
     assert_eq!(
         metadata["supportedPlatforms"][host_dist_target()?]["artifactName"],
@@ -3886,7 +3886,7 @@ fn pack_npm_wrapper(checkout: &Path, artifacts: &Path, wrapper: &Path) -> TestRe
         )?,
         "locally pack cargo-dist npm wrapper",
     )?;
-    let package = directory.join("cutokyo-0.2.3.tgz");
+    let package = directory.join("cutokyo-0.2.4.tgz");
     assert!(package.is_file());
     Ok(package)
 }
@@ -3936,7 +3936,7 @@ fn prove_npm_package_launches(
         "offline installed npm wrapper smoke",
     )?;
     let receipt: Value = serde_json::from_str(smoke.stdout.trim())?;
-    assert_eq!(receipt["version"], "0.2.3");
+    assert_eq!(receipt["version"], "0.2.4");
     assert_eq!(receipt["launcher"], "node_modules/.bin/cutokyo");
     assert_eq!(receipt["source_tree_shortcut"], false);
     assert_eq!(
@@ -4463,7 +4463,7 @@ fn create_release_fixture(root: &Path) -> TestResult {
     write_release_file(root, "installers/cutokyo-cli-installer.ps1", b"exit 0\r\n")?;
     write_release_file(
         root,
-        "npm/cutokyo-0.2.3.tgz",
+        "npm/cutokyo-0.2.4.tgz",
         b"cargo-dist generated npm installer dry-run bytes\n",
     )?;
     write_release_file(
@@ -4489,7 +4489,7 @@ fn create_release_fixture(root: &Path) -> TestResult {
     write_release_file(
         root,
         "release-contract/cargo-dist-plan.json",
-        b"{\"dist_version\":\"0.32.0\",\"announcement_tag\":\"v0.2.3\",\"releases\":[{\"app_name\":\"cutokyo-cli\",\"app_version\":\"0.2.3\"}]}\n",
+        b"{\"dist_version\":\"0.32.0\",\"announcement_tag\":\"v0.2.3\",\"releases\":[{\"app_name\":\"cutokyo-cli\",\"app_version\":\"0.2.4\"}]}\n",
     )?;
     write_release_file(
         root,
@@ -4503,17 +4503,17 @@ fn create_release_fixture(root: &Path) -> TestResult {
                 "component": {
                     "type": "application",
                     "name": "cutokyo-cli",
-                    "version": "0.2.3",
-                    "bom-ref": "pkg:cargo/cutokyo-cli@0.2.3"
+                    "version": "0.2.4",
+                    "bom-ref": "pkg:cargo/cutokyo-cli@0.2.4"
                 }
             },
             "components": [{
                 "type": "library",
                 "name": "cutokyo-core",
-                "version": "0.2.3",
-                "bom-ref": "pkg:cargo/cutokyo-core@0.2.3"
+                "version": "0.2.4",
+                "bom-ref": "pkg:cargo/cutokyo-core@0.2.4"
             }],
-            "dependencies": [{"ref": "pkg:cargo/cutokyo-cli@0.2.3", "dependsOn": ["pkg:cargo/cutokyo-core@0.2.3"]}]
+            "dependencies": [{"ref": "pkg:cargo/cutokyo-cli@0.2.4", "dependsOn": ["pkg:cargo/cutokyo-core@0.2.4"]}]
         }))?,
     )?;
     write_release_file(
@@ -4533,7 +4533,7 @@ fn create_release_fixture(root: &Path) -> TestResult {
             "repeat_uninstall_exit": 0,
             "no_state_restore_exits": [0, 0],
             "source_tree_shortcut": false,
-            "version": "0.2.3"
+            "version": "0.2.4"
         }))?,
     )?;
     create_fixture_provenance(root)
@@ -5084,7 +5084,7 @@ fn tauri_signature(payload: &Path, secret_key: &SecretKey) -> TestResult<String>
         None,
         secret_key,
         Cursor::new(fs::read(payload)?),
-        Some("timestamp:1789920000\tversion:0.2.3"),
+        Some("timestamp:1789920000\tversion:0.2.4"),
         Some("signature from Cutokyo C19 test key"),
     )?;
     Ok(BASE64_STANDARD.encode(signature.into_string()))
@@ -5326,9 +5326,9 @@ fn prove_unsigned_release_manifest(production_root: &Path, parent: &Path) -> Tes
 
 fn prove_release_integrity_rejections(production_root: &Path, parent: &Path) -> TestResult {
     let duplicate = fresh_release_fixture(parent, "duplicate")?;
-    let target = duplicate.join("collision/cutokyo-0.2.3.tgz");
+    let target = duplicate.join("collision/cutokyo-0.2.4.tgz");
     fs::create_dir_all(target.parent().ok_or("duplicate target has no parent")?)?;
-    fs::copy(duplicate.join("npm/cutokyo-0.2.3.tgz"), target)?;
+    fs::copy(duplicate.join("npm/cutokyo-0.2.4.tgz"), target)?;
     refresh_release_checksums(&duplicate)?;
     let duplicate_result = release_manifest_command(production_root, &duplicate)?;
     assert!(!duplicate_result.status.success());

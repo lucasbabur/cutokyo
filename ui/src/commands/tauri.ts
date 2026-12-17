@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 import type { SettingsPatch } from "../generated/settings.js";
 import type {
@@ -155,6 +156,14 @@ export function createTauriCommandClient(): CommandClient {
         stopped = true;
         stop?.();
       };
+    },
+    onWindowClose: (ask) => {
+      const window = getCurrentWindow();
+      const stop = window.onCloseRequested((event) => {
+        event.preventDefault();
+        ask(() => void window.destroy());
+      });
+      return () => void stop.then((unlisten) => unlisten());
     },
     getPluginVerification: (itemId: string) =>
       command<PluginVerification>("plugin_verification", { itemId }),

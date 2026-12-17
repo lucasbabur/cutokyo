@@ -3,5 +3,5 @@
   "identifier": "main-window",
   "description": "Minimum core IPC capability for the sole Cutokyo desktop window.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-destroy"]
 }

@@ -131,9 +131,15 @@ export function InventoryManager({
     } else action();
   };
   useEffect(() => {
-    if (dirty) return holdPage(guard);
+    if (!dirty) return;
     // `guard` only needs to know that there are unsaved edits.
-  }, [dirty]);
+    const releasePage = holdPage(guard);
+    const releaseWindow = commands.onWindowClose(guard);
+    return () => {
+      releasePage();
+      releaseWindow();
+    };
+  }, [commands, dirty]);
 
   useEffect(() => {
     if (
