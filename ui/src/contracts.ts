@@ -701,6 +701,11 @@ export interface CommandClient {
   getPluginVerification(itemId: string): Promise<PluginVerification>;
   /** Calls `listener` whenever a background import stores new history; returns an unsubscribe. */
   onHistoryImported(listener: () => void): () => void;
+  /**
+   * Keeps the window open when the user closes it and calls `ask` with the
+   * function that closes it. Returns the release.
+   */
+  onWindowClose(ask: (close: () => void) => void): () => void;
   getProxyStatus(): Promise<ProxyStatus>;
   previewProxy(): Promise<ProxyPreview>;
   setProxyEnabled(

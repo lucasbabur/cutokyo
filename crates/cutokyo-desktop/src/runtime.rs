@@ -572,6 +572,41 @@ fn open_history(app: &tauri::AppHandle, paths: RuntimePaths) -> Result<(), Strin
     Ok(())
 }
 
+/// Replaces the standard Quit item, which ends the process without asking the
+/// window, so Cmd+Q also stops at unsaved edits.
+#[cfg(target_os = "macos")]
+fn quit_by_closing_the_window(app: &tauri::App) -> tauri::Result<()> {
+    const QUIT: &str = "quit";
+    let Some(menu) = app.menu() else {
+        return Ok(());
+    };
+    let items = menu.items()?;
+    let Some(submenu) = items.first().and_then(|item| item.as_submenu()) else {
+        return Ok(());
+    };
+    if let Some(last) = submenu.items()?.len().checked_sub(1) {
+        submenu.remove_at(last)?;
+    }
+    submenu.append(&tauri::menu::MenuItem::with_id(
+        app,
+        QUIT,
+        format!("Quit {}", app.package_info().name),
+        true,
+        Some("Cmd+Q"),
+    )?)?;
+    app.on_menu_event(|app, event| {
+        if event.id() == QUIT {
+            match app.get_webview_window("main") {
+                Some(window) => {
+                    let _ = window.close();
+                }
+                None => app.exit(0),
+            }
+        }
+    });
+    Ok(())
+}
+
 pub(crate) fn run() -> Result<(), String> {
     let paths = desktop_paths()?;
     // Before the builder, so a native toolkit initialization panic is recorded too.
@@ -592,6 +627,8 @@ pub(crate) fn run() -> Result<(), String> {
 
     builder
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            quit_by_closing_the_window(app)?;
             // Opening can upgrade a large history for minutes. Off the main thread, the
             // window paints and says so instead of staying black.
             let startup = Startup::default();
@@ -606,6 +643,13 @@ pub(crate) fn run() -> Result<(), String> {
             // Coming back to the window is when someone expects the newest sessions.
             if let tauri::WindowEvent::Focused(true) = event {
                 spawn_history_import(window.app_handle());
+            }
+            // The page may answer a close with a question about unsaved edits.
+            if let tauri::WindowEvent::CloseRequested { .. } = event
+                && window.is_minimized().unwrap_or(false)
+            {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
             }
         })
         .invoke_handler(tauri::generate_handler![

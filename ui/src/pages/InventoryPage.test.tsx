@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -336,6 +337,41 @@ describe("agent tool management", () => {
     );
     await waitFor(() => expect(globalThis.location.hash).toBe("#/dashboard"));
     expect(screen.queryByDisplayValue("# Unsaved content")).toBeNull();
+  });
+
+  it("asks before the window closes over unsaved content, and only then", async () => {
+    const client = createBrowserFixtureClient("mcp-plugin-inventory");
+    const close = vi.fn();
+    let ask: ((close: () => void) => void) | null = null;
+    show({
+      ...client,
+      onWindowClose: (listener) => {
+        ask = listener;
+        return () => {
+          ask = null;
+        };
+      },
+    });
+    const panel = await manageSkill();
+    expect(ask).toBeNull();
+    fireEvent.change(
+      within(panel).getByRole("textbox", { name: "Source content" }),
+      { target: { value: "# Unsaved content" } },
+    );
+    const requestClose = () => act(() => ask?.(close));
+    requestClose();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Keep editing" }),
+    );
+    expect(close).not.toHaveBeenCalled();
+    expect(screen.getByDisplayValue("# Unsaved content")).toBeTruthy();
+
+    requestClose();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Discard changes" }),
+    );
+    expect(close).toHaveBeenCalledOnce();
+    expect(ask).toBeNull();
   });
 
   it("requires a decision before discarding unsaved content", async () => {

@@ -614,6 +614,7 @@ export function createBrowserFixtureClient(
     ...createBackupFixtureManagement(state, () => {
       previews.clear();
     }),
+    onWindowClose: () => () => undefined,
     onHistoryImported(listener) {
       historyListeners.add(listener);
       return () => historyListeners.delete(listener);
