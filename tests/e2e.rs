@@ -4468,12 +4468,12 @@ fn create_release_fixture(root: &Path) -> TestResult {
     )?;
     write_release_file(
         root,
-        "tauri-linux/Cutokyo_0.2.3_amd64.deb",
+        "tauri-linux/Cutokyo_0.2.4_amd64.deb",
         b"Tauri Debian package dry-run bytes\n",
     )?;
     write_release_file(
         root,
-        "tauri-linux/Cutokyo_0.2.3_x86_64.AppImage",
+        "tauri-linux/Cutokyo_0.2.4_x86_64.AppImage",
         b"Linux updater dry-run payload\n",
     )?;
     write_release_file(
@@ -4483,7 +4483,7 @@ fn create_release_fixture(root: &Path) -> TestResult {
     )?;
     write_release_file(
         root,
-        "tauri-windows/Cutokyo_0.2.3_x64.msi",
+        "tauri-windows/Cutokyo_0.2.4_x64.msi",
         b"Windows updater dry-run payload\n",
     )?;
     write_release_file(
@@ -4524,8 +4524,8 @@ fn create_release_fixture(root: &Path) -> TestResult {
             "gui_activated": false,
             "liveness_exit": 0,
             "process_liveness": true,
-            "package": "Cutokyo_0.2.3_amd64.deb",
-            "package_sha256": sha256_path(&root.join("tauri-linux/Cutokyo_0.2.3_amd64.deb"))?,
+            "package": "Cutokyo_0.2.4_amd64.deb",
+            "package_sha256": sha256_path(&root.join("tauri-linux/Cutokyo_0.2.4_amd64.deb"))?,
             "installed_executable_sha256": sha256_path(&native)?,
             "product_readiness": false,
             "product_readiness_exit": 69,
@@ -5058,9 +5058,9 @@ fn create_actual_release_fixture(
 }
 
 const UPDATER_TARGETS_X64: [(&str, &str); 3] = [
-    ("linux-x86_64", "tauri-linux/Cutokyo_0.2.3_x86_64.AppImage"),
+    ("linux-x86_64", "tauri-linux/Cutokyo_0.2.4_x86_64.AppImage"),
     ("darwin-x86_64", "tauri-macos/Cutokyo.app.tar.gz"),
-    ("windows-x86_64", "tauri-windows/Cutokyo_0.2.3_x64.msi"),
+    ("windows-x86_64", "tauri-windows/Cutokyo_0.2.4_x64.msi"),
 ];
 
 struct UpdaterSigningFixture {
@@ -5431,7 +5431,7 @@ fn prove_release_health_contract(production_root: &Path, parent: &Path) -> TestR
         &serde_json::to_vec(&json!({
             "liveness_exit": 0,
             "process_liveness": true,
-            "package": "cutokyo-desktop_0.2.3_amd64.deb",
+            "package": "cutokyo-desktop_0.2.4_amd64.deb",
             "product_readiness": true,
             "product_readiness_exit": 0,
             "source_tree_shortcut": false
@@ -5469,7 +5469,7 @@ fn prove_invalid_updater_signatures(
         &non_base64_key.secret_key,
     )?;
     fs::write(
-        non_base64.join("tauri-linux/Cutokyo_0.2.3_x86_64.AppImage.sig"),
+        non_base64.join("tauri-linux/Cutokyo_0.2.4_x86_64.AppImage.sig"),
         "%%%not-base64%%%",
     )?;
     refresh_release_checksums(&non_base64)?;
@@ -5482,8 +5482,8 @@ fn prove_invalid_updater_signatures(
     let corrupt = fresh_release_fixture(parent, "signature-corrupt")?;
     let corrupt_key = updater_signing_fixture(parent, "signature-corrupt")?;
     add_updater_signatures(&corrupt, &UPDATER_TARGETS_X64, &corrupt_key.secret_key)?;
-    let corrupt_payload = corrupt.join("tauri-linux/Cutokyo_0.2.3_x86_64.AppImage");
-    let corrupt_signature = corrupt_payload.with_file_name("Cutokyo_0.2.3_x86_64.AppImage.sig");
+    let corrupt_payload = corrupt.join("tauri-linux/Cutokyo_0.2.4_x86_64.AppImage");
+    let corrupt_signature = corrupt_payload.with_file_name("Cutokyo_0.2.4_x86_64.AppImage.sig");
     let mut decoded = BASE64_STANDARD.decode(fs::read_to_string(&corrupt_signature)?)?;
     let byte = decoded
         .iter_mut()
@@ -5502,7 +5502,7 @@ fn prove_invalid_updater_signatures(
     let wrong_payload = fresh_release_fixture(parent, "signature-wrong-payload")?;
     let wrong_key = updater_signing_fixture(parent, "signature-wrong-payload")?;
     add_updater_signatures(&wrong_payload, &UPDATER_TARGETS_X64, &wrong_key.secret_key)?;
-    let linux_signature = wrong_payload.join("tauri-linux/Cutokyo_0.2.3_x86_64.AppImage.sig");
+    let linux_signature = wrong_payload.join("tauri-linux/Cutokyo_0.2.4_x86_64.AppImage.sig");
     fs::copy(
         wrong_payload.join("tauri-macos/Cutokyo.app.tar.gz.sig"),
         &linux_signature,
@@ -5526,9 +5526,9 @@ fn prove_release_signature_contract(
     verifier: &Path,
 ) -> TestResult {
     const ARM_TARGETS: [(&str, &str); 3] = [
-        ("linux-x86_64", "tauri-linux/Cutokyo_0.2.3_x86_64.AppImage"),
+        ("linux-x86_64", "tauri-linux/Cutokyo_0.2.4_x86_64.AppImage"),
         ("darwin-aarch64", "tauri-macos/Cutokyo.app.tar.gz"),
-        ("windows-x86_64", "tauri-windows/Cutokyo_0.2.3_x64.msi"),
+        ("windows-x86_64", "tauri-windows/Cutokyo_0.2.4_x64.msi"),
     ];
     let missing = fresh_release_fixture(parent, "missing-signatures")?;
     let missing_key = updater_signing_fixture(parent, "missing-signatures")?;
