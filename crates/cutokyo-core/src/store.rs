@@ -18,7 +18,7 @@ use cutokyo_domain::{
     InstallationSnapshotId, Message, MessageId, MessageRole, NativeIdentity, ObservationId,
     PriceSnapshot, PriceSnapshotId, QuotaWindow, QuotaWindowId, RawObservation, Result, RunState,
     SessionId, SessionState, SourceProvenance, Summary, SummaryId, Timestamp, ToolCall, ToolCallId,
-    TurnId,
+    TurnId, is_machine_message,
 };
 use fs4::TryLockError;
 use rusqlite::{
@@ -3840,6 +3840,27 @@ fn derive_author_tx(
     Ok(())
 }
 
+/// Claude marks what it inserts itself, such as a skill's text. The history import leaves
+/// those lines out, so nothing later would say who wrote them.
+fn label_automatic_message_tx(
+    transaction: &Transaction<'_>,
+    message_id: &str,
+    payload: &Value,
+    text: Option<&str>,
+) -> Result<()> {
+    if payload.pointer("/native_payload/isMeta") == Some(&Value::Bool(true))
+        || text.is_some_and(is_machine_message)
+    {
+        transaction
+            .execute_cached(
+                "UPDATE messages SET author=COALESCE(author, 'harness') WHERE message_id=?1",
+                [message_id],
+            )
+            .map_err(|error| sqlite_error("record automatic message", &error))?;
+    }
+    Ok(())
+}
+
 fn derive_message_tx(
     transaction: &Transaction<'_>,
     observation: &RawObservation,
@@ -3934,6 +3955,9 @@ fn derive_message_tx(
             params![message_id, observation.payload.get("turn_id").and_then(Value::as_str), observation.payload.get("native_message_id").and_then(Value::as_str), role, text],
         )
         .map_err(|error| sqlite_error("fill unknown message facts", &error))?;
+    if role == "user" {
+        label_automatic_message_tx(transaction, &message_id, &observation.payload, text)?;
+    }
     record_projection_source(
         transaction,
         "message",
@@ -6769,6 +6793,43 @@ mod tests {
             .query_map([], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         assert_eq!(texts, ["hello"]);
+        Ok(())
+    }
+
+    #[test]
+    fn text_claude_inserted_itself_is_not_a_persons_prompt()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        type Rows = std::result::Result<Vec<(String, Option<String>)>, Box<dyn std::error::Error>>;
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("cutokyo.db");
+        let store = WriterStore::open(&path, owner("meta")?)?;
+        for (id, meta) in [("typed", false), ("skill-text", true)] {
+            let raw = observation(
+                &format!("obs:{id}"),
+                "ses_meta",
+                CaptureChannel::LocalState,
+                json!({ "session_id": "ses_meta", "message_id": format!("message:{id}"),
+                        "role": "user", "text": id, "native_payload": { "isMeta": meta } }),
+                "2026-12-16T04:14:19Z",
+            )?;
+            store.ingest_observation(&format!("{id}.jsonl"), &raw)?;
+        }
+        let authors = || -> Rows {
+            Ok(open_read_connection(&path)?
+                .prepare("SELECT text, author FROM messages ORDER BY text DESC")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        };
+        let expected = [
+            ("typed".to_owned(), None),
+            ("skill-text".to_owned(), Some("harness".to_owned())),
+        ];
+        assert_eq!(authors()?, expected);
+        drop(store);
+        open_write_connection(&path)?
+            .execute_batch("ALTER TABLE messages DROP COLUMN author; PRAGMA user_version=8;")?;
+        drop(WriterStore::open(&path, owner("meta-upgrade")?)?);
+        assert_eq!(authors()?, expected, "the upgrade labels older ones");
         Ok(())
     }
 
