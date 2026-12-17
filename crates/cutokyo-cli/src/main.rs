@@ -1377,6 +1377,11 @@ fn serve_mcp(
     if once {
         serve_mcp_probe_once()?;
     } else {
+        if matches!(paths.database_file.try_exists(), Ok(false)) {
+            // An agent may add this server before Cutokyo ever ran. Start its history here;
+            // the refresher reads what does not fit in this first pass.
+            app.refresh_history(paths, &HistoryRoots::discover()?, HISTORY_REFRESH_SLICE)?;
+        }
         let queries = app.open_read_only(&paths.database_file)?;
         spawn_history_refresher(*app, paths.clone());
         cutokyo_core::mcp::serve_stdio(Arc::new(queries))?;

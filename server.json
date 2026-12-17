@@ -1,0 +1,32 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.lucasbabur/cutokyo",
+  "title": "Cutokyo",
+  "description": "Search past Claude Code, Codex, OpenCode and Antigravity sessions. Local and read-only.",
+  "websiteUrl": "https://cutokyo.com",
+  "repository": {
+    "url": "https://github.com/lucasbabur/cutokyo",
+    "source": "github"
+  },
+  "version": "0.3.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "cutokyo",
+      "version": "0.3.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        },
+        {
+          "type": "positional",
+          "value": "serve"
+        }
+      ]
+    }
+  ]
+}

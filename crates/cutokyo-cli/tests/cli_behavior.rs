@@ -3,7 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, OpenOptions},
-    io::{Read as _, Write as _},
+    io::{BufRead as _, BufReader, Read as _, Write as _},
     path::Path,
     process::{Command, Output, Stdio},
 };
@@ -400,6 +400,50 @@ fn mcp_server_emits_only_read_only_json_rpc() -> Result<(), Box<dyn std::error::
     assert_eq!(response["jsonrpc"], "2.0");
     assert_eq!(response["id"], 7);
     assert!(response["result"]["tools"].is_array());
+    Ok(())
+}
+
+#[test]
+fn mcp_serve_reads_existing_history_on_a_machine_that_never_ran_cutokyo()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let transcripts = directory.path().join("home/.claude/projects/-tmp-x");
+    fs::create_dir_all(&transcripts)?;
+    let session = "11111111-1111-4111-8111-111111111111";
+    let line = json!({
+        "type": "user", "uuid": "u1", "sessionId": session, "cwd": "/tmp/x",
+        "version": "2.1.348", "entrypoint": "cli", "timestamp": "2026-12-17T10:00:00Z",
+        "message": {"role": "user", "content": "find the FLAMINGO migration"}
+    });
+    fs::write(
+        transcripts.join(format!("{session}.jsonl")),
+        format!("{line}\n"),
+    )?;
+
+    let mut child = sandboxed_command(directory.path())
+        .args(["mcp", "serve"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().ok_or("missing MCP stdin")?;
+    let mut replies = BufReader::new(child.stdout.take().ok_or("missing MCP stdout")?).lines();
+    let requests = [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"}}}),
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "cutokyo_session_search", "arguments": {"text": "FLAMINGO"}}}),
+    ];
+    for request in &requests {
+        writeln!(stdin, "{request}")?;
+    }
+    replies.next().ok_or("no initialize reply")??;
+    let found: Value = serde_json::from_str(&replies.next().ok_or("no search reply")??)?;
+    drop(stdin);
+    child.wait()?;
+    assert_eq!(found["result"]["structuredContent"]["total"], 1, "{found}");
     Ok(())
 }
 

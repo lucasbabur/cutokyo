@@ -4,9 +4,9 @@
 
 # Cutokyo
 
-**Your AI coding sessions, on your machine: searchable, attributable, resumable.**
+**Search, resume and analyze your past Claude Code, Codex, OpenCode and Antigravity sessions.**
 
-Local history, exact resume and tool management for Claude Code, Codex, OpenCode and Antigravity.
+Local desktop app, CLI and MCP server, so your coding agents can search their own session history too.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-c3f400?style=flat-square&labelColor=050607)](LICENSE)
 [![Status: pre-1.0](https://img.shields.io/badge/status-0.x%20preview-f5f4ea?style=flat-square&labelColor=050607)](#status)
@@ -255,6 +255,17 @@ The desktop app covers the same ground with onboarding, sessions, metrics, agent
 health and data controls. See [desktop workflows](docs/desktop-workflows.md).
 
 ## Let your agents use it
+
+Add the MCP server to an agent. It needs Node.js and nothing else installed:
+
+```bash
+claude mcp add --scope user cutokyo-search -- npx -y cutokyo mcp serve   # Claude Code
+codex mcp add cutokyo-search -- npx -y cutokyo mcp serve                 # Codex
+```
+
+On the first start it copies the history your agents already keep into a local
+database, and it stays current while it runs. Then ask: "find the session where we
+fixed the migration".
 
 `cutokyo mcp serve` gives Claude Code, Codex, OpenCode and Antigravity read-only tools over
 your history: session search and details, usage, coverage, inventory, resume

@@ -1,0 +1,30 @@
+name: Publish to the MCP registry
+
+# Run by hand from a version tag, after that version is on npm.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish server.json
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # the registry proves repository ownership with it; no secret needed
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Check that server.json names this tag
+        run: jq -e --arg version "${GITHUB_REF_NAME#v}" '.version == $version and .packages[0].version == $version' server.json
+      - name: Install pinned mcp-publisher
+        run: |
+          curl --fail --location --silent --show-error --output mcp-publisher.tar.gz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.35/mcp-publisher_linux_amd64.tar.gz
+          echo "df99bce9318f8d3361b866c6eef51342fa9cfb88f6e31ee2e9c21e424dbaf704  mcp-publisher.tar.gz" | sha256sum --check
+          tar xzf mcp-publisher.tar.gz mcp-publisher
+      - name: Publish
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish

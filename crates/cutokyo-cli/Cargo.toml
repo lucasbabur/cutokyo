@@ -1,6 +1,8 @@
 [package]
 name = "cutokyo-cli"
-description = "Native command-line frontend for Cutokyo"
+description = "Search, resume and analyze past Claude Code, Codex, OpenCode and Antigravity sessions. Local CLI and MCP server, so coding agents can search their own session history."
+keywords = ["claude-code", "codex", "mcp-server", "session-history", "ai-agents"]
+homepage = "https://cutokyo.com"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
