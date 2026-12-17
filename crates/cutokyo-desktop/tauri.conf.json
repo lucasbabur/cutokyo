@@ -40,6 +40,11 @@
     ],
     "macOS": {
       "signingIdentity": "-"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/installer.nsh"
+      }
     }
   }
 }
