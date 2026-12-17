@@ -3756,7 +3756,7 @@ fn run_npm_smoke(inputs: &NpmSmokeInputs<'_>) -> TestResult<BoundedCommandOutput
         OsString::from("--dependency-package"),
         inputs.dependency_package.as_os_str().to_owned(),
         OsString::from("--expected-version"),
-        OsString::from("v0.2.3"),
+        OsString::from("v0.2.4"),
     ];
     source_guard_command(
         inputs.checkout,
@@ -3783,7 +3783,7 @@ fn generate_npm_wrapper(checkout: &Path, artifacts: &Path) -> TestResult<PathBuf
     let arguments = command_args(&[
         "dist",
         "build",
-        "--tag=v0.2.3",
+        "--tag=v0.2.4",
         "--artifacts=global",
         "--output-format=json",
     ]);
@@ -3824,7 +3824,7 @@ fn generate_dist_native_archive(
     let arguments = vec![
         OsString::from("dist"),
         OsString::from("build"),
-        OsString::from("--tag=v0.2.3"),
+        OsString::from("--tag=v0.2.4"),
         OsString::from("--artifacts=local"),
         OsString::from(format!("--target={}", host_dist_target()?)),
         OsString::from("--output-format=json"),
@@ -4110,7 +4110,7 @@ fn npm_wrapper_install() -> TestResult {
 #[cfg(target_os = "linux")]
 fn generate_dist_plan(checkout: &Path, artifacts: &Path) -> TestResult<PathBuf> {
     let manifest = artifacts.join("dist-plan-source.json");
-    let arguments = command_args(&["dist", "plan", "--tag=v0.2.3", "--output-format=json"]);
+    let arguments = command_args(&["dist", "plan", "--tag=v0.2.4", "--output-format=json"]);
     let output = checked_output(
         source_guard_command(
             checkout,
@@ -4124,7 +4124,7 @@ fn generate_dist_plan(checkout: &Path, artifacts: &Path) -> TestResult<PathBuf> 
     )?;
     let plan: Value = serde_json::from_str(&output.stdout)?;
     assert_eq!(plan["dist_version"], "0.32.0");
-    assert_eq!(plan["announcement_tag"], "v0.2.3");
+    assert_eq!(plan["announcement_tag"], "v0.2.4");
     let path = artifacts.join("cargo-dist-plan.json");
     fs::write(&path, serde_json::to_vec(&plan)?)?;
     Ok(path)
@@ -4229,7 +4229,7 @@ fn prove_host_tauri_linux_package(
                 .arg(checkout.join("tools/release/smoke-tauri-linux.py"))
                 .arg("--artifacts")
                 .arg(&packages)
-                .args(["--expected-version", "v0.2.3"]),
+                .args(["--expected-version", "v0.2.4"]),
             Duration::from_secs(240),
             "install and probe actual host-built Debian package",
         )?,
@@ -4356,7 +4356,7 @@ fn prove_packaged_tauri_in_container(
                 "--artifacts",
                 "/artifacts",
                 "--expected-version",
-                "v0.2.3",
+                "v0.2.4",
             ]),
             Duration::from_secs(240),
             "install, probe, and uninstall real Tauri Debian package",
@@ -4489,7 +4489,7 @@ fn create_release_fixture(root: &Path) -> TestResult {
     write_release_file(
         root,
         "release-contract/cargo-dist-plan.json",
-        b"{\"dist_version\":\"0.32.0\",\"announcement_tag\":\"v0.2.3\",\"releases\":[{\"app_name\":\"cutokyo-cli\",\"app_version\":\"0.2.4\"}]}\n",
+        b"{\"dist_version\":\"0.32.0\",\"announcement_tag\":\"v0.2.4\",\"releases\":[{\"app_name\":\"cutokyo-cli\",\"app_version\":\"0.2.4\"}]}\n",
     )?;
     write_release_file(
         root,
@@ -4556,7 +4556,7 @@ fn create_fixture_provenance(root: &Path) -> TestResult {
                     "--revision",
                     revision.trim(),
                     "--tag",
-                    "v0.2.3",
+                    "v0.2.4",
                     "--workflow-ref",
                     "lucasbabur/cutokyo/.github/workflows/release.yml@synthetic-test",
                     "--invocation-id",
@@ -5037,7 +5037,7 @@ fn create_actual_release_fixture(
         OsString::from("--revision"),
         OsString::from(revision.trim()),
         OsString::from("--tag"),
-        OsString::from("v0.2.3"),
+        OsString::from("v0.2.4"),
         OsString::from("--workflow-ref"),
         OsString::from("lucasbabur/cutokyo/.github/workflows/release.yml@refs/heads/c19-test"),
         OsString::from("--invocation-id"),
@@ -5160,7 +5160,7 @@ fn release_manifest_command_with_options(
         .arg("--artifacts")
         .arg(artifacts)
         .arg("--tag")
-        .arg("v0.2.3")
+        .arg("v0.2.4")
         .arg("--repository")
         .arg("lucasbabur/cutokyo")
         .arg("--output")
@@ -5571,7 +5571,7 @@ fn prove_release_signature_contract(
             .as_str()
             .is_some_and(|signature| BASE64_STANDARD.decode(signature).is_ok())
             && value["url"].as_str().is_some_and(|url| {
-                url.starts_with("https://github.com/lucasbabur/cutokyo/releases/download/v0.2.3/")
+                url.starts_with("https://github.com/lucasbabur/cutokyo/releases/download/v0.2.4/")
             })
     }));
 
