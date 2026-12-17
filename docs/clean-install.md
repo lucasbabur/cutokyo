@@ -33,6 +33,10 @@ npm install --global cutokyo
 cutokyo version
 ```
 
+If PowerShell says "running scripts is disabled on this system", that is the Windows
+default for every npm command. Type `cutokyo.cmd` instead of `cutokyo`, or use Command
+Prompt.
+
 The npm package contains no JavaScript version of Cutokyo: it starts the same native
 binary that the release archives hold.
 
