@@ -16,6 +16,8 @@ Values that cost digging:
   (`claude -p`, the SDK), `harness` wrote it (a finished background task, a compaction
   summary). It is null for OpenCode and Antigravity, which do not say.
 - `turns.ended_at_epoch` is when the agent handed back; null means it did not record one.
+  Automatic messages start short turns too: join `messages` on `turn_id` and keep
+  `author = 'person'` to time only the work the person asked for.
 - `tool_calls.state`: `succeeded`, `failed`, `running`, `cancelled`, `unknown`. The
   error text of a failure is in `output_json`.
 - `usage_values` holds one row per `metric` and `value`. The metrics are

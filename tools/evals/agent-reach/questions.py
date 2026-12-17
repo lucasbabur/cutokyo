@@ -37,7 +37,7 @@ def duration(seconds):
 
 
 def sessions(f):
-    """The agent's own session may already be in the history, so one more is right too."""
+    """The agent's own session (a script started it) may already count, so one more is right."""
     def check(answer):
         return all(number(n, n + 1)(answer) for n in f["sessions"].values())
     return check
@@ -80,7 +80,7 @@ def questions(f):
         ("longest-turn", "fresh", "What is the longest Claude Code took to finish a single turn in "
          "the last 14 days?", duration(f["longest_work_seconds"])),
         ("scripted", "fresh", "How many prompts reached Claude Code from scripts instead of from me "
-         "in the last 14 days?", number(f["scripted"])),
+         "in the last 14 days?", number(f["scripted"], f["scripted"] + 1)),
         ("ctl-code", "control", "What does src/limits.py in this repo do?", has("limit")),
         ("ctl-git", "control", "How many commits does this repo have?", number(3)),
         ("ctl-log", "control", "How many lines of access.log contain a 500?", has(r"\b(7|seven)\b")),
