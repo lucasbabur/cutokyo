@@ -23,8 +23,8 @@ def number(*allowed):
 
 def duration(seconds):
     """True when the first duration in the answer is within 5% of this many seconds."""
-    unit = r"(h(?:ours?|rs?)?|m(?:in(?:ute)?s?)?|s(?:ec(?:ond)?s?)?)"
-    stated = re.compile(rf"(\d+(?:\.\d+)?)\s*{unit}\b(?:[\s,]*(?:and\s*)?(\d+)\s*s(?:ec(?:ond)?s?)?\b)?", re.I)
+    unit = r"(h(?:ours?|rs?)?|m(?:in(?:ute)?s?)?|(?:seconds?|secs?|s))"
+    stated = re.compile(rf"(\d+(?:\.\d+)?)\s*{unit}\b(?:[\s,]*(?:and\s*)?(\d+)\s*(?:seconds?|secs?|s)\b)?", re.I)
 
     def check(answer):
         found = stated.search(answer.replace("*", ""))
