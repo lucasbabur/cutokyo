@@ -18,8 +18,8 @@ use serde_json::{Map, Value};
 
 use super::{
     Discovery, Draft, Factory, Finish, MAX_TEXT_CHARS, MAX_TOOL_CHARS, ScanContext, ScanCursor,
-    ScanOutput, SourceFile, cap_text, cap_tool_input, content_text, finish_scan, meta_object,
-    mtime_seconds, open_turn, parse_timestamp, portable, project_fields, read_chunk,
+    ScanOutput, SourceFile, already_read, cap_text, cap_tool_input, content_text, finish_scan,
+    meta_object, mtime_seconds, open_turn, parse_timestamp, portable, project_fields, read_chunk,
     remember_pending, sha256_hex, take_pending, turn_fields, version_in_families,
 };
 
@@ -195,6 +195,13 @@ impl Reader<'_> {
         offset: u64,
         mut extra: Map<String, Value>,
     ) -> Result<()> {
+        let stored_before = matches!(
+            kind,
+            "claude.history.message" | "claude.history.tool_call" | "claude.history.tool_result"
+        );
+        if stored_before && already_read(&self.meta, offset) {
+            return Ok(());
+        }
         if matches!(
             kind,
             "claude.history.message"
@@ -502,6 +509,13 @@ impl Reader<'_> {
                 continue;
             };
             let offset = entry.get("offset").and_then(Value::as_u64).unwrap_or(0);
+            let held = self
+                .meta
+                .get("reread_held")
+                .is_some_and(|held| held.get(&id).is_some());
+            if already_read(&self.meta, offset) && !held {
+                continue;
+            }
             let mut extra = Map::new();
             extra.insert("usage".into(), usage);
             self.push(
@@ -772,6 +786,7 @@ pub fn scan(source: &SourceFile, cursor: &ScanCursor, ctx: &ScanContext) -> Resu
         }
         match serde_json::from_slice::<Value>(&line.bytes) {
             Ok(value) if !line.oversized => reader.absorb(&value, line.offset)?,
+            _ if already_read(&reader.meta, line.offset) => {}
             _ => {
                 let raw =
                     reader

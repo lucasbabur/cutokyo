@@ -16,9 +16,10 @@ use serde_json::{Map, Value};
 
 use super::{
     Discovery, Draft, Factory, Finish, Line, MAX_TEXT_CHARS, MAX_TOOL_CHARS, MAX_UNSUPPORTED_LINES,
-    ScanContext, ScanCursor, ScanOutput, SourceFile, cap_json, cap_text, cap_tool_input,
-    content_text, finish_scan, meta_object, mtime_seconds, open_turn, parse_timestamp, portable,
-    project_fields, read_chunk, sha256_hex, turn_fields, version_in_families,
+    ScanContext, ScanCursor, ScanOutput, SourceFile, already_read, cap_json, cap_text,
+    cap_tool_input, content_text, finish_scan, meta_object, mtime_seconds, open_turn,
+    parse_timestamp, portable, project_fields, read_chunk, sha256_hex, turn_fields,
+    version_in_families,
 };
 
 /// Parser identity stored on every observation produced here.
@@ -166,6 +167,13 @@ impl Reader<'_> {
         offset: u64,
         payload: Map<String, Value>,
     ) -> Result<()> {
+        let new_fact = matches!(
+            kind,
+            "codex.history.message_author" | "codex.history.session"
+        );
+        if !new_fact && already_read(&self.meta, offset) {
+            return Ok(());
+        }
         let observation = self.factory.observation(
             self.key,
             Draft {

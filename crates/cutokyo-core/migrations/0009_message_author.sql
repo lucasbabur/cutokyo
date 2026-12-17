@@ -5,6 +5,15 @@ ALTER TABLE messages ADD COLUMN author TEXT
     CHECK (author IN ('person', 'program', 'harness'));
 
 -- Claude Code and Codex already wrote this, and when each Claude turn ended, into their
--- own history. Forget the cursors so the next import reads it again. Observations
--- already stored keep their IDs, so only the new facts are added.
-DELETE FROM history_import_sources WHERE harness IN ('claude_code', 'codex');
+-- own history. Walk each session's transcript once more from the start, up to where it
+-- was read before (`reread_until`), keeping only those facts: everything else is already
+-- stored. `reread_held` is the usage the last import was still holding back.
+-- Subagent transcripts carry neither fact.
+UPDATE history_import_sources
+SET meta_json = json_object(
+        'reread_until', byte_offset,
+        'reread_held', json(coalesce(json_extract(meta_json, '$.usage_pending'), '{}'))),
+    byte_offset = 0, tail_hash = NULL, size_bytes = 0
+WHERE harness IN ('claude_code', 'codex') AND status IN ('imported', 'in_progress')
+  AND byte_offset > 0 AND instr(source_key, '/agent:') = 0
+  AND json_extract(meta_json, '$.usage_owner') IS NULL;

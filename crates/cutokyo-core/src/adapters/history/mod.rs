@@ -627,6 +627,14 @@ pub(crate) fn open_turn(meta: &mut Map<String, Value>, native: &str, started: &T
     true
 }
 
+/// Whether an earlier import already stored everything but authors and turn ends up to
+/// here. Migration 9 sends such a transcript back to its start to collect those two.
+pub(crate) fn already_read(meta: &Map<String, Value>, offset: u64) -> bool {
+    meta.get("reread_until")
+        .and_then(Value::as_u64)
+        .is_some_and(|until| offset < until)
+}
+
 /// Adds the current turn to a payload when `native` names it; `None` means the record
 /// itself carries no turn and belongs to the current one.
 pub(crate) fn turn_fields(

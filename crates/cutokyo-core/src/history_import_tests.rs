@@ -31,6 +31,14 @@ struct World {
     project: PathBuf,
 }
 
+fn open_core(root: &Path) -> Result<LocalCore, Box<dyn Error>> {
+    Ok(Application::new().open_local(
+        root.join("data/cutokyo.db"),
+        root.join("data/spool"),
+        crate::store::LockOwner::current("history-import-test", None)?,
+    )?)
+}
+
 fn world() -> Result<World, Box<dyn Error>> {
     let root = tempfile::tempdir()?;
     let project = root.path().join("work/synthetic-project");
@@ -41,11 +49,7 @@ fn world() -> Result<World, Box<dyn Error>> {
         opencode: root.path().join("opencode"),
         antigravity: root.path().join("antigravity"),
     };
-    let core = Application::new().open_local(
-        root.path().join("data/cutokyo.db"),
-        root.path().join("data/spool"),
-        crate::store::LockOwner::current("history-import-test", None)?,
-    )?;
+    let core = open_core(root.path())?;
     Ok(World {
         dir: root,
         roots,
@@ -1058,8 +1062,11 @@ fn turn_links(world: &World) -> Result<Vec<TurnLink>, Box<dyn Error>> {
     Ok(rows)
 }
 
-/// `(text, author)` of every message a user role carries, oldest first.
-fn authors(world: &World) -> Result<Vec<(Option<String>, Option<String>)>, Box<dyn Error>> {
+/// `(text, author)`.
+type Authored = (Option<String>, Option<String>);
+
+/// Every message a user role carries, oldest first.
+fn authors(world: &World) -> Result<Vec<Authored>, Box<dyn Error>> {
     let connection = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
     let mut statement = connection.prepare(
         "SELECT text, author FROM messages WHERE role='user' ORDER BY created_at_epoch, rowid",
@@ -1070,9 +1077,8 @@ fn authors(world: &World) -> Result<Vec<(Option<String>, Option<String>)>, Box<d
     Ok(rows)
 }
 
-#[test]
-fn claude_says_who_wrote_each_prompt_and_when_the_turn_ended() -> TestResult {
-    let world = world()?;
+/// One Claude session whose prompts come from a person, scripts and the harness.
+fn write_mixed_prompts(world: &World) -> TestResult {
     let cwd = world.project.clone();
     let from = |id: &str, at: &str, text: &str, fields: Value| {
         let mut line = prompted(claude_user(&cwd, id, at, text), id);
@@ -1085,7 +1091,7 @@ fn claude_says_who_wrote_each_prompt_and_when_the_turn_ended() -> TestResult {
     ended["type"] = json!("system");
     ended["subtype"] = json!("turn_duration");
     write_claude(
-        &world,
+        world,
         &[
             from(
                 "u1",
@@ -1133,7 +1139,11 @@ fn claude_says_who_wrote_each_prompt_and_when_the_turn_ended() -> TestResult {
             ),
         ],
     )?;
-    let expected: Vec<(Option<String>, Option<String>)> = [
+    Ok(())
+}
+
+fn expected_authors() -> Vec<Authored> {
+    [
         ("typed", "person"),
         ("from a script", "program"),
         ("<task-notification>x", "harness"),
@@ -1144,9 +1154,15 @@ fn claude_says_who_wrote_each_prompt_and_when_the_turn_ended() -> TestResult {
     ]
     .iter()
     .map(|(text, author)| (Some((*text).to_owned()), Some((*author).to_owned())))
-    .collect();
+    .collect()
+}
+
+#[test]
+fn claude_says_who_wrote_each_prompt_and_when_the_turn_ended() -> TestResult {
+    let world = world()?;
+    write_mixed_prompts(&world)?;
     run(&world, &[Harness::ClaudeCode])?;
-    assert_eq!(authors(&world)?, expected);
+    assert_eq!(authors(&world)?, expected_authors());
     assert_eq!(
         turn_rows(&world)?[0].3.as_deref(),
         Some("2026-10-01T10:00:09Z")
@@ -1156,32 +1172,60 @@ fn claude_says_who_wrote_each_prompt_and_when_the_turn_ended() -> TestResult {
         None,
         "no end on record stays unknown"
     );
+    Ok(())
+}
 
-    // A history imported before this version: no authors, and its raw evidence stays.
+#[test]
+fn an_older_history_gains_authors_and_turn_ends_without_storing_text_again() -> TestResult {
+    let world = world()?;
+    write_mixed_prompts(&world)?;
+    run(&world, &[Harness::ClaudeCode])?;
+    // A history imported before this version: migration 9 walks it once more, and the
+    // walk adds the two facts without storing any message, call or usage again.
     let database = world.dir.path().join("data/cutokyo.db");
     let connection = rusqlite::Connection::open(&database)?;
-    let stored = |connection: &rusqlite::Connection| {
-        connection.query_row("SELECT count(*) FROM raw_observations", [], |row| {
-            row.get::<_, i64>(0)
-        })
+    let kinds = |connection: &rusqlite::Connection| -> rusqlite::Result<Vec<(String, i64)>> {
+        connection
+            .prepare(
+                "SELECT kind, count(*) FROM raw_observations
+                 WHERE kind<>'claude.history.session' GROUP BY 1 ORDER BY 1",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
     };
-    let before = stored(&connection)?;
+    let mut complete = kinds(&connection)?;
+    complete.retain(|(kind, _)| kind != "claude.history.message");
     connection.execute_batch(
         "PRAGMA foreign_keys=OFF;
-         UPDATE messages SET author=NULL; UPDATE turns SET ended_at=NULL, ended_at_epoch=NULL;
-         DELETE FROM raw_observations WHERE kind IN ('claude.history.message_author', 'claude.history.turn');
-         DELETE FROM history_import_sources;",
+         DELETE FROM raw_observations WHERE kind IN
+             ('claude.history.message', 'claude.history.message_author', 'claude.history.turn');
+         UPDATE turns SET ended_at=NULL, ended_at_epoch=NULL;
+         ALTER TABLE messages DROP COLUMN author;
+         PRAGMA user_version=8;",
     )?;
+    let World {
+        dir,
+        roots,
+        core,
+        project,
+    } = world;
+    drop(core);
+    let world = World {
+        core: open_core(dir.path())?,
+        dir,
+        roots,
+        project,
+    };
     run(&world, &[Harness::ClaudeCode])?;
-    assert_eq!(authors(&world)?, expected);
+    assert_eq!(authors(&world)?, expected_authors());
     assert_eq!(
         turn_rows(&world)?[0].3.as_deref(),
         Some("2026-10-01T10:00:09Z")
     );
     assert_eq!(
-        stored(&connection)?,
-        before,
-        "reading again stores no message twice"
+        kinds(&connection)?,
+        complete,
+        "message texts are not stored again"
     );
     Ok(())
 }

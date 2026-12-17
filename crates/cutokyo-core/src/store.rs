@@ -3809,11 +3809,53 @@ fn projected_message_id(
         ))
 }
 
+/// Labels the message an author fact names. Live capture may have stored it under
+/// another ID, so the closest unlabeled prompt of the session stands in. An author
+/// fact never creates a message.
+fn derive_author_tx(
+    transaction: &Transaction<'_>,
+    payload: &Value,
+    author: &str,
+    created: &Timestamp,
+    session_id: &SessionId,
+) -> Result<()> {
+    let named = match known_native_message_id(transaction, session_id, payload)? {
+        Some(known) => Some(known),
+        None => payload
+            .get("message_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    };
+    transaction
+        .execute_cached(
+            "UPDATE messages SET author=COALESCE(author, ?2) WHERE message_id=coalesce(
+                 (SELECT message_id FROM messages WHERE message_id=?1),
+                 (SELECT message_id FROM messages
+                  WHERE session_id=?3 AND role='user' AND author IS NULL
+                    AND abs(created_at_epoch - ?4) <= 5
+                  ORDER BY abs(created_at_epoch - ?4), message_id LIMIT 1))",
+            params![named, author, session_id.as_str(), created.unix_timestamp()],
+        )
+        .map_err(|error| sqlite_error("record message author", &error))?;
+    Ok(())
+}
+
 fn derive_message_tx(
     transaction: &Transaction<'_>,
     observation: &RawObservation,
     session_id: &SessionId,
 ) -> Result<()> {
+    if let Some(author) = observation.payload.get("author").and_then(Value::as_str) {
+        let created = payload_timestamp(&observation.payload, "message_created_at")
+            .unwrap_or_else(|| observation.observed_at.clone());
+        return derive_author_tx(
+            transaction,
+            &observation.payload,
+            author,
+            &created,
+            session_id,
+        );
+    }
     let text = observation
         .payload
         .get("text")
@@ -3892,14 +3934,6 @@ fn derive_message_tx(
             params![message_id, observation.payload.get("turn_id").and_then(Value::as_str), observation.payload.get("native_message_id").and_then(Value::as_str), role, text],
         )
         .map_err(|error| sqlite_error("fill unknown message facts", &error))?;
-    if let Some(author) = observation.payload.get("author").and_then(Value::as_str) {
-        transaction
-            .execute_cached(
-                "UPDATE messages SET author=COALESCE(author, ?2) WHERE message_id=?1",
-                params![message_id, author],
-            )
-            .map_err(|error| sqlite_error("record message author", &error))?;
-    }
     record_projection_source(
         transaction,
         "message",
@@ -4621,7 +4655,7 @@ fn for_each_raw_observation(
 ) -> Result<()> {
     let mut statement = connection
         .prepare(
-            "SELECT observation_id, harness, observed_at, kind, payload_json, channel, captured_at, native_event_id, native_resume_id, native_session_key, native_sequence, parser_version, confidence, coverage_json FROM raw_observations ORDER BY captured_at_epoch, observation_id",
+            "SELECT observation_id, harness, observed_at, kind, payload_json, channel, captured_at, native_event_id, native_resume_id, native_session_key, native_sequence, parser_version, confidence, coverage_json FROM raw_observations ORDER BY captured_at_epoch, kind LIKE '%.message_author', observation_id",
         )
         .map_err(|error| sqlite_error("prepare raw replay", &error))?;
     let rows = statement
