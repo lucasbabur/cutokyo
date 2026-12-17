@@ -362,6 +362,8 @@ impl ReadStore {
                     "; only one SELECT over {} is allowed",
                     SQL_READABLE_TABLES.join(", ")
                 )
+            } else if error.to_string().contains("no such column") {
+                column_hint(&connection, sql)
             } else {
                 String::new()
             };
@@ -455,6 +457,29 @@ fn authorize_projection_read(context: AuthContext<'_>) -> Authorization {
         } => Authorization::Allow,
         _ => Authorization::Deny,
     }
+}
+
+/// Names the columns of every readable table the statement mentions, so an agent
+/// that guessed a column can correct the query without another lookup.
+fn column_hint(connection: &rusqlite::Connection, sql: &str) -> String {
+    let words = sql
+        .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+        .map(str::to_ascii_lowercase)
+        .collect::<std::collections::HashSet<_>>();
+    SQL_READABLE_TABLES
+        .iter()
+        .filter(|table| words.contains(**table))
+        .filter_map(|table| {
+            let columns = connection
+                .query_row(
+                    "SELECT group_concat(name, ', ') FROM pragma_table_info(?1)",
+                    [table],
+                    |row| row.get::<_, String>(0),
+                )
+                .ok()?;
+            Some(format!("; {table} has {columns}"))
+        })
+        .collect()
 }
 
 fn json_cell(value: ValueRef<'_>) -> (Value, bool) {
