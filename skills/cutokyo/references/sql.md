@@ -11,7 +11,11 @@ Only these tables are readable: `sessions`, `projects`, `turns`, `messages`,
 
 Values that cost digging:
 
-- `sessions.harness`: `claude_code`, `codex`, `opencode`.
+- `sessions.harness`: `claude_code`, `codex`, `opencode`, `antigravity`.
+- `messages.author` splits `role = 'user'`: `person` typed it, `program` sent it
+  (`claude -p`, the SDK), `harness` wrote it (a finished background task, a compaction
+  summary). It is null for OpenCode and Antigravity, which do not say.
+- `turns.ended_at_epoch` is when the agent handed back; null means it did not record one.
 - `tool_calls.state`: `succeeded`, `failed`, `running`, `cancelled`, `unknown`. The
   error text of a failure is in `output_json`.
 - `usage_values` holds one row per `metric` and `value`. The metrics are
@@ -57,6 +61,14 @@ FROM tool_calls
 WHERE tool_name LIKE '%<tool>' AND state = 'failed'
   AND started_at_epoch >= CAST(strftime('%s', 'now', 'start of month') AS INTEGER)
 GROUP BY 1 ORDER BY n DESC LIMIT 10;
+
+-- Reply time: from the end of a turn to the next typed prompt. Take the median of `seconds`.
+SELECT p.created_at_epoch - max(t.ended_at_epoch) AS seconds
+FROM messages p JOIN turns t ON t.session_id = p.session_id
+     AND t.ended_at_epoch <= p.created_at_epoch
+WHERE p.author = 'person'
+  AND p.created_at_epoch >= CAST(strftime('%s', 'now', 'start of month') AS INTEGER)
+GROUP BY p.message_id ORDER BY seconds;
 
 -- Tokens and cost per harness
 SELECT s.harness, count(DISTINCT s.session_id) AS sessions,
