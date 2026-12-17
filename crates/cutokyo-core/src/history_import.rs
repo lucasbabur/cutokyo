@@ -28,11 +28,13 @@ use cutokyo_domain::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use crate::adapters::history::t3_code::T3CodeFolders;
+
 use super::{Application, LocalCore};
 use crate::{
     adapters::history::{
-        self, Discovery, ScanContext, ScanCursor, ScanOutput, ScanStatus, SourceFile,
-        antigravity as antigravity_history, claude, codex, opencode as opencode_history,
+        self, Discovery, ScanContext, ScanCursor, ScanOutput, ScanStatus, SourceFile, SourceOwner,
+        antigravity as antigravity_history, claude, codex, opencode as opencode_history, t3_code,
     },
     config::RuntimePaths,
     store::{
@@ -124,6 +126,8 @@ pub struct HistoryRoots {
     pub opencode: PathBuf,
     /// Antigravity CLI directory (contains `brain/` and `conversation_summaries.db`).
     pub antigravity: PathBuf,
+    /// Folders T3 Code set up for the same agents.
+    pub t3_code: T3CodeFolders,
 }
 
 impl HistoryRoots {
@@ -143,7 +147,9 @@ impl HistoryRoots {
         let selected =
             |name: &str| std::env::var_os(name).map(|v| resolve_above_root(Path::new(&v)));
         let data = selected("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local/share"));
+        let t3_home = selected("T3CODE_HOME").unwrap_or_else(|| home.join(".t3"));
         Ok(Self {
+            t3_code: t3_code::folders(&t3_home, &home),
             claude: selected("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude")),
             codex: selected("CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
             opencode: data.join("opencode"),
@@ -327,6 +333,40 @@ fn antigravity_index(
     }
 }
 
+/// Enumerates one Antigravity folder and hands its index to the run.
+fn discover_antigravity(root: &Path, run: &mut FileRun<'_>) -> Discovery {
+    let (index, notes) = antigravity_index(root);
+    let mut discovery = antigravity_history::discover(root, &index);
+    discovery.notes.extend(notes);
+    for (id, conversation) in index {
+        if !conversation.title.trim().is_empty() {
+            run.titles.insert(id.clone(), conversation.title);
+        }
+        if let Some(workspace) = conversation.workspace {
+            run.workspaces.insert(id, workspace);
+        }
+    }
+    discovery
+}
+
+/// Adds what a T3 Code folder holds. A session the agent's own folder already has (a
+/// folder may link to the other) is read from there, where it can be resumed.
+fn add_t3_code(discovery: &mut Discovery, found: Discovery) {
+    let mut known = discovery
+        .sources
+        .iter()
+        .map(|source| source.key.clone())
+        .collect::<BTreeSet<_>>();
+    discovery.available |= found.available;
+    discovery.notes.extend(found.notes);
+    for mut source in found.sources {
+        if known.insert(source.key.clone()) {
+            source.owner = SourceOwner::T3Code;
+            discovery.sources.push(source);
+        }
+    }
+}
+
 /// One file being scanned, with where its results are tallied.
 struct FileScan<'a> {
     source: &'a SourceFile,
@@ -423,28 +463,29 @@ impl LocalCore {
             };
             let outcome = match harness {
                 Harness::ClaudeCode => {
-                    let discovery = claude::discover(&roots.claude);
+                    let mut discovery = claude::discover(&roots.claude);
+                    for root in &roots.t3_code.claude {
+                        add_t3_code(&mut discovery, claude::discover(root));
+                    }
                     self.import_files(&mut run, discovery, claude::scan)?
                 }
                 Harness::Codex => {
-                    let (discovery, titles) = codex::discover(&roots.codex);
+                    let (mut discovery, titles) = codex::discover(&roots.codex);
                     run.titles = titles;
+                    for root in &roots.t3_code.codex {
+                        let (found, titles) = codex::discover(root);
+                        add_t3_code(&mut discovery, found);
+                        run.titles.extend(titles);
+                    }
                     self.import_files(&mut run, discovery, codex::scan)?
                 }
                 Harness::OpenCode => {
                     self.import_opencode(roots, &policy, &captured_at, &mut budget)?
                 }
                 Harness::Antigravity => {
-                    let (index, notes) = antigravity_index(&roots.antigravity);
-                    let mut discovery = antigravity_history::discover(&roots.antigravity, &index);
-                    discovery.notes.extend(notes);
-                    for (id, conversation) in index {
-                        if !conversation.title.trim().is_empty() {
-                            run.titles.insert(id.clone(), conversation.title);
-                        }
-                        if let Some(workspace) = conversation.workspace {
-                            run.workspaces.insert(id, workspace);
-                        }
+                    let mut discovery = discover_antigravity(&roots.antigravity, &mut run);
+                    for root in &roots.t3_code.antigravity {
+                        add_t3_code(&mut discovery, discover_antigravity(root, &mut run));
                     }
                     self.import_files(&mut run, discovery, antigravity_history::scan)?
                 }
@@ -666,6 +707,7 @@ impl LocalCore {
                 native_session_key: row.id.clone(),
                 size: row.row_count,
                 mtime: row.time_updated,
+                owner: SourceOwner::Agent,
             };
             let skip = if row.parent_id.is_some() {
                 Some(HistorySourceStatus::SkippedSubagent)

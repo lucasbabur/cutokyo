@@ -1,4 +1,5 @@
 import {
+  AppWindow,
   Copy,
   ArrowLeft,
   CalendarDays,
@@ -43,6 +44,7 @@ import { LITERAL_TEXT } from "../domain/literalText.js";
 import { formatInteger } from "../domain/reconcile.js";
 import {
   DEFAULT_SESSION_FILTERS,
+  OPENED_IN_NAMES,
   rankableQuery,
 } from "../domain/sessionSearch.js";
 import { navigate, routeHref } from "../router.js";
@@ -71,6 +73,8 @@ function retainedFilters(): SessionFilters {
     }
     if (["all", ...HARNESS_ORDER].includes(String(fields.harness)))
       values.harness = fields.harness as SessionFilters["harness"];
+    if (Object.hasOwn(OPENED_IN_NAMES, String(fields.openedIn)))
+      values.openedIn = fields.openedIn as SessionFilters["openedIn"];
     if (["all", "today", "7d", "30d", "90d"].includes(String(fields.dateRange)))
       values.dateRange = fields.dateRange as SessionFilters["dateRange"];
     if (fields.queryMode === "terms" || fields.queryMode === "phrase")
@@ -249,6 +253,26 @@ function SessionHistory() {
           value={filters.harness}
           onChange={(value) => patch("harness", value)}
         />
+        <label className="inline-field">
+          <span>Opened in</span>
+          <select
+            aria-label="Opened in"
+            value={filters.openedIn}
+            onChange={(event) =>
+              patch(
+                "openedIn",
+                event.currentTarget.value as SessionFilters["openedIn"],
+              )
+            }
+          >
+            <option value="">Any app</option>
+            {Object.entries(OPENED_IN_NAMES).map(([value, name]) => (
+              <option key={value} value={value}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
         <label className="inline-field">
           <span>Date</span>
           <select
@@ -510,6 +534,14 @@ function SessionRow({ session }: { readonly session: SessionRecord }) {
             <GitBranch aria-hidden="true" />
             <span>{session.branch ?? "Branch unknown"}</span>
           </span>
+          {/* Most sessions are opened in a terminal; only the others say so here. */}
+          {session.openedIn === null ||
+          session.openedIn === "terminal" ? null : (
+            <span className="session-row__app">
+              <AppWindow aria-hidden="true" />
+              <span>{OPENED_IN_NAMES[session.openedIn]}</span>
+            </span>
+          )}
         </div>
       </div>
       <div
@@ -716,6 +748,13 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
               },
               { term: "Project", value: session.project ?? "—" },
               { term: "Branch", value: session.branch ?? "—" },
+              {
+                term: "Opened in",
+                value:
+                  session.openedIn === null
+                    ? "—"
+                    : OPENED_IN_NAMES[session.openedIn],
+              },
               {
                 term: "Session ID",
                 value: (

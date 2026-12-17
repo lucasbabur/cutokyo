@@ -1,8 +1,14 @@
 import type {
+  OpenedIn,
   SessionFilters,
   SessionMatch,
   SessionRecord,
 } from "../contracts.js";
+
+export const OPENED_IN_NAMES: Readonly<Record<OpenedIn, string>> = {
+  terminal: "Terminal",
+  t3_code: "T3 Code",
+};
 
 export const DEFAULT_SESSION_FILTERS: SessionFilters = {
   text: "",
@@ -14,6 +20,7 @@ export const DEFAULT_SESSION_FILTERS: SessionFilters = {
   harness: "all",
   project: "",
   branch: "",
+  openedIn: "",
   dateRange: "all",
   tool: "",
   skill: "",

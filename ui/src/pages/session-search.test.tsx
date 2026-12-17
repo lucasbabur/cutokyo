@@ -113,6 +113,21 @@ describe("session search", () => {
     );
   });
 
+  it("names the app a session was opened in and filters by it", async () => {
+    const { search } = setup();
+    const row = (
+      await screen.findByRole("link", { name: "Reconcile usage capture" })
+    ).closest("article");
+    expect(row?.textContent).toContain("T3 Code");
+    fireEvent.change(screen.getByRole("combobox", { name: "Opened in" }), {
+      target: { value: "t3_code" },
+    });
+    await waitFor(() =>
+      expect(search.mock.lastCall?.[0]).toMatchObject({ openedIn: "t3_code" }),
+    );
+    expect(screen.getByRole("button", { name: "Clear filters" })).toBeTruthy();
+  });
+
   it("debounces typing and labels retained results while the query is pending", async () => {
     vi.useFakeTimers();
     const { search } = setup();

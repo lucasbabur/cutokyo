@@ -23,13 +23,16 @@ use serde::de::IgnoredAny;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-/// Claude Code transcript reader.
+/// Antigravity transcript reader.
 pub mod antigravity;
+/// Claude Code transcript reader.
 pub mod claude;
 /// Codex rollout reader.
 pub mod codex;
 /// `OpenCode` session reader.
 pub mod opencode;
+/// Folders T3 Code keeps for the agents it runs.
+pub mod t3_code;
 
 /// Largest slice of one file consumed per scan call.
 pub const CHUNK_BYTES: u64 = 4 * 1024 * 1024;
@@ -101,6 +104,16 @@ pub struct ScanOutput {
     pub bytes_read: u64,
 }
 
+/// Whose folder a transcript was found in.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SourceOwner {
+    /// The agent's own folder, where its command line finds the session again.
+    #[default]
+    Agent,
+    /// A folder T3 Code set up, which the agent's command line does not look in.
+    T3Code,
+}
+
 /// One discovered transcript file.
 #[derive(Clone, Debug)]
 pub struct SourceFile {
@@ -114,6 +127,8 @@ pub struct SourceFile {
     pub size: u64,
     /// Modification time, seconds since the Unix epoch.
     pub mtime: i64,
+    /// Whose folder it was found in.
+    pub owner: SourceOwner,
 }
 
 /// Cheap enumeration of one harness's history.
@@ -242,6 +257,7 @@ pub(crate) struct Factory {
     pub prefix: &'static str,
     pub parser: &'static str,
     pub captured_at: Timestamp,
+    pub owner: SourceOwner,
 }
 
 /// One piece of evidence before it receives its deterministic identity.
@@ -255,8 +271,9 @@ pub(crate) struct Draft<'a> {
 
 impl Factory {
     /// Identity covers the payload, so a source that rewrites a row produces new
-    /// evidence instead of colliding with the earlier immutable observation. Every
-    /// history source's native session ID is also its exact resume target.
+    /// evidence instead of colliding with the earlier immutable observation. The
+    /// native session ID is also the exact resume target, as long as the agent's
+    /// command line can find the session.
     pub(crate) fn observation(
         &self,
         session_key: &str,
@@ -289,7 +306,7 @@ impl Factory {
                 captured_at: self.captured_at.clone(),
                 native: NativeIdentity {
                     event_id: Some(event),
-                    resume_id: Some(session_key.to_owned()),
+                    resume_id: (self.owner == SourceOwner::Agent).then(|| session_key.to_owned()),
                     session_key: session_key.to_owned(),
                     sequence: draft.sequence,
                 },

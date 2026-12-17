@@ -127,6 +127,7 @@ fn session() -> McpSession {
         project_id: Some("project:mcp:test".to_owned()),
         project_name: Some("MCP test".to_owned()),
         branch: Some("main".to_owned()),
+        opened_in: Some("t3_code".to_owned()),
         title: Some("Read only".to_owned()),
         started_at: "2026-09-20T12:00:00Z".to_owned(),
         observation_ids: vec!["obs:mcp:test".to_owned()],
@@ -166,6 +167,7 @@ fn mcp_agent_metrics_real_read_port_bounds_windows() -> TestResult {
             codex: root.path().join("codex"),
             opencode: root.path().join("opencode"),
             antigravity: root.path().join("antigravity"),
+            t3_code: crate::app::T3CodeFolders::default(),
         },
         &crate::app::HistoryImportOptions::unbounded(Vec::new()),
     )?;

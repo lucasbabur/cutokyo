@@ -14,7 +14,9 @@ mod reconciliation;
 mod settings;
 mod time_value;
 
-pub use authorship::{CLAUDE_COMPACTION_PREFIX, CLAUDE_INTERRUPT_PREFIX, is_machine_message};
+pub use authorship::{
+    CLAUDE_COMPACTION_PREFIX, CLAUDE_INTERRUPT_PREFIX, is_machine_message, is_t3_code_message,
+};
 pub use entities::{
     Account, AgentRun, Attribution, BillingBasis, ConfigItem, ConfigItemKind, ConfigItemState,
     ContextBreakdown, InstallationSnapshot, Message, MessageRole, PriceSnapshot, Project,
@@ -28,7 +30,7 @@ pub use ids::{
 };
 pub use model::{
     CaptureChannel, Confidence, Coverage, CoverageState, DOMAIN_RECORD_VERSION, DomainRecord,
-    Harness, NativeIdentity, ProjectedFact, RawObservation, SerializedDomainRecord,
+    Harness, NativeIdentity, OpenedIn, ProjectedFact, RawObservation, SerializedDomainRecord,
     SourceProvenance,
 };
 pub use ports::{ObservationSink, ResumeLauncher, SessionCatalog, SpoolReceipt};

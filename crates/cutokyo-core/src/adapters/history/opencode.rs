@@ -299,6 +299,7 @@ pub fn scan(
             prefix: "opencode",
             parser: PARSER_VERSION,
             captured_at: ctx.captured_at.clone(),
+            owner: super::SourceOwner::Agent,
         },
         started,
         out: Vec::new(),

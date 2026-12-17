@@ -725,6 +725,7 @@ fn assert_scenario_search_and_plan(core: &LocalCore, scenario: &HarnessScenario)
         project: Some(format!("/synthetic/{}", fields.project)),
         branch: Some(fields.branch.to_owned()),
         harness: Some(scenario.harness.as_str().to_owned()),
+        opened_in: None,
         from: Some(fields.from.to_owned()),
         until: Some(fields.until.to_owned()),
         tool: Some(fields.tool.to_owned()),

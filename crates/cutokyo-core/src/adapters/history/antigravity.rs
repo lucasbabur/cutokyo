@@ -12,13 +12,16 @@
 
 use std::{collections::BTreeMap, fs, path::Path};
 
-use cutokyo_domain::{Coverage, CoverageState, Harness, RawObservation, Result, Timestamp};
+use cutokyo_domain::{
+    Coverage, CoverageState, Harness, OpenedIn, RawObservation, Result, Timestamp,
+};
 use serde_json::{Map, Value};
 
 use super::{
     Discovery, Draft, Factory, Finish, Line, MAX_TEXT_CHARS, MAX_TOOL_CHARS, ScanContext,
-    ScanCursor, ScanOutput, SourceFile, cap_text, cap_tool_input, finish_scan, meta_object,
-    mtime_seconds, open_turn, parse_timestamp, project_fields, read_chunk, turn_fields,
+    ScanCursor, ScanOutput, SourceFile, SourceOwner, cap_text, cap_tool_input, finish_scan,
+    meta_object, mtime_seconds, open_turn, parse_timestamp, project_fields, read_chunk,
+    turn_fields,
 };
 
 /// Parser identity stored on every observation produced here.
@@ -76,6 +79,7 @@ pub fn discover(root: &Path, index: &BTreeMap<String, Conversation>) -> Discover
             size: metadata.len(),
             mtime: mtime_seconds(&metadata),
             path,
+            owner: SourceOwner::Agent,
         });
     }
     if subagents > 0 {
@@ -410,6 +414,11 @@ impl Reader<'_> {
         if let Some(last) = self.meta.get("last_ts").and_then(Value::as_str) {
             payload.insert("session_ended_at".into(), last.into());
         }
+        let app = match self.factory.owner {
+            SourceOwner::Agent => OpenedIn::Terminal,
+            SourceOwner::T3Code => OpenedIn::T3Code,
+        };
+        payload.insert("opened_in".into(), app.as_str().into());
         let at = parse_timestamp(self.meta.get("last_ts").and_then(Value::as_str))
             .unwrap_or_else(|| self.ctx.captured_at.clone());
         let event = format!("session:{}:{}", self.out.len(), title.unwrap_or(""));
@@ -436,6 +445,7 @@ pub fn scan(source: &SourceFile, cursor: &ScanCursor, ctx: &ScanContext) -> Resu
             prefix: "antigravity",
             parser: PARSER_VERSION,
             captured_at: ctx.captured_at.clone(),
+            owner: source.owner,
         },
         ctx,
         meta: if chunk.reset {

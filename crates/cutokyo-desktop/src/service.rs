@@ -18,7 +18,7 @@ use cutokyo_core::{
 };
 use cutokyo_domain::{
     Attribution, CaptureChannel, Confidence, ContractError, Coverage, CoverageState, ErrorCode,
-    Harness, MessageRole, RunState, SessionId, Settings, SettingsPatch, SourceProvenance,
+    Harness, MessageRole, OpenedIn, RunState, SessionId, Settings, SettingsPatch, SourceProvenance,
     Timestamp,
 };
 use serde::{Deserialize, Deserializer, Serialize};
@@ -118,6 +118,8 @@ pub(crate) struct SessionFilters {
     pub(crate) project: String,
     #[serde(default)]
     pub(crate) branch: String,
+    #[serde(default)]
+    pub(crate) opened_in: String,
     #[serde(default)]
     pub(crate) date_range: String,
     #[serde(default)]
@@ -1909,6 +1911,10 @@ impl DesktopService {
             project: nonempty(&filters.project),
             branch: nonempty(&filters.branch),
             harness,
+            opened_in: nonempty(&filters.opened_in)
+                .map(|app| OpenedIn::parse(&app))
+                .transpose()
+                .map_err(contract_error)?,
             from,
             until: None,
             tool: nonempty(&filters.tool),
@@ -1993,6 +1999,7 @@ impl DesktopService {
             "matches": result.matches,
             "project": result.project_name.as_deref().or(result.project_id.as_deref()),
             "branch": result.branch,
+            "openedIn": result.opened_in,
             "startedAt": result.started_at.as_str(),
             "endedAt": Value::Null,
             "state": "unknown",

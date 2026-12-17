@@ -11,12 +11,15 @@
 
 use std::{collections::BTreeMap, fs, path::Path};
 
-use cutokyo_domain::{Coverage, CoverageState, Harness, RawObservation, Result, Timestamp};
+use cutokyo_domain::{
+    Coverage, CoverageState, Harness, OpenedIn, RawObservation, Result, Timestamp,
+    is_t3_code_message,
+};
 use serde_json::{Map, Value};
 
 use super::{
     Discovery, Draft, Factory, Finish, Line, MAX_TEXT_CHARS, MAX_TOOL_CHARS, MAX_UNSUPPORTED_LINES,
-    ScanContext, ScanCursor, ScanOutput, SourceFile, already_read, cap_json, cap_text,
+    ScanContext, ScanCursor, ScanOutput, SourceFile, SourceOwner, already_read, cap_json, cap_text,
     cap_tool_input, content_text, finish_scan, meta_object, mtime_seconds, open_turn,
     parse_timestamp, portable, project_fields, read_chunk, sha256_hex, turn_fields,
     version_in_families,
@@ -74,6 +77,7 @@ pub fn discover(codex_dir: &Path) -> (Discovery, BTreeMap<String, String>) {
                 size: metadata.len(),
                 mtime: mtime_seconds(&metadata),
                 path,
+                owner: SourceOwner::Agent,
             });
         }
     }
@@ -326,6 +330,11 @@ impl Reader<'_> {
         if parts.role == "user"
             && let Some(author) = text_of(&self.meta, "author")
         {
+            let author = if is_t3_code_message(parts.text) {
+                "program"
+            } else {
+                author
+            };
             let mut payload = self.base();
             payload.insert("role".into(), "user".into());
             payload.insert("author".into(), author.into());
@@ -598,6 +607,9 @@ impl Reader<'_> {
         if let Some(last) = text_of(&self.meta, "last_ts") {
             payload.insert("session_ended_at".into(), last.into());
         }
+        if let Some(app) = text_of(&self.meta, "opened_in") {
+            payload.insert("opened_in".into(), app.into());
+        }
         let at = parse_timestamp(text_of(&self.meta, "last_ts"))
             .unwrap_or_else(|| self.ctx.captured_at.clone());
         let event = format!("session:{}:{}", self.out.len(), title.unwrap_or(""));
@@ -675,6 +687,7 @@ pub fn scan(source: &SourceFile, cursor: &ScanCursor, ctx: &ScanContext) -> Resu
             prefix: "codex",
             parser: PARSER_VERSION,
             captured_at: ctx.captured_at.clone(),
+            owner: source.owner,
         },
         ctx,
         meta: if chunk.reset {
@@ -824,6 +837,12 @@ fn read_header(meta: &mut Map<String, Value>, payload: &Value, line: &Value) {
         .or_else(|| line.get("timestamp").and_then(Value::as_str));
     if let Some(started) = started.filter(|value| Timestamp::parse(*value).is_ok()) {
         meta.insert("started_at".into(), started.into());
+    }
+    let originator = payload.get("originator").and_then(Value::as_str);
+    if originator == Some("T3 Code") {
+        meta.insert("opened_in".into(), OpenedIn::T3Code.as_str().into());
+    } else if source.and_then(Value::as_str) == Some("cli") {
+        meta.insert("opened_in".into(), OpenedIn::Terminal.as_str().into());
     }
     match source.and_then(Value::as_str) {
         Some("exec") => {

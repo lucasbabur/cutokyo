@@ -252,6 +252,9 @@ struct SearchArgs {
     branch: Option<String>,
     #[arg(long, value_parser = ["claude_code", "claude", "codex", "opencode", "antigravity"])]
     harness: Option<String>,
+    /// App the session was started in.
+    #[arg(long, value_parser = ["terminal", "t3_code"])]
+    opened_in: Option<String>,
     #[arg(long)]
     from: Option<String>,
     #[arg(long)]
@@ -1535,6 +1538,7 @@ fn search_request(arguments: SearchArgs) -> SessionSearch {
         project: arguments.project,
         branch: arguments.branch,
         harness: arguments.harness,
+        opened_in: arguments.opened_in,
         from: arguments.from,
         until: arguments.until,
         tool: arguments.tool,

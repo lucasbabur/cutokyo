@@ -24,6 +24,22 @@ const MACHINE_PREFIXES: [&str; 15] = [
     "<artifact-content-authored-by-others/>",
 ];
 
+/// T3 Code sends these through the agent the way it sends what the person types: prompts
+/// from other agents, scheduled tasks and its own restarts.
+const T3_CODE_PREFIXES: [&str; 3] = [
+    "[T3 Code: ",
+    "Delegated task node:",
+    "Continue where you left off. Your last turn was cut short,",
+];
+
+/// Whether T3 Code, not the person using it, wrote a prompt.
+#[must_use]
+pub fn is_t3_code_message(text: &str) -> bool {
+    T3_CODE_PREFIXES
+        .iter()
+        .any(|prefix| text.starts_with(prefix))
+}
+
 /// Whether a user-role message opens the way only harness-written ones do.
 #[must_use]
 pub fn is_machine_message(text: &str) -> bool {

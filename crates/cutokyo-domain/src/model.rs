@@ -39,6 +39,45 @@ impl Harness {
     }
 }
 
+/// The app a session was started in. Agents run inside other apps too, and the same
+/// agent writes the same files there.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenedIn {
+    /// The agent's own command line, in a terminal.
+    Terminal,
+    /// T3 Code.
+    #[serde(rename = "t3_code")]
+    T3Code,
+}
+
+impl OpenedIn {
+    /// Returns the stable serialized key.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Terminal => "terminal",
+            Self::T3Code => "t3_code",
+        }
+    }
+
+    /// Reads a stable serialized key.
+    ///
+    /// # Errors
+    ///
+    /// Returns invalid input for any other value.
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "terminal" => Ok(Self::Terminal),
+            "t3_code" => Ok(Self::T3Code),
+            _ => Err(ContractError::new(
+                ErrorCode::InvalidInput,
+                "opened_in must be terminal or t3_code",
+            )),
+        }
+    }
+}
+
 /// Ordered capture channels; smaller priorities outrank larger priorities.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
