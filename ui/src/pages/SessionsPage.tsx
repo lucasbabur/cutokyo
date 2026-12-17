@@ -842,9 +842,11 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
             <LoadingState label="Checking" />
           ) : (
             <>
-              <p className="dialog-line">
-                Folder: {resume.projectDirectory ?? "No folder recorded"}
-              </p>
+              {resume.canResume || resume.projectDirectory !== null ? (
+                <p className="dialog-line">
+                  Folder: {resume.projectDirectory ?? "No folder recorded"}
+                </p>
+              ) : null}
               {resume.canResume ? null : <p>{resume.unavailableReason}</p>}
             </>
           )}

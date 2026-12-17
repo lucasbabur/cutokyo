@@ -2112,7 +2112,9 @@ fn antigravity_conversations_import_prompts_replies_tools_usage_and_folders() ->
 }
 
 /// Sessions with the app each was started in and whether a terminal can resume it.
-fn opened(world: &World) -> Result<Vec<(String, Option<OpenedIn>, bool)>, Box<dyn Error>> {
+type OpenedSession = (String, Option<OpenedIn>, bool);
+
+fn opened(world: &World) -> Result<Vec<OpenedSession>, Box<dyn Error>> {
     let mut rows = all(world)?
         .into_iter()
         .map(|row| {
@@ -2125,6 +2127,27 @@ fn opened(world: &World) -> Result<Vec<(String, Option<OpenedIn>, bool)>, Box<dy
         .collect::<Vec<_>>();
     rows.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(rows)
+}
+
+#[test]
+fn an_opencode_session_that_t3_code_prompted_says_so_and_still_resumes() -> TestResult {
+    let world = world()?;
+    let db = opencode_db(&world, "1.19.6", false)?;
+    opencode_add(&db, "msg_1", "prt_1", "user", "first", 1_790_000_001_000)?;
+    run(&world, &[])?;
+    assert_eq!(opened(&world)?, [(OPENCODE_ID.to_owned(), None, true)]);
+
+    opencode_add(&db, "msg_2", "prt_2", "user", "second", 1_790_000_002_000)?;
+    db.execute(
+        "UPDATE message SET data = json_set(data, '$.system', ?1) WHERE id = 'msg_2'",
+        ["\n\n## T3 Code orchestration\n\nOrdinary coding tasks need no T3 tools."],
+    )?;
+    run(&world, &[])?;
+    assert_eq!(
+        opened(&world)?,
+        [(OPENCODE_ID.to_owned(), Some(OpenedIn::T3Code), true)]
+    );
+    Ok(())
 }
 
 /// One Claude transcript as T3 Code's SDK session writes it.

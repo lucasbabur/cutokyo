@@ -18,5 +18,6 @@ WHERE harness IN ('claude_code', 'codex') AND status IN ('imported', 'in_progres
   AND byte_offset > 0 AND instr(source_key, '/agent:') = 0
   AND json_extract(meta_json, '$.usage_owner') IS NULL;
 
--- Antigravity's transcripts are small and reading one again stores nothing twice.
-DELETE FROM history_import_sources WHERE harness = 'antigravity' AND status = 'imported';
+-- Antigravity and OpenCode histories are small and reading one again stores nothing twice.
+DELETE FROM history_import_sources
+WHERE harness IN ('antigravity', 'opencode') AND status = 'imported';

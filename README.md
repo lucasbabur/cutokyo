@@ -127,6 +127,9 @@ action.
 | **OpenCode**    | Plugin, local app server               | `1.18.28`         |
 | **Antigravity** | Hooks, transcript files                | `1.5.27`          |
 
+Sessions you open in **[T3 Code](docs/harnesses/t3-code.md)** are included: Claude Code,
+Codex, OpenCode and Antigravity, with an "Opened in" filter.
+
 > [!TIP]
 > Native hooks, documented local APIs and OTel always come first. A local proxy
 > exists only as an opt-in fallback that shows you what would leave the machine
