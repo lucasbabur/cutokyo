@@ -34,7 +34,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use uuid::Uuid;
 
 /// Current forward-only database schema version.
-pub const DATABASE_SCHEMA_VERSION: u32 = 8;
+pub const DATABASE_SCHEMA_VERSION: u32 = 9;
 /// Current rebuildable projection derivation version.
 pub const DERIVE_VERSION: u32 = 6;
 /// Busy timeout required on every SQLite connection.
@@ -60,6 +60,7 @@ const MIGRATION_5: &str = include_str!("../migrations/0005_history_import_usage_
 const MIGRATION_6: &str = include_str!("../migrations/0006_rescan_subagent_threads.sql");
 const MIGRATION_7: &str = include_str!("../migrations/0007_rescan_history.sql");
 const MIGRATION_8: &str = include_str!("../migrations/0008_antigravity_harness.sql");
+const MIGRATION_9: &str = include_str!("../migrations/0009_message_author.sql");
 /// Schema version whose migration rebuilds `raw_observations` with foreign keys off.
 const RAW_OBSERVATIONS_REBUILD_VERSION: usize = 8;
 const HEALTH_DIMENSIONS: [&str; 11] = [
@@ -2860,6 +2861,7 @@ fn migrations() -> Migrations<'static> {
         M::up(MIGRATION_6),
         M::up(MIGRATION_7),
         M::up(MIGRATION_8),
+        M::up(MIGRATION_9),
     ])
 }
 
@@ -3890,6 +3892,14 @@ fn derive_message_tx(
             params![message_id, observation.payload.get("turn_id").and_then(Value::as_str), observation.payload.get("native_message_id").and_then(Value::as_str), role, text],
         )
         .map_err(|error| sqlite_error("fill unknown message facts", &error))?;
+    if let Some(author) = observation.payload.get("author").and_then(Value::as_str) {
+        transaction
+            .execute_cached(
+                "UPDATE messages SET author=COALESCE(author, ?2) WHERE message_id=?1",
+                params![message_id, author],
+            )
+            .map_err(|error| sqlite_error("record message author", &error))?;
+    }
     record_projection_source(
         transaction,
         "message",

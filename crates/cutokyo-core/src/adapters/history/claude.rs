@@ -11,7 +11,9 @@
 
 use std::{fs, path::Path};
 
-use cutokyo_domain::{Coverage, CoverageState, Harness, RawObservation, Result, Timestamp};
+use cutokyo_domain::{
+    Coverage, CoverageState, Harness, RawObservation, Result, Timestamp, is_machine_message,
+};
 use serde_json::{Map, Value};
 
 use super::{
@@ -195,7 +197,10 @@ impl Reader<'_> {
     ) -> Result<()> {
         if matches!(
             kind,
-            "claude.history.message" | "claude.history.tool_call" | "claude.history.tool_result"
+            "claude.history.message"
+                | "claude.history.tool_call"
+                | "claude.history.tool_result"
+                | "claude.history.turn"
         ) {
             turn_fields(&self.meta, "claude", self.key, None, &mut extra);
         }
@@ -297,6 +302,9 @@ impl Reader<'_> {
                 Ok(())
             }
             role @ ("user" | "assistant") => self.absorb_message(value, role, offset),
+            "system" if value.get("subtype").and_then(Value::as_str) == Some("turn_duration") => {
+                self.turn_end(value, offset)
+            }
             _ => Ok(()),
         }
     }
@@ -349,6 +357,9 @@ impl Reader<'_> {
                 offset,
                 model: message.get("model").and_then(Value::as_str),
             })?;
+            if role == "user" {
+                self.author(author_of(value, &text), uuid, &id_part, &at, offset)?;
+            }
         }
         if !full {
             return Ok(());
@@ -399,6 +410,55 @@ impl Reader<'_> {
         )?;
         self.messages += 1;
         Ok(())
+    }
+
+    /// Claude writes `turn_duration` when it hands the turn back to the person.
+    fn turn_end(&mut self, value: &Value, offset: u64) -> Result<()> {
+        let Some(at) = parse_timestamp(value.get("timestamp").and_then(Value::as_str)) else {
+            return Ok(());
+        };
+        let Some(native) = self
+            .meta
+            .get("turn")
+            .and_then(|turn| turn.get("id"))
+            .cloned()
+        else {
+            return Ok(());
+        };
+        let mut extra = Map::new();
+        extra.insert("turn_ended_at".into(), at.as_str().into());
+        let event = format!("turn:{}:end", native.as_str().unwrap_or_default());
+        self.push("claude.history.turn", &event, &at, offset, extra)
+    }
+
+    /// Who wrote a user message is its own small fact, so reading an old transcript
+    /// again does not store the message's text a second time.
+    fn author(
+        &mut self,
+        author: &str,
+        uuid: &str,
+        id_part: &str,
+        at: &Timestamp,
+        offset: u64,
+    ) -> Result<()> {
+        let mut extra = Map::new();
+        extra.insert("role".into(), "user".into());
+        extra.insert("author".into(), author.into());
+        extra.insert(
+            "message_id".into(),
+            format!("message:claude:{}:{id_part}", self.key).into(),
+        );
+        if !uuid.is_empty() {
+            extra.insert("native_message_id".into(), portable(uuid).into());
+        }
+        extra.insert("message_created_at".into(), at.as_str().into());
+        self.push(
+            "claude.history.message_author",
+            &format!("{id_part}:author"),
+            at,
+            offset,
+            extra,
+        )
     }
 
     /// Claude writes one record per content block and repeats the message's `usage` on
@@ -754,6 +814,27 @@ pub fn scan(source: &SourceFile, cursor: &ScanCursor, ctx: &ScanContext) -> Resu
         unsupported: false,
         note,
     }))
+}
+
+/// Who wrote a user record: a `person`, a `program` (`claude -p`, the SDK) or the
+/// `harness` itself. Claude says so in `promptSource` or `origin`; older versions say
+/// neither, and then the text and the entry point tell.
+fn author_of(value: &Value, text: &str) -> &'static str {
+    let origin = value
+        .get("origin")
+        .and_then(|origin| origin.get("kind"))
+        .and_then(Value::as_str);
+    match (value.get("promptSource").and_then(Value::as_str), origin) {
+        (Some("sdk"), _) => "program",
+        (Some("system"), _) => "harness",
+        (Some(_), _) | (None, Some("human")) => "person",
+        (None, Some(_)) => "harness",
+        (None, None) if is_machine_message(text) => "harness",
+        (None, None) => match value.get("entrypoint").and_then(Value::as_str) {
+            Some(entry) if entry.starts_with("sdk") => "program",
+            _ => "person",
+        },
+    }
 }
 
 /// Claude reports fresh input, cache writes and cache reads as separate counters. The

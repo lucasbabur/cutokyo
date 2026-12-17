@@ -4,6 +4,7 @@
 //! deliberately has no filesystem, network, SQL, process, desktop-shell, or
 //! asynchronous-runtime capability.
 
+mod authorship;
 mod entities;
 mod error;
 mod ids;
@@ -13,6 +14,7 @@ mod reconciliation;
 mod settings;
 mod time_value;
 
+pub use authorship::{CLAUDE_COMPACTION_PREFIX, CLAUDE_INTERRUPT_PREFIX, is_machine_message};
 pub use entities::{
     Account, AgentRun, Attribution, BillingBasis, ConfigItem, ConfigItemKind, ConfigItemState,
     ContextBreakdown, InstallationSnapshot, Message, MessageRole, PriceSnapshot, Project,

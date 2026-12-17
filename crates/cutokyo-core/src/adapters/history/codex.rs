@@ -314,6 +314,23 @@ impl Reader<'_> {
             payload,
         )?;
         self.messages += 1;
+        // Its own small fact: reading an old rollout again stores no text twice.
+        if parts.role == "user"
+            && let Some(author) = text_of(&self.meta, "author")
+        {
+            let mut payload = self.base();
+            payload.insert("role".into(), "user".into());
+            payload.insert("author".into(), author.into());
+            payload.insert("message_id".into(), id.clone().into());
+            payload.insert("message_created_at".into(), parts.at.as_str().into());
+            self.push(
+                "codex.history.message_author",
+                &format!("{id}:author"),
+                parts.at,
+                parts.offset,
+                payload,
+            )?;
+        }
         Ok(())
     }
 
@@ -799,6 +816,15 @@ fn read_header(meta: &mut Map<String, Value>, payload: &Value, line: &Value) {
         .or_else(|| line.get("timestamp").and_then(Value::as_str));
     if let Some(started) = started.filter(|value| Timestamp::parse(*value).is_ok()) {
         meta.insert("started_at".into(), started.into());
+    }
+    match source.and_then(Value::as_str) {
+        Some("exec") => {
+            meta.insert("author".into(), "program".into());
+        }
+        Some("cli" | "vscode") => {
+            meta.insert("author".into(), "person".into());
+        }
+        _ => {}
     }
     if let Some(id) = payload.get("id").and_then(Value::as_str) {
         meta.insert("thread_id".into(), id.into());

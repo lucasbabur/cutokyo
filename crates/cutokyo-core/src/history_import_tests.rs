@@ -1058,6 +1058,134 @@ fn turn_links(world: &World) -> Result<Vec<TurnLink>, Box<dyn Error>> {
     Ok(rows)
 }
 
+/// `(text, author)` of every message a user role carries, oldest first.
+fn authors(world: &World) -> Result<Vec<(Option<String>, Option<String>)>, Box<dyn Error>> {
+    let connection = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
+    let mut statement = connection.prepare(
+        "SELECT text, author FROM messages WHERE role='user' ORDER BY created_at_epoch, rowid",
+    )?;
+    let rows = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+#[test]
+fn claude_says_who_wrote_each_prompt_and_when_the_turn_ended() -> TestResult {
+    let world = world()?;
+    let cwd = world.project.clone();
+    let from = |id: &str, at: &str, text: &str, fields: Value| {
+        let mut line = prompted(claude_user(&cwd, id, at, text), id);
+        for (key, value) in fields.as_object().into_iter().flatten() {
+            line[key] = value.clone();
+        }
+        line
+    };
+    let mut ended = claude_user(&cwd, "e1", "2026-10-01T10:00:09Z", "");
+    ended["type"] = json!("system");
+    ended["subtype"] = json!("turn_duration");
+    write_claude(
+        &world,
+        &[
+            from(
+                "u1",
+                "2026-10-01T10:00:00Z",
+                "typed",
+                json!({"promptSource":"typed"}),
+            ),
+            claude_assistant(&cwd, "a1", "2026-10-01T10:00:08Z", "done", None),
+            ended,
+            from(
+                "u2",
+                "2026-10-01T10:01:00Z",
+                "from a script",
+                json!({"promptSource":"sdk"}),
+            ),
+            from(
+                "u3",
+                "2026-10-01T10:02:00Z",
+                "<task-notification>x",
+                json!({"promptSource":"system"}),
+            ),
+            from(
+                "u4",
+                "2026-10-01T10:03:00Z",
+                "/compact",
+                json!({"origin":{"kind":"human"}}),
+            ),
+            from(
+                "u5",
+                "2026-10-01T10:04:00Z",
+                "typed, older Claude",
+                json!({"entrypoint":"cli"}),
+            ),
+            from(
+                "u6",
+                "2026-10-01T10:05:00Z",
+                "script, older Claude",
+                json!({"entrypoint":"sdk-py"}),
+            ),
+            from(
+                "u7",
+                "2026-10-01T10:06:00Z",
+                "<system-reminder>x",
+                json!({}),
+            ),
+        ],
+    )?;
+    let expected: Vec<(Option<String>, Option<String>)> = [
+        ("typed", "person"),
+        ("from a script", "program"),
+        ("<task-notification>x", "harness"),
+        ("/compact", "person"),
+        ("typed, older Claude", "person"),
+        ("script, older Claude", "program"),
+        ("<system-reminder>x", "harness"),
+    ]
+    .iter()
+    .map(|(text, author)| (Some((*text).to_owned()), Some((*author).to_owned())))
+    .collect();
+    run(&world, &[Harness::ClaudeCode])?;
+    assert_eq!(authors(&world)?, expected);
+    assert_eq!(
+        turn_rows(&world)?[0].3.as_deref(),
+        Some("2026-10-01T10:00:09Z")
+    );
+    assert_eq!(
+        turn_rows(&world)?[1].3,
+        None,
+        "no end on record stays unknown"
+    );
+
+    // A history imported before this version: no authors, and its raw evidence stays.
+    let database = world.dir.path().join("data/cutokyo.db");
+    let connection = rusqlite::Connection::open(&database)?;
+    let stored = |connection: &rusqlite::Connection| {
+        connection.query_row("SELECT count(*) FROM raw_observations", [], |row| {
+            row.get::<_, i64>(0)
+        })
+    };
+    let before = stored(&connection)?;
+    connection.execute_batch(
+        "PRAGMA foreign_keys=OFF;
+         UPDATE messages SET author=NULL; UPDATE turns SET ended_at=NULL, ended_at_epoch=NULL;
+         DELETE FROM raw_observations WHERE kind IN ('claude.history.message_author', 'claude.history.turn');
+         DELETE FROM history_import_sources;",
+    )?;
+    run(&world, &[Harness::ClaudeCode])?;
+    assert_eq!(authors(&world)?, expected);
+    assert_eq!(
+        turn_rows(&world)?[0].3.as_deref(),
+        Some("2026-10-01T10:00:09Z")
+    );
+    assert_eq!(
+        stored(&connection)?,
+        before,
+        "reading again stores no message twice"
+    );
+    Ok(())
+}
+
 #[test]
 fn claude_prompts_become_turns_and_subagent_transcripts_become_agent_runs() -> TestResult {
     let world = world()?;
