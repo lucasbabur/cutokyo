@@ -330,6 +330,34 @@ fn shell_behavior_and_stable_json_schema() -> Result<(), Box<dyn std::error::Err
 }
 
 #[test]
+fn a_new_user_gets_the_version_and_a_way_to_start() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    for flag in ["--version", "-V"] {
+        let version = invoke(root.path(), &[flag])?;
+        assert!(version.status.success());
+        assert_eq!(
+            String::from_utf8(version.stdout)?.trim(),
+            concat!("cutokyo ", env!("CARGO_PKG_VERSION"))
+        );
+    }
+
+    assert!(invoke(root.path(), &["setup"])?.status.success());
+    let list = invoke(root.path(), &["sessions", "list"])?;
+    assert_eq!(list.status.code(), Some(69));
+    let message = String::from_utf8(list.stderr)?;
+    assert!(message.contains("no sessions recorded yet"), "{message}");
+    assert!(message.contains("cutokyo history import"), "{message}");
+
+    assert!(
+        invoke(root.path(), &["history", "import"])?
+            .status
+            .success()
+    );
+    assert!(invoke(root.path(), &["sessions", "list"])?.status.success());
+    Ok(())
+}
+
+#[test]
 fn mcp_server_emits_only_read_only_json_rpc() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
     assert!(
