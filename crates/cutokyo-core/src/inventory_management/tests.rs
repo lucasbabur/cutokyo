@@ -1741,3 +1741,16 @@ fn codex_hooks_are_listed_and_read_only() -> Result<(), Box<dyn std::error::Erro
     assert_eq!(fs::read(&path)?, before);
     Ok(())
 }
+
+#[test]
+fn a_program_started_during_a_change_does_not_block_the_next_one()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    let held = mutation_lock(root.path())?;
+    let shared_with_a_starting_program = held.0.try_clone()?;
+    assert!(mutation_lock(root.path()).is_err(), "one change at a time");
+    drop(held);
+    assert!(mutation_lock(root.path()).is_ok());
+    drop(shared_with_a_starting_program);
+    Ok(())
+}
