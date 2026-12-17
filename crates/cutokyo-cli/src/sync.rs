@@ -1,6 +1,6 @@
 //! `cutokyo sync`: one command that makes MCP servers, skills and instruction files
 //! match across harnesses, or copies them one way, using the inventory use case.
-use crate::{CommandSuccess, parse_harness, to_value};
+use crate::{CommandSuccess, output::outln, parse_harness, to_value};
 use cutokyo_core::app::{Application, InventoryRoots, RuntimePaths, SyncRequest};
 use cutokyo_domain::{ContractError, ErrorCode};
 use serde_json::Value;
@@ -100,7 +100,7 @@ fn rows(data: &Value, key: &str) -> Vec<Value> {
 pub(crate) fn render(data: &Value) {
     let applied = data.get("applied").and_then(Value::as_bool) == Some(true);
     let actions = rows(data, "actions");
-    println!(
+    outln!(
         "{} (source: {})",
         if applied {
             "Sync applied"
@@ -117,7 +117,7 @@ pub(crate) fn render(data: &Value) {
             "applied" => " [done]",
             _ => " [FAILED]",
         };
-        println!(
+        outln!(
             "  {:7} {:11} {} ({}): {} -> {}{status}",
             text(action, "operation"),
             text(action, "kind"),
@@ -126,19 +126,19 @@ pub(crate) fn render(data: &Value) {
             text(action, "from"),
             harnesses(&action["to"]),
         );
-        println!("          {}", text(action, "destination"));
+        outln!("          {}", text(action, "destination"));
         for field in rows(action, "droppedFields") {
-            println!(
+            outln!(
                 "          not carried over: {}",
                 field.as_str().unwrap_or_default()
             );
         }
         if status == " [FAILED]" {
-            println!("          {}", text(action, "message"));
+            outln!("          {}", text(action, "message"));
         }
     }
     for conflict in rows(data, "conflicts") {
-        println!(
+        outln!(
             "  conflict {} {} ({}) in {}: {}",
             text(&conflict, "kind"),
             text(&conflict, "name"),
@@ -148,7 +148,7 @@ pub(crate) fn render(data: &Value) {
         );
     }
     for skip in rows(data, "skipped") {
-        println!(
+        outln!(
             "  skipped {} {} ({}) for {}: {}",
             text(&skip, "kind"),
             text(&skip, "name"),
@@ -158,13 +158,13 @@ pub(crate) fn render(data: &Value) {
         );
     }
     for notice in rows(data, "notices") {
-        println!("  notice: {}", notice.as_str().unwrap_or_default());
+        outln!("  notice: {}", notice.as_str().unwrap_or_default());
     }
-    println!(
+    outln!(
         "  {} already in sync",
         data.get("inSync").and_then(Value::as_u64).unwrap_or(0)
     );
     if !applied && !actions.is_empty() {
-        println!("Run again with --apply to write these changes.");
+        outln!("Run again with --apply to write these changes.");
     }
 }

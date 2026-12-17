@@ -448,6 +448,34 @@ fn mcp_serve_reads_existing_history_on_a_machine_that_never_ran_cutokyo()
 }
 
 #[test]
+fn a_reader_that_closes_the_pipe_is_not_a_crash() -> Result<(), Box<dyn std::error::Error>> {
+    let root = tempfile::tempdir()?;
+    assert!(invoke(root.path(), &["setup"])?.status.success());
+    assert!(
+        invoke(root.path(), &["history", "import"])?
+            .status
+            .success()
+    );
+    for arguments in [
+        &["doctor"][..],
+        &["doctor", "--json"],
+        &["sessions", "list"],
+        &["mcp", "manifest"],
+    ] {
+        let mut child = sandboxed_command(root.path())
+            .args(arguments)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        drop(child.stdout.take());
+        drop(child.stderr.take());
+        assert_eq!(child.wait()?.code(), Some(0), "{arguments:?}");
+    }
+    assert!(!root.path().join("data/crash.json").exists());
+    Ok(())
+}
+
+#[test]
 fn config_precedence_show_origin_and_permissions() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
     let preview = invoke(directory.path(), &["setup", "--dry-run", "--json"])?;
