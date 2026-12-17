@@ -252,6 +252,25 @@ fn sql_reads_projection_tables_as_json_rows() -> TestResult {
 }
 
 #[test]
+fn a_guessed_column_gets_the_real_ones_back() -> TestResult {
+    let (_root, store) = world()?;
+    let error = store
+        .reader()
+        .sql_query(
+            "SELECT s.title FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id",
+            10,
+        )
+        .err()
+        .ok_or("the guessed column was accepted")?
+        .to_string();
+    assert!(error.contains("no such column: s.id"), "{error}");
+    assert!(error.contains("; sessions has session_id, "), "{error}");
+    assert!(error.contains("; tool_calls has tool_call_id, "), "{error}");
+    assert!(!error.contains("; messages has"), "{error}");
+    Ok(())
+}
+
+#[test]
 fn sql_caps_rows_and_cells() -> TestResult {
     let (_root, store) = world()?;
     let capped = store
