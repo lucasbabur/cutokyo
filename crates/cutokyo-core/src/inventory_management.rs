@@ -1708,7 +1708,17 @@ fn private(path: &Path, directory: bool) -> InventoryResult<()> {
     }
     Ok(())
 }
-fn mutation_lock(recovery: &Path) -> InventoryResult<fs::File> {
+/// Held while a change is made. A program started meanwhile shares the open file until it
+/// runs, so closing it is not enough to let the next change in.
+struct MutationLock(fs::File);
+
+impl Drop for MutationLock {
+    fn drop(&mut self) {
+        let _ignored = fs4::FileExt::unlock(&self.0);
+    }
+}
+
+fn mutation_lock(recovery: &Path) -> InventoryResult<MutationLock> {
     safe_path(recovery)?;
     fs::create_dir_all(recovery).map_err(|_| "Cannot create inventory recovery directory")?;
     safe_path(recovery)?;
@@ -1732,7 +1742,7 @@ fn mutation_lock(recovery: &Path) -> InventoryResult<fs::File> {
         .map_err(|_| "Cannot open inventory mutation lock")?;
     fs4::FileExt::try_lock(&file)
         .map_err(|_| "Another inventory mutation is in progress; retry after it completes")?;
-    Ok(file)
+    Ok(MutationLock(file))
 }
 
 fn prepare_recovery(

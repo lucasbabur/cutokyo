@@ -926,7 +926,7 @@ where
 impl CutokyoMcpServer {
     #[tool(
         name = "cutokyo_session_search",
-        description = "Search attributable local Cutokyo session projections",
+        description = "Find past coding-agent sessions by what was said, or list recent ones. Use it for \"where did we decide\", \"have we tried this before\", \"what did Codex say about\" and \"what did I work on\". `text` takes literal words from the conversation, and all of them must appear, so start with one or two distinctive words. Search without a project first: the conversation may have happened in another folder. Filters: harness, project, branch, tool, skill, dates. Returns titles, excerpts and session IDs; cutokyo_sql_query reads the full messages of one.",
         annotations(
             title = "Search Cutokyo sessions",
             read_only_hint = true,
@@ -945,7 +945,7 @@ impl CutokyoMcpServer {
 
     #[tool(
         name = "cutokyo_session_details",
-        description = "Read one attributable Cutokyo session projection",
+        description = "Read one session's title, project, agent, start, end and state, by session ID from cutokyo_session_search.",
         annotations(
             title = "Read Cutokyo session details",
             read_only_hint = true,
@@ -964,7 +964,7 @@ impl CutokyoMcpServer {
 
     #[tool(
         name = "cutokyo_usage",
-        description = "Read observed usage while preserving unknown metrics as null",
+        description = "Read the tokens and cost of one session. Null means the agent did not record it, not zero.",
         annotations(
             title = "Read Cutokyo usage",
             read_only_hint = true,
@@ -983,7 +983,7 @@ impl CutokyoMcpServer {
 
     #[tool(
         name = "cutokyo_coverage",
-        description = "Read source coverage and known gaps for one session",
+        description = "Check what was and was not captured for one session, before trusting a missing fact.",
         annotations(
             title = "Read Cutokyo coverage",
             read_only_hint = true,
@@ -1002,7 +1002,7 @@ impl CutokyoMcpServer {
 
     #[tool(
         name = "cutokyo_inventory",
-        description = "Read latest attributable installed-agent inventory snapshots",
+        description = "List the skills, MCP servers, hooks and plugins installed for each coding agent.",
         annotations(
             title = "Read Cutokyo inventory",
             read_only_hint = true,
@@ -1021,7 +1021,7 @@ impl CutokyoMcpServer {
 
     #[tool(
         name = "cutokyo_resume_target",
-        description = "Look up an exact observed native resume target without launching it",
+        description = "Get the ID that reopens a past session in its own agent. Use it when the person wants to go back to or continue a conversation; find the session with cutokyo_session_search first. Resume commands: claude --resume <id>, codex resume <id>, opencode -s <id>. It launches nothing.",
         annotations(
             title = "Look up Cutokyo resume target",
             read_only_hint = true,
@@ -1040,7 +1040,7 @@ impl CutokyoMcpServer {
 
     #[tool(
         name = "cutokyo_sql_query",
-        description = "Run one read-only SQLite SELECT over local Cutokyo history for ad-hoc analysis. Readable tables: sessions, projects, turns, messages, tool_calls, agent_runs, usage_values, summaries, summary_sessions, price_snapshots, quota_windows, context_breakdowns. Discover columns with SELECT sql FROM sqlite_schema WHERE name='tool_calls' or pragma_table_info('tool_calls'). tool_calls has tool_name, state (succeeded/failed/running/cancelled/unknown), input_json, output_json, started_at_epoch and session_id; sessions has harness (claude_code/codex/opencode), title, project_id and branch. Rows are capped at 500, text cells at 4000 characters, and queries at 10 seconds.",
+        description = "Count, time or quote anything in the local coding-agent history with one read-only SQLite SELECT: prompts per hour or day, reply times, work per project, failures per tool, the full text of a session. Main tables: sessions (harness: claude_code/codex/opencode/antigravity, title, project_id, branch), projects (name, path), messages (role, text, author, turn_id), turns (started_at_epoch, ended_at_epoch), tool_calls (tool_name, state: succeeded/failed/running/cancelled/unknown, input_json, output_json, started_at_epoch). Also readable: agent_runs, usage_values, summaries, summary_sessions, price_snapshots, quota_windows, context_breakdowns; pragma_table_info('messages') lists columns. role='user' is not the same as typed: messages.author says who wrote a prompt: person (typed), program (a script or app sent it), harness (automatic, such as a finished background task), or null when the agent does not say. For what the person typed, filter author='person'. An agent's turn ends at turns.ended_at_epoch, null when unknown. Automatic messages start turns too, usually short ones, so to time the work the person asked for, join messages on turn_id and keep author='person'. The person's reply time, for each author='person' message p, is p.created_at_epoch minus the largest turns.ended_at_epoch in the same session that is not after p. Times are UTC, *_epoch in seconds. Rows are capped at 500, text cells at 4000 characters, and queries at 10 seconds.",
         annotations(
             title = "Query Cutokyo history with SQL",
             read_only_hint = true,
@@ -1059,7 +1059,7 @@ impl CutokyoMcpServer {
 
     #[tool(
         name = "cutokyo_agent_metrics",
-        description = "Measure how well the local agent setup works over the last N days (default 7, 0 for all history) and the N days before, optionally for one harness: tool error rate inputs, interrupts and corrections per human message, context compactions, cache reads within total input, median seconds the agent keeps working after each human message, shell programs failing three or more times, MCP server call and failure counts, token use per project, and skills invoked. Facts a forked Claude session copied from its parent count once. True agent failures are failedToolCalls minus blockedToolCalls (refused by a rule, hook, the person or worktree isolation). outputErrorCalls counts shell calls that exited zero but printed an error phrase; a hand audit found many are probes or printed logs, so it is a lead to inspect, not part of the failure rate. `warmup`, per harness and per project, splits those failures between each session's first ten calls and the rest, and between a program's first run in a session and later runs; a project failing far more while warming up lacks context the agent keeps rediscovering. Interrupts and compactions are null for harnesses that do not record them. `history_imported_at` says when native history was last re-read; sessions after it are missing.",
+        description = "Measure how well the local agent setup works over the last N days (default 7, 0 for all history) and the N days before, optionally for one harness: tool error rate inputs, interrupts and corrections per human message, context compactions, cache reads within total input, median seconds from each human message to the agent's last activity before the next one (background tasks included; for how long one turn took, use turns.started_at_epoch and ended_at_epoch in cutokyo_sql_query), shell programs failing three or more times, MCP server call and failure counts, token use per project, and skills invoked. Facts a forked Claude session copied from its parent count once. True agent failures are failedToolCalls minus blockedToolCalls (refused by a rule, hook, the person or worktree isolation). outputErrorCalls counts shell calls that exited zero but printed an error phrase; a hand audit found many are probes or printed logs, so it is a lead to inspect, not part of the failure rate. `warmup`, per harness and per project, splits those failures between each session's first ten calls and the rest, and between a program's first run in a session and later runs; a project failing far more while warming up lacks context the agent keeps rediscovering. Interrupts and compactions are null for harnesses that do not record them. `history_imported_at` says when native history was last re-read; sessions after it are missing.",
         annotations(
             title = "Measure the agent setup",
             read_only_hint = true,
@@ -1105,7 +1105,7 @@ impl ServerHandler for CutokyoMcpServer {
                 env!("CARGO_PKG_VERSION"),
             ))
             .with_instructions(
-                "Read-only local Cutokyo session search, details, usage, coverage, inventory, resume-target lookup, setup metrics, inline programs, and read-only SQL over derived history tables. No setup, configuration, plugin execution, or database mutation tools exist on this surface.",
+                "Cutokyo holds the local history of this person's coding agents (Claude Code, Codex, OpenCode, Antigravity): every session, prompt, reply, tool call and token count, with times. Use it first for any question about past or other sessions: what was said, decided or already tried, which session to resume, how many prompts the person typed and when, how long agents worked or waited for a reply, what failed, what it cost, what is installed. Use it instead of reading the agents' own files under ~/.claude, ~/.codex and similar: those mix automatic messages with typed ones, and Cutokyo marks which is which. When the person asks about something \"we\" decided, discussed or tried and the repository does not show it, search here before answering that it cannot be found. cutokyo_session_search finds a conversation, cutokyo_sql_query counts or times anything, cutokyo_agent_metrics summarizes how well the setup works. Questions about the current code or repository need the repository, not Cutokyo. Every tool only reads.",
             )
     }
 

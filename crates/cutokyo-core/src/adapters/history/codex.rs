@@ -16,9 +16,10 @@ use serde_json::{Map, Value};
 
 use super::{
     Discovery, Draft, Factory, Finish, Line, MAX_TEXT_CHARS, MAX_TOOL_CHARS, MAX_UNSUPPORTED_LINES,
-    ScanContext, ScanCursor, ScanOutput, SourceFile, cap_json, cap_text, cap_tool_input,
-    content_text, finish_scan, meta_object, mtime_seconds, open_turn, parse_timestamp, portable,
-    project_fields, read_chunk, sha256_hex, turn_fields, version_in_families,
+    ScanContext, ScanCursor, ScanOutput, SourceFile, already_read, cap_json, cap_text,
+    cap_tool_input, content_text, finish_scan, meta_object, mtime_seconds, open_turn,
+    parse_timestamp, portable, project_fields, read_chunk, sha256_hex, turn_fields,
+    version_in_families,
 };
 
 /// Parser identity stored on every observation produced here.
@@ -166,6 +167,13 @@ impl Reader<'_> {
         offset: u64,
         payload: Map<String, Value>,
     ) -> Result<()> {
+        let new_fact = matches!(
+            kind,
+            "codex.history.message_author" | "codex.history.session"
+        );
+        if !new_fact && already_read(&self.meta, offset) {
+            return Ok(());
+        }
         let observation = self.factory.observation(
             self.key,
             Draft {
@@ -314,6 +322,23 @@ impl Reader<'_> {
             payload,
         )?;
         self.messages += 1;
+        // Its own small fact: reading an old rollout again stores no text twice.
+        if parts.role == "user"
+            && let Some(author) = text_of(&self.meta, "author")
+        {
+            let mut payload = self.base();
+            payload.insert("role".into(), "user".into());
+            payload.insert("author".into(), author.into());
+            payload.insert("message_id".into(), id.clone().into());
+            payload.insert("message_created_at".into(), parts.at.as_str().into());
+            self.push(
+                "codex.history.message_author",
+                &format!("{id}:author"),
+                parts.at,
+                parts.offset,
+                payload,
+            )?;
+        }
         Ok(())
     }
 
@@ -799,6 +824,15 @@ fn read_header(meta: &mut Map<String, Value>, payload: &Value, line: &Value) {
         .or_else(|| line.get("timestamp").and_then(Value::as_str));
     if let Some(started) = started.filter(|value| Timestamp::parse(*value).is_ok()) {
         meta.insert("started_at".into(), started.into());
+    }
+    match source.and_then(Value::as_str) {
+        Some("exec") => {
+            meta.insert("author".into(), "program".into());
+        }
+        Some("cli" | "vscode") => {
+            meta.insert("author".into(), "person".into());
+        }
+        _ => {}
     }
     if let Some(id) = payload.get("id").and_then(Value::as_str) {
         meta.insert("thread_id".into(), id.into());

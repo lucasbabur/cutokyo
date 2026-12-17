@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+use cutokyo_domain::{CLAUDE_COMPACTION_PREFIX, CLAUDE_INTERRUPT_PREFIX, is_machine_message};
+
 use crate::redaction::{RedactionBoundary, Redactor};
 
 use super::{
@@ -97,29 +99,6 @@ const OTHER_FAILURE: &str = "other";
 
 /// Native names of shell-execution tools.
 const SHELL_TOOLS: [&str; 3] = ["Bash", "shell", "bash"];
-/// Claude writes this user message when the person interrupts a turn.
-const CLAUDE_INTERRUPT_PREFIX: &str = "[Request interrupted by user";
-/// Claude starts the first user message after a compaction with this text.
-const CLAUDE_COMPACTION_PREFIX: &str =
-    "This session is being continued from a previous conversation";
-/// User-role messages that the harness, not the person, wrote.
-const MACHINE_PREFIXES: [&str; 15] = [
-    CLAUDE_INTERRUPT_PREFIX,
-    CLAUDE_COMPACTION_PREFIX,
-    "<task-notification>",
-    "<command-name>",
-    "<command-message>",
-    "<local-command-stdout>",
-    "<local-command-stderr>",
-    "<local-command-caveat>",
-    "<system-reminder>",
-    "Caveat: The messages below",
-    "Base directory for this skill:",
-    "Stop hook feedback:",
-    "<bash-stdout>",
-    "<bash-stderr>",
-    "<artifact-content-authored-by-others/>",
-];
 /// Failed-call outputs written when a rule, hook, the person or worktree isolation
 /// refused the call, so the agent made no mistake.
 const BLOCKED_PREFIXES: [&str; 7] = [
@@ -411,12 +390,6 @@ pub(super) fn count(value: i64) -> u64 {
 /// Whether the harness writes interrupt and compaction markers into user messages.
 fn records_turn_markers(harness: Harness) -> bool {
     harness == Harness::ClaudeCode
-}
-
-fn is_machine_message(text: &str) -> bool {
-    MACHINE_PREFIXES
-        .iter()
-        .any(|prefix| text.starts_with(prefix))
 }
 
 fn is_correction(text: &str) -> bool {
@@ -938,14 +911,14 @@ fn read_messages(
         .prepare(&format!(
             "SELECT s.session_id, s.harness, m.role, m.created_at_epoch,
                     CASE WHEN m.role = 'user' THEN substr(m.text, 1, {MESSAGE_PREFIX_CHARS}) END,
-                    'message ' || m.native_message_id, s.started_at_epoch
+                    'message ' || m.native_message_id, s.started_at_epoch, m.author
              FROM sessions s CROSS JOIN messages m
              WHERE m.session_id = s.session_id AND m.role IN ('user', 'assistant')
                AND m.created_at_epoch >= ?1 AND m.created_at_epoch < ?2
                AND (?3 IS NULL OR s.harness = ?3)
              UNION ALL
              SELECT s.session_id, s.harness, 'tool', coalesce(t.ended_at_epoch, t.started_at_epoch), NULL,
-                    'tool ' || t.native_tool_call_id, s.started_at_epoch
+                    'tool ' || t.native_tool_call_id, s.started_at_epoch, NULL
              FROM sessions s CROSS JOIN tool_calls t
              WHERE t.session_id = s.session_id
                AND t.started_at_epoch >= ?1 AND t.started_at_epoch < ?2
@@ -962,6 +935,7 @@ fn read_messages(
                 row.get::<_, i64>(3)?,
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<String>>(7)?,
             ))
         })
         .map_err(|error| sqlite_error("query metrics messages", &error))?;
@@ -979,7 +953,7 @@ fn read_messages(
         }
     };
     for row in rows {
-        let (session, harness, role, at, text, native) =
+        let (session, harness, role, at, text, native, author) =
             row.map_err(|error| sqlite_error("read metrics messages", &error))?;
         if !forks.keeps(&harness, &session, native) {
             continue;
@@ -1001,7 +975,8 @@ fn read_messages(
         } else if text.starts_with(CLAUDE_COMPACTION_PREFIX) {
             entry.compactions += 1;
         }
-        if is_machine_message(&text) {
+        // A slash command is typed, but it asks the harness, not the agent.
+        if author.is_some_and(|author| author != "person") || is_machine_message(&text) {
             continue;
         }
         entry.human_messages += 1;

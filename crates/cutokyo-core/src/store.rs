@@ -18,7 +18,7 @@ use cutokyo_domain::{
     InstallationSnapshotId, Message, MessageId, MessageRole, NativeIdentity, ObservationId,
     PriceSnapshot, PriceSnapshotId, QuotaWindow, QuotaWindowId, RawObservation, Result, RunState,
     SessionId, SessionState, SourceProvenance, Summary, SummaryId, Timestamp, ToolCall, ToolCallId,
-    TurnId,
+    TurnId, is_machine_message,
 };
 use fs4::TryLockError;
 use rusqlite::{
@@ -34,7 +34,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use uuid::Uuid;
 
 /// Current forward-only database schema version.
-pub const DATABASE_SCHEMA_VERSION: u32 = 8;
+pub const DATABASE_SCHEMA_VERSION: u32 = 9;
 /// Current rebuildable projection derivation version.
 pub const DERIVE_VERSION: u32 = 6;
 /// Busy timeout required on every SQLite connection.
@@ -60,6 +60,7 @@ const MIGRATION_5: &str = include_str!("../migrations/0005_history_import_usage_
 const MIGRATION_6: &str = include_str!("../migrations/0006_rescan_subagent_threads.sql");
 const MIGRATION_7: &str = include_str!("../migrations/0007_rescan_history.sql");
 const MIGRATION_8: &str = include_str!("../migrations/0008_antigravity_harness.sql");
+const MIGRATION_9: &str = include_str!("../migrations/0009_message_author.sql");
 /// Schema version whose migration rebuilds `raw_observations` with foreign keys off.
 const RAW_OBSERVATIONS_REBUILD_VERSION: usize = 8;
 const HEALTH_DIMENSIONS: [&str; 11] = [
@@ -2860,6 +2861,7 @@ fn migrations() -> Migrations<'static> {
         M::up(MIGRATION_6),
         M::up(MIGRATION_7),
         M::up(MIGRATION_8),
+        M::up(MIGRATION_9),
     ])
 }
 
@@ -3807,11 +3809,74 @@ fn projected_message_id(
         ))
 }
 
+/// Labels the message an author fact names. Live capture may have stored it under
+/// another ID, so the closest unlabeled prompt of the session stands in. An author
+/// fact never creates a message.
+fn derive_author_tx(
+    transaction: &Transaction<'_>,
+    payload: &Value,
+    author: &str,
+    created: &Timestamp,
+    session_id: &SessionId,
+) -> Result<()> {
+    let named = match known_native_message_id(transaction, session_id, payload)? {
+        Some(known) => Some(known),
+        None => payload
+            .get("message_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    };
+    transaction
+        .execute_cached(
+            "UPDATE messages SET author=COALESCE(author, ?2) WHERE message_id=coalesce(
+                 (SELECT message_id FROM messages WHERE message_id=?1),
+                 (SELECT message_id FROM messages
+                  WHERE session_id=?3 AND role='user' AND author IS NULL
+                    AND abs(created_at_epoch - ?4) <= 5
+                  ORDER BY abs(created_at_epoch - ?4), message_id LIMIT 1))",
+            params![named, author, session_id.as_str(), created.unix_timestamp()],
+        )
+        .map_err(|error| sqlite_error("record message author", &error))?;
+    Ok(())
+}
+
+/// Claude marks what it inserts itself, such as a skill's text. The history import leaves
+/// those lines out, so nothing later would say who wrote them.
+fn label_automatic_message_tx(
+    transaction: &Transaction<'_>,
+    message_id: &str,
+    payload: &Value,
+    text: Option<&str>,
+) -> Result<()> {
+    if payload.pointer("/native_payload/isMeta") == Some(&Value::Bool(true))
+        || text.is_some_and(is_machine_message)
+    {
+        transaction
+            .execute_cached(
+                "UPDATE messages SET author=COALESCE(author, 'harness') WHERE message_id=?1",
+                [message_id],
+            )
+            .map_err(|error| sqlite_error("record automatic message", &error))?;
+    }
+    Ok(())
+}
+
 fn derive_message_tx(
     transaction: &Transaction<'_>,
     observation: &RawObservation,
     session_id: &SessionId,
 ) -> Result<()> {
+    if let Some(author) = observation.payload.get("author").and_then(Value::as_str) {
+        let created = payload_timestamp(&observation.payload, "message_created_at")
+            .unwrap_or_else(|| observation.observed_at.clone());
+        return derive_author_tx(
+            transaction,
+            &observation.payload,
+            author,
+            &created,
+            session_id,
+        );
+    }
     let text = observation
         .payload
         .get("text")
@@ -3890,6 +3955,9 @@ fn derive_message_tx(
             params![message_id, observation.payload.get("turn_id").and_then(Value::as_str), observation.payload.get("native_message_id").and_then(Value::as_str), role, text],
         )
         .map_err(|error| sqlite_error("fill unknown message facts", &error))?;
+    if role == "user" {
+        label_automatic_message_tx(transaction, &message_id, &observation.payload, text)?;
+    }
     record_projection_source(
         transaction,
         "message",
@@ -4611,7 +4679,7 @@ fn for_each_raw_observation(
 ) -> Result<()> {
     let mut statement = connection
         .prepare(
-            "SELECT observation_id, harness, observed_at, kind, payload_json, channel, captured_at, native_event_id, native_resume_id, native_session_key, native_sequence, parser_version, confidence, coverage_json FROM raw_observations ORDER BY captured_at_epoch, observation_id",
+            "SELECT observation_id, harness, observed_at, kind, payload_json, channel, captured_at, native_event_id, native_resume_id, native_session_key, native_sequence, parser_version, confidence, coverage_json FROM raw_observations ORDER BY captured_at_epoch, kind LIKE '%.message_author', observation_id",
         )
         .map_err(|error| sqlite_error("prepare raw replay", &error))?;
     let rows = statement
@@ -6725,6 +6793,43 @@ mod tests {
             .query_map([], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         assert_eq!(texts, ["hello"]);
+        Ok(())
+    }
+
+    #[test]
+    fn text_claude_inserted_itself_is_not_a_persons_prompt()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        type Rows = std::result::Result<Vec<(String, Option<String>)>, Box<dyn std::error::Error>>;
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("cutokyo.db");
+        let store = WriterStore::open(&path, owner("meta")?)?;
+        for (id, meta) in [("typed", false), ("skill-text", true)] {
+            let raw = observation(
+                &format!("obs:{id}"),
+                "ses_meta",
+                CaptureChannel::LocalState,
+                json!({ "session_id": "ses_meta", "message_id": format!("message:{id}"),
+                        "role": "user", "text": id, "native_payload": { "isMeta": meta } }),
+                "2026-12-16T04:14:19Z",
+            )?;
+            store.ingest_observation(&format!("{id}.jsonl"), &raw)?;
+        }
+        let authors = || -> Rows {
+            Ok(open_read_connection(&path)?
+                .prepare("SELECT text, author FROM messages ORDER BY text DESC")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        };
+        let expected = [
+            ("typed".to_owned(), None),
+            ("skill-text".to_owned(), Some("harness".to_owned())),
+        ];
+        assert_eq!(authors()?, expected);
+        drop(store);
+        open_write_connection(&path)?
+            .execute_batch("ALTER TABLE messages DROP COLUMN author; PRAGMA user_version=8;")?;
+        drop(WriterStore::open(&path, owner("meta-upgrade")?)?);
+        assert_eq!(authors()?, expected, "the upgrade labels older ones");
         Ok(())
     }
 
