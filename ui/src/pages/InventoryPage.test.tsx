@@ -527,9 +527,11 @@ describe("agent tool management", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(save).toHaveBeenCalledTimes(1);
     finish?.({ ok: true, status: "success", message: "Saved" });
-    expect(
-      await screen.findByText("Saved", { selector: ".success-message p" }),
-    ).toBeTruthy();
+    const saved = await screen.findByText("Saved", {
+      selector: ".success-message p",
+    });
+    // In the page flow it would push the list down under the next click.
+    expect(saved.closest(".toast")).toBeTruthy();
   });
 
   it("explains app-owned entries rather than offering destructive controls", async () => {

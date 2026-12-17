@@ -3662,9 +3662,14 @@
   }
 
   .page--tools > .notice,
-  .page--tools > .success-message,
   .page--tools > .error-state {
     margin: 0 24px 12px;
+  }
+
+  /* Clear of the Remove and Save buttons at the foot of the tool panel. */
+  .page--tools > .toast {
+    bottom: 84px;
+    pointer-events: none;
   }
 
   .tools-header {

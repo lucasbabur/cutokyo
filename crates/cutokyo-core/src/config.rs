@@ -67,7 +67,9 @@ impl RuntimePaths {
         };
         let config_file =
             match config_file.or_else(|| env::var_os(CONFIG_FILE_ENV).map(PathBuf::from)) {
-                Some(path) => path,
+                Some(path) => {
+                    default_spelling(path, || Ok(project()?.config_dir().join("config.toml")))
+                }
                 None => project()?.config_dir().join("config.toml"),
             };
         // The config directory is the owned leaf: resolve only what lies above it.
@@ -78,7 +80,7 @@ impl RuntimePaths {
         let data_dir = resolve_above_root(&match data_dir
             .or_else(|| env::var_os(DATA_DIR_ENV).map(PathBuf::from))
         {
-            Some(path) => path,
+            Some(path) => default_spelling(path, || Ok(project()?.data_local_dir().to_path_buf())),
             None => project()?.data_local_dir().to_path_buf(),
         });
         Ok(Self {
@@ -92,6 +94,16 @@ impl RuntimePaths {
             setup_state_file: data_dir.join("setup-state.json"),
             data_dir,
         })
+    }
+}
+
+/// Returns the platform default when `given` names it in other capitals on
+/// Windows, where both are the same folder. Agent configuration records these
+/// paths as text, so one folder must have one spelling.
+fn default_spelling(given: PathBuf, default: impl FnOnce() -> Result<PathBuf>) -> PathBuf {
+    match default() {
+        Ok(default) if cfg!(windows) && given.as_os_str().eq_ignore_ascii_case(&default) => default,
+        _ => given,
     }
 }
 
@@ -1164,6 +1176,20 @@ mod tests {
     }
 
     use std::path::Path;
+
+    #[test]
+    fn default_folders_keep_one_spelling_on_windows() -> Result<(), Box<dyn std::error::Error>> {
+        let default = RuntimePaths::discover(None, None)?;
+        let other =
+            |path: &Path| -> std::path::PathBuf { path.to_string_lossy().to_uppercase().into() };
+        let typed = RuntimePaths::discover(
+            Some(other(&default.config_file)),
+            Some(other(&default.data_dir)),
+        )?;
+        assert_eq!(typed.data_dir == default.data_dir, cfg!(windows));
+        assert_eq!(typed.config_file == default.config_file, cfg!(windows));
+        Ok(())
+    }
 
     #[cfg(unix)]
     #[test]

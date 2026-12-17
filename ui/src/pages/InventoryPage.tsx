@@ -6,7 +6,7 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
-import { useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import { useCommands, useCommandResource } from "../commands/context.js";
 import {
@@ -121,6 +121,11 @@ export function InventoryPage() {
     null,
   );
   const [receipt, setReceipt] = useState<string | null>(null);
+  useEffect(() => {
+    if (receipt === null) return;
+    const timer = globalThis.setTimeout(() => setReceipt(null), 6000);
+    return () => globalThis.clearTimeout(timer);
+  }, [receipt]);
   const [toggleError, setToggleError] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
   const [toggling, setToggling] = useState<ReadonlySet<string>>(new Set());
@@ -279,7 +284,11 @@ export function InventoryPage() {
           onRetry={resource.reload}
         />
       ) : null}
-      {receipt === null ? null : <SuccessMessage>{receipt}</SuccessMessage>}
+      {receipt === null ? null : (
+        <div className="toast">
+          <SuccessMessage>{receipt}</SuccessMessage>
+        </div>
+      )}
       {toggleError === null ? null : (
         <p className="form-error tools-error" role="alert">
           {toggleError}
