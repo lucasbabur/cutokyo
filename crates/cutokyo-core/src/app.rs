@@ -704,8 +704,14 @@ impl Application {
     ///
     /// # Errors
     ///
-    /// Refuses a nonlocal, incompatible, corrupt, or unavailable database.
+    /// Refuses a missing, nonlocal, incompatible, corrupt, or unavailable database.
     pub fn open_read_only(&self, database_path: impl AsRef<Path>) -> Result<QueryUseCases> {
+        if matches!(database_path.as_ref().try_exists(), Ok(false)) {
+            return Err(ContractError::new(
+                ErrorCode::CapabilityUnavailable,
+                "no sessions recorded yet. Run `cutokyo history import` to bring in your past sessions",
+            ));
+        }
         Ok(QueryUseCases {
             store: ReadStore::open(database_path)?,
         })

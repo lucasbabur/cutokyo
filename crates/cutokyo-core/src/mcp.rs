@@ -44,6 +44,7 @@ use tokio::process::Command;
 
 use crate::{
     app::QueryUseCases,
+    inventory_management::InventoryRoots,
     store::{InlineProgramQuery, MetricsWindow, SearchQuery, SearchResult, UsageTotals},
 };
 
@@ -505,6 +506,9 @@ impl CutokyoReadPort for QueryUseCases {
             ));
         }
         let harness = input.harness.as_deref().map(parse_harness).transpose()?;
+        let opencode_servers = InventoryRoots::discover(Vec::new())
+            .map(|roots| roots.opencode_servers())
+            .unwrap_or_default();
         let history_imported_at = QueryUseCases::history_import_status(self)?
             .last_run
             .map(|report| report.finished_at);
@@ -523,6 +527,7 @@ impl CutokyoReadPort for QueryUseCases {
                     from: None,
                     to: None,
                     harness,
+                    opencode_servers: opencode_servers.clone(),
                 },
             )?;
             return Ok(SetupMetricsOutput {
@@ -541,6 +546,7 @@ impl CutokyoReadPort for QueryUseCases {
                 from: Some(start.clone()),
                 to: None,
                 harness,
+                opencode_servers: opencode_servers.clone(),
             },
         )?;
         let previous = QueryUseCases::setup_metrics(
@@ -549,6 +555,7 @@ impl CutokyoReadPort for QueryUseCases {
                 from: Some(epoch_timestamp(now - 2 * length)?),
                 to: Some(start),
                 harness,
+                opencode_servers: opencode_servers.clone(),
             },
         )?;
         Ok(SetupMetricsOutput {

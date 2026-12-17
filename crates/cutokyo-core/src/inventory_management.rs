@@ -76,6 +76,22 @@ impl InventoryRoots {
             projects,
         })
     }
+    /// MCP servers installed in `OpenCode`, or none when its configuration cannot be read.
+    #[must_use]
+    pub fn opencode_servers(&self) -> Vec<String> {
+        discover(self).map_or_else(
+            |_| Vec::new(),
+            |live| {
+                live.items
+                    .into_iter()
+                    .filter(|item| {
+                        item.kind == "mcp" && item.harnesses.contains(&Harness::OpenCode)
+                    })
+                    .map(|item| item.name)
+                    .collect()
+            },
+        )
+    }
     fn root(&self, h: Harness, project: Option<&PathBuf>) -> PathBuf {
         if let Some(project) = project {
             return project.join(match h {

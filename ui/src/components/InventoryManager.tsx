@@ -20,7 +20,7 @@ import {
   type InventoryItem,
 } from "../contracts.js";
 import { LITERAL_TEXT } from "../domain/literalText.js";
-import { routeHref } from "../router.js";
+import { holdPage, routeHref } from "../router.js";
 import { HARNESS_NAMES, HarnessMark } from "./HarnessMark.js";
 import { KIND_LABEL, KindIcon } from "./KindIcon.js";
 import {
@@ -130,6 +130,10 @@ export function InventoryManager({
       setMode("discard");
     } else action();
   };
+  useEffect(() => {
+    if (dirty) return holdPage(guard);
+    // `guard` only needs to know that there are unsaved edits.
+  }, [dirty]);
 
   useEffect(() => {
     if (

@@ -19,8 +19,11 @@ const VALID_ROUTES = new Set<RoutePath>([
   "/settings",
 ]);
 
+/** The page that stays on screen while it holds unsaved work. */
+let heldHash: string | null = null;
+
 function hashValue(): string {
-  return globalThis.location?.hash.slice(1) ?? "";
+  return heldHash ?? globalThis.location?.hash.slice(1) ?? "";
 }
 
 function subscribe(listener: () => void): () => void {
@@ -73,4 +76,28 @@ export function routeHref(path: RoutePath, itemId?: string): string {
 
 export function navigate(path: RoutePath, itemId?: string): void {
   globalThis.location.hash = routeHref(path, itemId).slice(1);
+}
+
+/**
+ * Keeps the current page open when a link or the Back button leads elsewhere,
+ * and calls `ask` with the function that goes there. Returns the release.
+ */
+export function holdPage(ask: (leave: () => void) => void): () => void {
+  const held = hashValue();
+  const release = () => {
+    heldHash = null;
+    globalThis.removeEventListener("hashchange", onChange);
+  };
+  const onChange = () => {
+    const wanted = globalThis.location.hash.slice(1);
+    if (wanted === held) return;
+    globalThis.history.replaceState(null, "", `#${held}`);
+    ask(() => {
+      release();
+      globalThis.location.hash = wanted;
+    });
+  };
+  heldHash = held;
+  globalThis.addEventListener("hashchange", onChange);
+  return release;
 }

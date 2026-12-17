@@ -426,6 +426,7 @@ impl ReadStore {
             from: query.from.clone(),
             to: None,
             harness: query.harness,
+            ..MetricsWindow::default()
         });
         let text = query.text.as_ref().map(|text| text.to_lowercase());
         let mut statement = transaction

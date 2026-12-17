@@ -199,7 +199,13 @@ export const liveMarkdown = ViewPlugin.fromClass(
       this.decorations = decorate(view);
     }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.selectionSet || update.viewportChanged) {
+      if (
+        update.docChanged ||
+        update.selectionSet ||
+        update.viewportChanged ||
+        // On a slow machine or a long file, parsing finishes after the first paint.
+        syntaxTree(update.startState) !== syntaxTree(update.state)
+      ) {
         this.decorations = decorate(update.view);
       }
     }

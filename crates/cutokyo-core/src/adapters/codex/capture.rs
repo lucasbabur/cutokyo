@@ -790,7 +790,7 @@ fn normalize_tool_call(
                 .and_then(Value::as_str)
                 .unwrap_or("unknown");
             (
-                format!("mcp:{server}/{tool}"),
+                format!("mcp:{server}:{tool}"),
                 item.get("arguments").cloned(),
                 item.get("result").filter(|value| !value.is_null()).cloned(),
             )

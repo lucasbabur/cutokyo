@@ -128,7 +128,7 @@ export function DataControlsPage() {
     setBusy(true);
     try {
       const receipt = await commands.applyRetention(retention.previewToken);
-      const next = `Retention applied exactly as previewed: ${receipt.sessions} ${receipt.sessions === 1 ? "session" : "sessions"} and ${receipt.ftsRows} search ${receipt.ftsRows === 1 ? "row" : "rows"} deleted.`;
+      const next = `Deleted ${receipt.sessions} ${receipt.sessions === 1 ? "session" : "sessions"}, as previewed.`;
       setMessage(next);
       announce(next);
       setRetention(null);

@@ -66,7 +66,7 @@ alone are not verified App Server thread IDs and cannot authorize resume.
 **Data controls** separates saving a retention policy from deleting history.
 Create a backup with one action at the default private location, then review
 and confirm a verified restore without copying a digest. Read the scope and
-recovery details in [Local backups and restore](docs/backup-and-restore.md).
+recovery details in [Local backups and restore](backup-and-restore.md).
 
 **Health** offers scoped retries and a previewed local diagnostic report.
 Unavailable updater or proxy services disclose the reason rather

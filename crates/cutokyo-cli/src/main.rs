@@ -36,9 +36,9 @@ const RETENTION_PLAN_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Parser)]
 #[command(
+    version,
     name = "cutokyo",
     about = "Local session observability and control for coding agents",
-    disable_version_flag = true,
     arg_required_else_help = false
 )]
 struct Cli {
