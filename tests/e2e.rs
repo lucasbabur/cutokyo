@@ -3837,8 +3837,9 @@ fn generate_dist_native_archive(
             &manifest,
             &arguments,
             &[("CARGO_TARGET_DIR", &dist_target)],
-            // A cold release build on a 4-core CI runner, often two at once.
-            Duration::from_mins(30),
+            // A cold release build on a 4-core CI runner, often two at once. Windows also
+            // compiles OpenSSL one file at a time: 22 minutes when nothing else runs.
+            Duration::from_mins(60),
         )?,
         "cargo-dist host native archive",
     )?;
