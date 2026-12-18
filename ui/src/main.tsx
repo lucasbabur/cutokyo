@@ -51,18 +51,21 @@ const bootScreen = setTimeout(() => root.render(<BootScreen />), 300);
 
 void resolveCommandClient()
   .then(async (client) => {
+    const historyOpened = client.waitForHistory();
     if ((await client.getEncryptionStatus()).state === "locked") {
       clearTimeout(bootScreen);
-      await new Promise<void>((resolve) =>
+      await new Promise<void>((resolve) => {
+        // A terminal may unlock history too; it then opens without this screen.
+        void historyOpened.catch(() => undefined).then(resolve);
         root.render(
           <CommandProvider client={client}>
             <UnlockScreen onUnlocked={resolve} />
           </CommandProvider>,
-        ),
-      );
+        );
+      });
       root.render(<BootScreen />);
     }
-    await client.waitForHistory();
+    await historyOpened;
     clearTimeout(bootScreen);
     await loadAppearance(client);
     root.render(
