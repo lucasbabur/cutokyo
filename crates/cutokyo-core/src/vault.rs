@@ -431,8 +431,92 @@ mod session {
     }
 }
 
-/// macOS and Windows keep the unlocked key in the system credential store.
-#[cfg(not(target_os = "linux"))]
+/// macOS keeps the unlocked key in the login keychain, through Apple's own tool. The
+/// keychain asks for a password when one program reads what another stored, and the
+/// desktop and the command line are two programs; this way both are the same one.
+#[cfg(target_os = "macos")]
+mod session {
+    use super::{Result, Zeroizing};
+    use cutokyo_domain::{ContractError, ErrorCode};
+    use std::{
+        io::Write as _,
+        process::{Command, Output, Stdio},
+    };
+
+    const TOOL: &str = "/usr/bin/security";
+    const SERVICE: &str = "dev.cutokyo.vault";
+    /// Exit code of the tool for an item that does not exist.
+    const NOT_FOUND: i32 = 44;
+
+    fn unavailable() -> ContractError {
+        ContractError::new(
+            ErrorCode::CapabilityUnavailable,
+            "the login keychain is unavailable; unlock it and try again",
+        )
+    }
+
+    fn run(action: &str, recipient: &str, extra: &[&str]) -> Result<Output> {
+        Command::new(TOOL)
+            .args([action, "-s", SERVICE, "-a", recipient])
+            .args(extra)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|_| unavailable())
+    }
+
+    pub(super) fn store(recipient: &str, text: &str) -> Result<()> {
+        // The key goes through stdin: arguments are visible to every user's `ps`.
+        let mut command = Zeroizing::new(format!(
+            "add-generic-password -U -s {SERVICE} -a {recipient} -X "
+        ));
+        for byte in text.bytes() {
+            command.push_str(&format!("{byte:02x}"));
+        }
+        command.push('\n');
+        let mut child = Command::new(TOOL)
+            .arg("-i")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| unavailable())?;
+        let written = child
+            .stdin
+            .take()
+            .is_some_and(|mut stdin| stdin.write_all(command.as_bytes()).is_ok());
+        let finished = child.wait().is_ok_and(|status| status.success());
+        if written && finished && load(recipient)?.is_some_and(|stored| *stored == text) {
+            Ok(())
+        } else {
+            Err(unavailable())
+        }
+    }
+
+    pub(super) fn load(recipient: &str) -> Result<Option<Zeroizing<String>>> {
+        let output = run("find-generic-password", recipient, &["-w"])?;
+        if output.status.code() == Some(NOT_FOUND) {
+            return Ok(None);
+        }
+        let text = Zeroizing::new(String::from_utf8(output.stdout).map_err(|_| unavailable())?);
+        if output.status.success() {
+            Ok(Some(Zeroizing::new(text.trim_end().to_owned())))
+        } else {
+            Err(unavailable())
+        }
+    }
+
+    pub(super) fn remove(recipient: &str) -> Result<()> {
+        let status = run("delete-generic-password", recipient, &[])?.status;
+        if status.success() || status.code() == Some(NOT_FOUND) {
+            Ok(())
+        } else {
+            Err(unavailable())
+        }
+    }
+}
+
+/// Windows keeps the unlocked key in its credential store.
+#[cfg(target_os = "windows")]
 mod session {
     use super::{Result, Zeroizing};
     use cutokyo_domain::{ContractError, ErrorCode};
