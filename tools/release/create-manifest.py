@@ -711,7 +711,7 @@ def main() -> int:
             "trust_boundaries": {
                 "build_provenance": "validated inventory statement; GitHub attestation is a separate pinned step",
                 "notarization": "separate macOS tag-release gate; not asserted by this manifest",
-                "platform_signing": "separate macOS and Windows tag-release gates; Linux is not platform signed",
+                "platform_signing": "separate macOS tag-release gate; Linux and Windows are not platform signed",
                 "updater_signing": "every mapped payload is cryptographically verified against the supplied reviewed public key",
             },
         },
