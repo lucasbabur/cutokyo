@@ -27,6 +27,7 @@ url.workspace = true
 jsonschema.workspace = true
 keyhog-core.workspace = true
 keyhog-scanner.workspace = true
+age.workspace = true
 keyring.workspace = true
 rmcp.workspace = true
 reqwest.workspace = true
