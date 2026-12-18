@@ -19,7 +19,7 @@ use super::{
     set_private_directory, set_private_file, sqlite_error, sync_directory, sync_file, sync_parent,
     unix_now, write_atomic_json,
 };
-use crate::vault::Vault;
+use crate::vault::{Vault, VaultStatus};
 
 const PLAIN_HEADER: &[u8; 16] = b"SQLite format 3\0";
 const ENCRYPTED_SUFFIX: &str = "-encrypted";
@@ -56,6 +56,13 @@ fn contents(path: &Path) -> Result<Contents> {
 /// while the vault is locked.
 fn vault_key(path: &Path) -> Result<Key> {
     Vault::protecting(path).map_or(Ok(None), |vault| vault.database_key(unix_now()?))
+}
+
+/// Whether the vault of `path` needs an unlock before anything can be read.
+pub(super) fn is_locked(path: &Path) -> Result<bool> {
+    Vault::protecting(path).map_or(Ok(false), |vault| {
+        Ok(vault.status(unix_now()?)? == VaultStatus::Locked)
+    })
 }
 
 /// The key that opens the database already at `path`.

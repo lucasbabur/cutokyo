@@ -29,6 +29,8 @@ pub const PASSKEY_MIN_CHARS: usize = 8;
 /// Name of the vault file, next to the history or backup it protects.
 pub const VAULT_FILE: &str = "cutokyo-vault.json";
 const VAULT_VERSION: u32 = 1;
+/// What every reader of a locked history is told. Fixed text, so it is safe to show agents.
+pub(crate) const LOCKED_MESSAGE: &str = "history is locked; unlock Cutokyo with your passkey";
 /// scrypt cost as a power of two: 256 MiB for each guess. Fixed, because a cost tuned
 /// to a fast machine can be refused as excessive on a slower one.
 const PASSKEY_WORK_FACTOR: u8 = 18;
@@ -366,10 +368,7 @@ fn open_identity(
 }
 
 fn locked() -> ContractError {
-    ContractError::new(
-        ErrorCode::CapabilityUnavailable,
-        "history is locked; unlock Cutokyo with your passkey",
-    )
+    ContractError::new(ErrorCode::CapabilityUnavailable, LOCKED_MESSAGE)
 }
 
 fn damaged() -> ContractError {

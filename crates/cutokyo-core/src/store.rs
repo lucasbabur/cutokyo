@@ -2210,9 +2210,13 @@ impl ReadStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         validate_local_database_path(&path)?;
-        let connection = open_read_connection(&path)?;
-        refuse_newer_schema(&connection)?;
-        validate_sqlite_runtime(&connection)?;
+        // A long-lived reader may start while history is locked: each query then says so,
+        // and works after the next unlock.
+        if !is_locked(&path)? {
+            let connection = open_read_connection(&path)?;
+            refuse_newer_schema(&connection)?;
+            validate_sqlite_runtime(&connection)?;
+        }
         Ok(Self {
             path,
             facets: FacetCache::default(),
@@ -6657,7 +6661,7 @@ pub use inline_programs::{
 
 #[path = "store_encryption.rs"]
 mod encryption;
-use encryption::{stage_backup, unlock_connection};
+use encryption::{is_locked, stage_backup, unlock_connection};
 
 #[path = "store_history.rs"]
 mod history;
