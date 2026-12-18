@@ -23,7 +23,6 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repository", required=True)
-    parser.add_argument("--windows", action="store_true")
     args = parser.parse_args()
     if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repository) is None:
         refuse("repository must have owner/name form")
@@ -41,14 +40,6 @@ def main() -> int:
             f"https://github.com/{args.repository}/releases/latest/download/latest.json"
         ]}},
     }
-    if args.windows:
-        thumbprint = os.environ.get("CUTOKYO_WINDOWS_CERTIFICATE_THUMBPRINT", "")
-        if re.fullmatch(r"[0-9A-Fa-f]{40}", thumbprint) is None:
-            refuse("the imported Windows Authenticode certificate thumbprint is absent or malformed")
-        overlay["bundle"]["windows"] = {
-            "certificateThumbprint": thumbprint, "digestAlgorithm": "sha256",
-            "timestampUrl": "http://timestamp.digicert.com",
-        }
     destination = args.output.absolute()
     destination.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(prefix=".tauri-signing-", dir=destination.parent)
