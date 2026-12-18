@@ -2236,8 +2236,35 @@ fn what_a_person_types_in_t3_code_is_theirs_and_the_session_says_where_it_was_op
     connection.execute_batch(
         "PRAGMA foreign_keys=OFF;
          DELETE FROM raw_observations WHERE kind LIKE '%.history.message_author'
-             OR kind LIKE '%.history.session';
-         UPDATE messages SET author='program' WHERE author='person';
+             OR kind LIKE '%.history.session';",
+    )?;
+    // Schema 9 never pointed at a record it did not have: drop what pointed at the deleted ones.
+    let pointing: Vec<String> = connection
+        .prepare(
+            "SELECT DISTINCT m.name FROM sqlite_master m, pragma_table_info(m.name) c
+             WHERE m.type = 'table' AND c.name = 'winning_observation_id'",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for table in pointing
+        .iter()
+        .map(String::as_str)
+        .chain(["projection_sources"])
+    {
+        let column = if table == "projection_sources" {
+            "observation_id"
+        } else {
+            "winning_observation_id"
+        };
+        connection.execute(
+            &format!(
+                "DELETE FROM {table} WHERE {column} NOT IN (SELECT observation_id FROM raw_observations)"
+            ),
+            [],
+        )?;
+    }
+    connection.execute_batch(
+        "UPDATE messages SET author='program' WHERE author='person';
          ALTER TABLE sessions DROP COLUMN opened_in;
          PRAGMA user_version=9;",
     )?;
