@@ -401,6 +401,7 @@ fn dashboard_reconciles() -> Result<(), Box<dyn std::error::Error>> {
         project: Some("cutokyo-synthetic".to_owned()),
         branch: Some("feature/durable-core".to_owned()),
         harness: Some(Harness::ClaudeCode),
+        opened_in: None,
         from: Some(Timestamp::parse("2026-09-19T00:00:00Z")?),
         until: Some(Timestamp::parse("2026-09-20T00:00:00Z")?),
         tool: Some("Read".to_owned()),

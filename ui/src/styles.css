@@ -1820,7 +1820,7 @@
     font-size: var(--font-size-2xs);
   }
 
-  /* One line: project and branch truncate, the date never does. */
+  /* One line: project and branch truncate, the date and app never do. */
   .session-row__meta > span {
     display: inline-flex;
     min-width: 0;
@@ -1834,7 +1834,8 @@
     white-space: nowrap;
   }
 
-  .session-row__meta > .session-row__date {
+  .session-row__meta > .session-row__date,
+  .session-row__meta > .session-row__app {
     flex: none;
   }
 

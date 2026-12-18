@@ -140,6 +140,10 @@ function search(state: FixtureState, filters: SessionFilters): SessionRecord[] {
       (session) => filters.branch === "" || session.branch === filters.branch,
     )
     .filter(
+      (session) =>
+        filters.openedIn === "" || session.openedIn === filters.openedIn,
+    )
+    .filter(
       (session) => filters.tool === "" || session.tools.includes(filters.tool),
     )
     .filter(

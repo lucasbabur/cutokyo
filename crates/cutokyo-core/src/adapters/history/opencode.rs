@@ -9,7 +9,9 @@
 
 use std::collections::BTreeMap;
 
-use cutokyo_domain::{Coverage, CoverageState, Harness, RawObservation, Result, Timestamp};
+use cutokyo_domain::{
+    Coverage, CoverageState, Harness, OpenedIn, RawObservation, Result, Timestamp,
+};
 use serde_json::{Map, Value};
 
 use super::{
@@ -299,6 +301,7 @@ pub fn scan(
             prefix: "opencode",
             parser: PARSER_VERSION,
             captured_at: ctx.captured_at.clone(),
+            owner: super::SourceOwner::Agent,
         },
         started,
         out: Vec::new(),
@@ -326,6 +329,9 @@ pub fn scan(
                 text_parts += u64::from(reader.text(part, role, message, &at)?);
                 if role == "user" {
                     remember_first_prompt(&mut meta, part);
+                    if sent_by_t3_code(message) {
+                        meta.insert("opened_in".into(), OpenedIn::T3Code.as_str().into());
+                    }
                 }
             }
             Some("tool") if full => reader.tool(part, &at)?,
@@ -344,12 +350,13 @@ pub fn scan(
         }
         payload.insert("session_ended_at".into(), updated.as_str().into());
         payload.insert("session_state".into(), "unknown".into());
-        reader.push(
-            "opencode.history.session",
-            &format!("session:{}:{title}", session.time_updated),
-            &updated,
-            payload,
-        )?;
+        let mut event_id = format!("session:{}:{title}", session.time_updated);
+        if let Some(app) = meta.get("opened_in") {
+            payload.insert("opened_in".into(), app.clone());
+            // A session stored before this was read gets a new record that carries it.
+            event_id.push_str(":opened_in");
+        }
+        reader.push("opencode.history.session", &event_id, &updated, payload)?;
         meta.insert("title".into(), title.into());
     }
     let coverage = coverage_of(full, batch);
@@ -380,6 +387,15 @@ pub fn scan(
         native_session_key: Some(session.id.clone()),
         bytes_read: batch.parts.len() as u64,
     })
+}
+
+/// T3 Code adds its own instructions to each prompt it sends. `OpenCode` itself records
+/// nothing about the app, so a session without them stays unlabeled.
+fn sent_by_t3_code(message: &Value) -> bool {
+    message
+        .get("system")
+        .and_then(Value::as_str)
+        .is_some_and(|system| system.contains("## T3 Code orchestration"))
 }
 
 /// Keeps the first real user prompt, which names a session `OpenCode` never titled.

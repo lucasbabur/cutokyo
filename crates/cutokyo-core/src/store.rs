@@ -16,9 +16,9 @@ use cutokyo_domain::{
     AgentRun, AgentRunId, Attribution, CaptureChannel, Confidence, ConfigItem, ConfigItemId,
     ConfigItemKind, ConfigItemState, ContractError, ErrorCode, Harness, InstallationSnapshot,
     InstallationSnapshotId, Message, MessageId, MessageRole, NativeIdentity, ObservationId,
-    PriceSnapshot, PriceSnapshotId, QuotaWindow, QuotaWindowId, RawObservation, Result, RunState,
-    SessionId, SessionState, SourceProvenance, Summary, SummaryId, Timestamp, ToolCall, ToolCallId,
-    TurnId, is_machine_message,
+    OpenedIn, PriceSnapshot, PriceSnapshotId, QuotaWindow, QuotaWindowId, RawObservation, Result,
+    RunState, SessionId, SessionState, SourceProvenance, Summary, SummaryId, Timestamp, ToolCall,
+    ToolCallId, TurnId, is_machine_message,
 };
 use fs4::TryLockError;
 use rusqlite::{
@@ -34,7 +34,7 @@ use unicode_normalization::UnicodeNormalization as _;
 use uuid::Uuid;
 
 /// Current forward-only database schema version.
-pub const DATABASE_SCHEMA_VERSION: u32 = 9;
+pub const DATABASE_SCHEMA_VERSION: u32 = 10;
 /// Current rebuildable projection derivation version.
 pub const DERIVE_VERSION: u32 = 6;
 /// Busy timeout required on every SQLite connection.
@@ -61,6 +61,7 @@ const MIGRATION_6: &str = include_str!("../migrations/0006_rescan_subagent_threa
 const MIGRATION_7: &str = include_str!("../migrations/0007_rescan_history.sql");
 const MIGRATION_8: &str = include_str!("../migrations/0008_antigravity_harness.sql");
 const MIGRATION_9: &str = include_str!("../migrations/0009_message_author.sql");
+const MIGRATION_10: &str = include_str!("../migrations/0010_opened_in.sql");
 /// Schema version whose migration rebuilds `raw_observations` with foreign keys off.
 const RAW_OBSERVATIONS_REBUILD_VERSION: usize = 8;
 const HEALTH_DIMENSIONS: [&str; 11] = [
@@ -370,6 +371,8 @@ pub struct SearchQuery {
     pub branch: Option<String>,
     /// Exact harness.
     pub harness: Option<Harness>,
+    /// App the session was started in.
+    pub opened_in: Option<OpenedIn>,
     /// Inclusive start time.
     pub from: Option<Timestamp>,
     /// Exclusive end time.
@@ -406,6 +409,8 @@ pub struct SearchResult {
     pub project_name: Option<String>,
     /// Branch.
     pub branch: Option<String>,
+    /// App the session was started in, when the agent says.
+    pub opened_in: Option<OpenedIn>,
     /// Session title.
     pub title: Option<String>,
     /// Session start.
@@ -2862,6 +2867,7 @@ fn migrations() -> Migrations<'static> {
         M::up(MIGRATION_7),
         M::up(MIGRATION_8),
         M::up(MIGRATION_9),
+        M::up(MIGRATION_10),
     ])
 }
 
@@ -3424,6 +3430,7 @@ struct SessionFacts<'a> {
     state: &'a str,
     account_id: Option<&'a str>,
     branch: Option<&'a str>,
+    opened_in: Option<&'a str>,
     title: Option<&'a str>,
     priority: i64,
     captured: i64,
@@ -3448,6 +3455,7 @@ fn derive_session_tx(
             .unwrap_or("unknown"),
         account_id: payload.get("account_id").and_then(Value::as_str),
         branch: payload.get("branch").and_then(Value::as_str),
+        opened_in: payload.get("opened_in").and_then(Value::as_str),
         title: payload
             .get("title")
             .and_then(Value::as_str)
@@ -3544,6 +3552,14 @@ fn upsert_session_tx(
             ],
         )
         .map_err(|error| sqlite_error("fill unknown session facts", &error))?;
+    if let Some(app) = facts.opened_in {
+        transaction
+            .execute_cached(
+                "UPDATE sessions SET opened_in=?2 WHERE session_id=?1 AND opened_in IS NULL",
+                params![session_id.as_str(), app],
+            )
+            .map_err(|error| sqlite_error("record the app a session was opened in", &error))?;
+    }
     record_projection_source(
         transaction,
         "session",
@@ -3811,7 +3827,8 @@ fn projected_message_id(
 
 /// Labels the message an author fact names. Live capture may have stored it under
 /// another ID, so the closest unlabeled prompt of the session stands in. An author
-/// fact never creates a message.
+/// fact never creates a message. A person outranks a program: versions before 0.3 filed
+/// what people typed in T3 Code as a program's, and that evidence stays.
 fn derive_author_tx(
     transaction: &Transaction<'_>,
     payload: &Value,
@@ -3828,10 +3845,10 @@ fn derive_author_tx(
     };
     transaction
         .execute_cached(
-            "UPDATE messages SET author=COALESCE(author, ?2) WHERE message_id=coalesce(
+            "UPDATE messages SET author=CASE WHEN author IS NULL OR author='program' THEN ?2 ELSE author END WHERE message_id=coalesce(
                  (SELECT message_id FROM messages WHERE message_id=?1),
                  (SELECT message_id FROM messages
-                  WHERE session_id=?3 AND role='user' AND author IS NULL
+                  WHERE session_id=?3 AND role='user' AND (author IS NULL OR (author='program' AND ?2='person'))
                     AND abs(created_at_epoch - ?4) <= 5
                   ORDER BY abs(created_at_epoch - ?4), message_id LIMIT 1))",
             params![named, author, session_id.as_str(), created.unix_timestamp()],
@@ -4738,7 +4755,7 @@ fn session_connection(
 ) -> Result<Option<SearchResult>> {
     let row = connection
         .query_row(
-            "SELECT s.harness, s.native_resume_id, s.project_id, p.name, s.branch, s.title, s.started_at, s.winning_observation_id FROM sessions s LEFT JOIN projects p ON p.project_id=s.project_id WHERE s.session_id=?1",
+            "SELECT s.harness, s.native_resume_id, s.project_id, p.name, s.branch, s.title, s.started_at, s.winning_observation_id, s.opened_in FROM sessions s LEFT JOIN projects p ON p.project_id=s.project_id WHERE s.session_id=?1",
             [session_id.as_str()],
             |row| {
                 Ok((
@@ -4750,6 +4767,7 @@ fn session_connection(
                     row.get::<_, Option<String>>(5)?,
                     row.get::<_, String>(6)?,
                     row.get::<_, String>(7)?,
+                    row.get::<_, Option<String>>(8)?,
                 ))
             },
         )
@@ -4767,6 +4785,7 @@ fn session_connection(
         project_id: row.2,
         project_name: row.3,
         branch: row.4,
+        opened_in: row.8.as_deref().map(OpenedIn::parse).transpose()?,
         title: row.5,
         started_at: Timestamp::parse(row.6)?,
         matches: Vec::new(),
@@ -4829,6 +4848,10 @@ fn search_clause(query: &SearchQuery) -> (String, Vec<SqlValue>) {
         sql.push_str(" AND s.harness=?");
         values.push(SqlValue::Text(harness.as_str().to_owned()));
     }
+    if let Some(app) = query.opened_in {
+        sql.push_str(" AND s.opened_in=?");
+        values.push(SqlValue::Text(app.as_str().to_owned()));
+    }
     if let Some(from) = &query.from {
         sql.push_str(" AND s.started_at_epoch>=?");
         values.push(SqlValue::Integer(from.unix_timestamp()));
@@ -4868,7 +4891,7 @@ fn search_connection(connection: &Connection, query: &SearchQuery) -> Result<Vec
         "NULL"
     };
     let mut sql = format!(
-        "SELECT s.session_id, s.harness, s.native_resume_id, s.project_id, p.name, s.branch, s.title, s.started_at, s.winning_observation_id, {document} {clause}"
+        "SELECT s.session_id, s.harness, s.native_resume_id, s.project_id, p.name, s.branch, s.title, s.started_at, s.winning_observation_id, {document}, s.opened_in {clause}"
     );
     if query.sort == SearchSort::Relevance && searching {
         sql.push_str(" ORDER BY bm25(session_search, 0, 8, 5, 3, 6, 1), s.started_at_epoch DESC, s.session_id");
@@ -4896,6 +4919,7 @@ fn search_connection(connection: &Connection, query: &SearchQuery) -> Result<Vec
                 row.get::<_, String>(7)?,
                 row.get::<_, String>(8)?,
                 row.get::<_, Option<i64>>(9)?,
+                row.get::<_, Option<String>>(10)?,
             ))
         })
         .map_err(|error| sqlite_error("query session search", &error))?;
@@ -4918,6 +4942,7 @@ fn search_connection(connection: &Connection, query: &SearchQuery) -> Result<Vec
             project_id: row.3,
             project_name: row.4,
             branch: row.5,
+            opened_in: row.10.as_deref().map(OpenedIn::parse).transpose()?,
             title: row.6,
             started_at: Timestamp::parse(row.7)?,
             observation_ids: evidence,
@@ -6827,7 +6852,7 @@ mod tests {
         assert_eq!(authors()?, expected);
         drop(store);
         open_write_connection(&path)?
-            .execute_batch("ALTER TABLE messages DROP COLUMN author; PRAGMA user_version=8;")?;
+            .execute_batch("ALTER TABLE messages DROP COLUMN author; ALTER TABLE sessions DROP COLUMN opened_in; PRAGMA user_version=8;")?;
         drop(WriterStore::open(&path, owner("meta-upgrade")?)?);
         assert_eq!(authors()?, expected, "the upgrade labels older ones");
         Ok(())

@@ -10,8 +10,8 @@ use std::{
 
 use cutokyo_domain::{
     CaptureChannel, ContractError, ErrorCode, Harness, InstallationSnapshot, ObservationSink as _,
-    PriceSnapshot, QuotaWindow, QuotaWindowId, RawObservation, Result, SessionId, Settings,
-    SettingsPatch, SpoolReceipt, Summary, Timestamp,
+    OpenedIn, PriceSnapshot, QuotaWindow, QuotaWindowId, RawObservation, Result, SessionId,
+    Settings, SettingsPatch, SpoolReceipt, Summary, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -60,7 +60,7 @@ mod history_import;
 mod history_import_tests;
 pub use history_import::{
     HISTORY_STALE_AFTER, HarnessImportReport, HistoryImportOptions, HistoryImportReport,
-    HistoryImportStatus, HistoryRefresh, HistoryRoots,
+    HistoryImportStatus, HistoryRefresh, HistoryRoots, T3CodeFolders,
 };
 #[path = "resume.rs"]
 mod resume;
@@ -130,6 +130,8 @@ pub struct SessionSearch {
     pub branch: Option<String>,
     /// Stable harness key.
     pub harness: Option<String>,
+    /// Stable key of the app the session was started in.
+    pub opened_in: Option<String>,
     /// Inclusive RFC 3339 start.
     pub from: Option<String>,
     /// Exclusive RFC 3339 end.
@@ -2141,6 +2143,11 @@ fn search_query(request: &SessionSearch) -> Result<SearchQuery> {
         project: request.project.clone(),
         branch: request.branch.clone(),
         harness: request.harness.as_deref().map(parse_harness).transpose()?,
+        opened_in: request
+            .opened_in
+            .as_deref()
+            .map(OpenedIn::parse)
+            .transpose()?,
         from: request.from.as_deref().map(Timestamp::parse).transpose()?,
         until: request.until.as_deref().map(Timestamp::parse).transpose()?,
         tool: request.tool.clone(),
@@ -2173,7 +2180,11 @@ fn resume_plan_from_result(result: &SearchResult) -> Result<ResumePlan> {
     let native_resume_id = result.native_resume_id.clone().ok_or_else(|| {
         ContractError::new(
             ErrorCode::CapabilityUnavailable,
-            "the selected session has no exact native resume target",
+            if result.opened_in == Some(OpenedIn::T3Code) {
+                "T3 Code keeps this session in its own folder; open it in T3 Code to continue"
+            } else {
+                "the selected session has no exact native resume target"
+            },
         )
     })?;
     let (executable, arguments) = match result.harness {

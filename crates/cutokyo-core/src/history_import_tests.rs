@@ -9,10 +9,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use cutokyo_domain::{CoverageState, Harness, RunState};
+use cutokyo_domain::{CoverageState, Harness, OpenedIn, RunState};
 use serde_json::{Value, json};
 
-use super::{Application, HistoryImportOptions, HistoryRoots, LocalCore};
+use super::{Application, HistoryImportOptions, HistoryRoots, LocalCore, T3CodeFolders};
 use crate::store::{SearchMode, SearchQuery, SearchSort};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -48,6 +48,7 @@ fn world() -> Result<World, Box<dyn Error>> {
         codex: root.path().join("codex"),
         opencode: root.path().join("opencode"),
         antigravity: root.path().join("antigravity"),
+        t3_code: T3CodeFolders::default(),
     };
     let core = open_core(root.path())?;
     Ok(World {
@@ -368,6 +369,7 @@ fn find(world: &World, text: &str) -> Result<Vec<crate::store::SearchResult>, Bo
         project: None,
         branch: None,
         harness: None,
+        opened_in: None,
         from: None,
         until: None,
         tool: None,
@@ -389,6 +391,7 @@ fn all(world: &World) -> Result<Vec<crate::store::SearchResult>, Box<dyn Error>>
             project: None,
             branch: None,
             harness: None,
+            opened_in: None,
             from: None,
             until: None,
             tool: None,
@@ -1201,6 +1204,7 @@ fn an_older_history_gains_authors_and_turn_ends_without_storing_text_again() -> 
              ('claude.history.message', 'claude.history.message_author', 'claude.history.turn');
          UPDATE turns SET ended_at=NULL, ended_at_epoch=NULL;
          ALTER TABLE messages DROP COLUMN author;
+         ALTER TABLE sessions DROP COLUMN opened_in;
          PRAGMA user_version=8;",
     )?;
     let World {
@@ -2103,6 +2107,238 @@ fn antigravity_conversations_import_prompts_replies_tools_usage_and_folders() ->
         totals(&again).0,
         0,
         "unchanged transcripts import nothing new"
+    );
+    Ok(())
+}
+
+/// Sessions with the app each was started in and whether a terminal can resume it.
+type OpenedSession = (String, Option<OpenedIn>, bool);
+
+fn opened(world: &World) -> Result<Vec<OpenedSession>, Box<dyn Error>> {
+    let mut rows = all(world)?
+        .into_iter()
+        .map(|row| {
+            (
+                row.provenance.native.session_key,
+                row.opened_in,
+                row.native_resume_id.is_some(),
+            )
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by(|left, right| left.0.cmp(&right.0));
+    Ok(rows)
+}
+
+#[test]
+fn an_opencode_session_that_t3_code_prompted_says_so_and_still_resumes() -> TestResult {
+    let world = world()?;
+    let db = opencode_db(&world, "1.19.6", false)?;
+    opencode_add(&db, "msg_1", "prt_1", "user", "first", 1_790_000_001_000)?;
+    run(&world, &[])?;
+    assert_eq!(opened(&world)?, [(OPENCODE_ID.to_owned(), None, true)]);
+
+    opencode_add(&db, "msg_2", "prt_2", "user", "second", 1_790_000_002_000)?;
+    db.execute(
+        "UPDATE message SET data = json_set(data, '$.system', ?1) WHERE id = 'msg_2'",
+        ["\n\n## T3 Code orchestration\n\nOrdinary coding tasks need no T3 tools."],
+    )?;
+    run(&world, &[])?;
+    assert_eq!(
+        opened(&world)?,
+        [(OPENCODE_ID.to_owned(), Some(OpenedIn::T3Code), true)]
+    );
+    Ok(())
+}
+
+/// One Claude transcript as T3 Code's SDK session writes it.
+fn t3_code_lines(world: &World) -> Vec<Value> {
+    [
+        ("u1", "2026-10-01T10:00:00Z", "typed in the app", "sdk"),
+        (
+            "u2",
+            "2026-10-01T10:01:00Z",
+            "[T3 Code: scheduled task \"t1\" sent this prompt, not the user typing in this chat.]\n\ngo",
+            "sdk",
+        ),
+        (
+            "u3",
+            "2026-10-01T10:02:00Z",
+            "<task-notification>done</task-notification>",
+            "system",
+        ),
+    ]
+    .into_iter()
+    .map(|(id, at, text, source)| {
+        let mut line = claude_user(&world.project, id, at, text);
+        line["entrypoint"] = json!("t3-code");
+        line["promptSource"] = json!(source);
+        line
+    })
+    .collect()
+}
+
+#[test]
+fn what_a_person_types_in_t3_code_is_theirs_and_the_session_says_where_it_was_opened() -> TestResult
+{
+    let world = world()?;
+    write_claude(&world, &t3_code_lines(&world))?;
+    let mut codex = codex_lines(&world, "0.170.0");
+    codex[0]["payload"]["originator"] = json!("T3 Code");
+    codex[0]["payload"]["source"] = json!("vscode");
+    write_codex(&world, &codex)?;
+    run(&world, &[Harness::ClaudeCode, Harness::Codex])?;
+    let in_t3_code = |world: &World| -> TestResult {
+        let rows = opened(world)?;
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .all(|(_, app, resumable)| *app == Some(OpenedIn::T3Code) && *resumable),
+            "{rows:?}"
+        );
+        Ok(())
+    };
+    in_t3_code(&world)?;
+    let labels = |world: &World| -> Result<Vec<String>, Box<dyn Error>> {
+        Ok(authors(world)?
+            .into_iter()
+            .map(|(_, author)| author.unwrap_or_default())
+            .collect())
+    };
+    let expected = ["person", "person", "program", "harness"];
+    assert_eq!(labels(&world)?, expected);
+
+    // Filters keep the apps apart.
+    let count = |app| -> Result<usize, Box<dyn Error>> {
+        Ok(world
+            .core
+            .search(&SearchQuery {
+                opened_in: Some(app),
+                ..SearchQuery::default()
+            })?
+            .len())
+    };
+    assert_eq!(
+        (count(OpenedIn::T3Code)?, count(OpenedIn::Terminal)?),
+        (2, 0)
+    );
+
+    // Schema 9 called the typed prompt a program's. The upgrade reads the transcripts
+    // again, corrects it, learns the app, and stores no message twice.
+    let connection = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
+    let messages = |connection: &rusqlite::Connection| -> rusqlite::Result<i64> {
+        connection.query_row(
+            "SELECT count(*) FROM raw_observations WHERE kind LIKE '%.history.message'",
+            [],
+            |row| row.get(0),
+        )
+    };
+    let before = messages(&connection)?;
+    connection.execute_batch(
+        "PRAGMA foreign_keys=OFF;
+         DELETE FROM raw_observations WHERE kind LIKE '%.history.message_author'
+             OR kind LIKE '%.history.session';",
+    )?;
+    // Schema 9 never pointed at a record it did not have: drop what pointed at the deleted ones.
+    let pointing: Vec<String> = connection
+        .prepare(
+            "SELECT DISTINCT m.name FROM sqlite_master m, pragma_table_info(m.name) c
+             WHERE m.type = 'table' AND c.name = 'winning_observation_id'",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for table in pointing
+        .iter()
+        .map(String::as_str)
+        .chain(["projection_sources"])
+    {
+        let column = if table == "projection_sources" {
+            "observation_id"
+        } else {
+            "winning_observation_id"
+        };
+        connection.execute(
+            &format!(
+                "DELETE FROM {table} WHERE {column} NOT IN (SELECT observation_id FROM raw_observations)"
+            ),
+            [],
+        )?;
+    }
+    connection.execute_batch(
+        "UPDATE messages SET author='program' WHERE author='person';
+         ALTER TABLE sessions DROP COLUMN opened_in;
+         PRAGMA user_version=9;",
+    )?;
+    let World {
+        dir,
+        roots,
+        core,
+        project,
+    } = world;
+    drop(core);
+    let world = World {
+        core: open_core(dir.path())?,
+        dir,
+        roots,
+        project,
+    };
+    run(&world, &[Harness::ClaudeCode, Harness::Codex])?;
+    assert_eq!(labels(&world)?, expected);
+    in_t3_code(&world)?;
+    assert_eq!(messages(&connection)?, before);
+    Ok(())
+}
+
+#[test]
+fn sessions_in_t3_codes_own_folders_are_imported_but_not_offered_to_a_terminal() -> TestResult {
+    let mut world = world()?;
+    write_claude(&world, &claude_lines(&world))?;
+    let extra = world.dir.path().join("claude-work");
+    world.roots.t3_code.claude = vec![extra.clone()];
+
+    // The same transcript in both folders stays the agent's own, so it can be resumed.
+    let shared = extra.join("projects/-synthetic-project");
+    fs::create_dir_all(&shared)?;
+    fs::copy(
+        claude_file(&world),
+        shared.join(format!("{CLAUDE_ID}.jsonl")),
+    )?;
+    let only = "22222222-2222-4222-8222-222222222222";
+    let mut lines = t3_code_lines(&world);
+    for line in &mut lines {
+        line["sessionId"] = json!(only);
+    }
+    fs::write(shared.join(format!("{only}.jsonl")), jsonl(&lines))?;
+
+    // Antigravity: one conversation in its own folder, one in a T3 Code profile.
+    agy_transcript(&world, AGY_ID, &agy_lines())?;
+    let profile = world.dir.path().join("t3/antigravity-acp");
+    let own = std::mem::replace(&mut world.roots.antigravity, profile.clone());
+    let conversation = "33333333-3333-4333-8333-333333333333";
+    agy_transcript(&world, conversation, &agy_lines())?;
+    world.roots.antigravity = own;
+    world.roots.t3_code.antigravity = vec![profile];
+
+    run(&world, &[Harness::ClaudeCode, Harness::Antigravity])?;
+    let rows = opened(&world)?;
+    let of = |key: &str| {
+        rows.iter()
+            .find(|row| row.0 == key)
+            .map(|row| (row.1, row.2))
+    };
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    assert_eq!(of(only), Some((Some(OpenedIn::T3Code), false)));
+    assert_eq!(of(conversation), Some((Some(OpenedIn::T3Code), false)));
+    assert_eq!(of(CLAUDE_ID), Some((None, true)));
+    assert_eq!(of(AGY_ID), Some((Some(OpenedIn::Terminal), true)));
+
+    let session = all(&world)?
+        .into_iter()
+        .find(|row| row.provenance.native.session_key == conversation)
+        .ok_or("session")?;
+    let refused = world.core.resume_plan(session.session_id.as_str());
+    assert!(
+        refused.is_err_and(|error| error.message.contains("open it in T3 Code")),
+        "the reason names where it can be continued"
     );
     Ok(())
 }

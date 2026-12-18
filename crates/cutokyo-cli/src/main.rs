@@ -4,6 +4,7 @@
 mod bundle;
 mod inventory;
 mod logging;
+mod output;
 mod render;
 mod sync;
 
@@ -26,6 +27,7 @@ use cutokyo_domain::{
     NativeIdentity, ObservationId, RawObservation, RetentionPatch, SettingsPatch, SourceProvenance,
     Timestamp,
 };
+use output::{errln, out, outln};
 use serde::Serialize;
 use serde_json::{Value, json};
 use tracing::{error, info, info_span, warn};
@@ -252,6 +254,9 @@ struct SearchArgs {
     branch: Option<String>,
     #[arg(long, value_parser = ["claude_code", "claude", "codex", "opencode", "antigravity"])]
     harness: Option<String>,
+    /// App the session was started in.
+    #[arg(long, value_parser = ["terminal", "t3_code"])]
+    opened_in: Option<String>,
     #[arg(long)]
     from: Option<String>,
     #[arg(long)]
@@ -415,7 +420,7 @@ fn main() -> ExitCode {
         if command.print_long_help().is_err() {
             return ExitCode::from(70);
         }
-        println!();
+        outln!();
         return ExitCode::SUCCESS;
     }
     let app = Application::new();
@@ -497,7 +502,7 @@ fn initialize_logging(
         Ok(guard) => Some(guard),
         Err(log_error) => {
             if !json {
-                eprintln!(
+                errln!(
                     "cutokyo: logging is unavailable; continuing without file logs ({log_error})"
                 );
             }
@@ -510,7 +515,7 @@ fn offer_pending_crash(paths: &RuntimePaths, json: bool, command: Option<&CliCom
     if let Some(notice) =
         logging::pending_crash_notice(paths, json, matches!(command, Some(CliCommand::Bundle(_))))
     {
-        eprintln!("{notice}");
+        errln!("{notice}");
     }
 }
 
@@ -1006,14 +1011,14 @@ fn native_hook(
         app.capture_native_hook(paths, harness, version, &bytes, timestamp)
     })();
     if let Err(error) = result {
-        eprintln!(
+        errln!(
             "Cutokyo native capture unavailable: {}. The harness may continue.",
             error.message
         );
     }
     // agy reads every hook's stdout as a JSON decision; an empty object changes nothing.
     if harness == "antigravity" {
-        println!("{{}}");
+        outln!("{{}}");
     }
     let mut receipt = success("native-hook", Value::Null);
     receipt.render = false;
@@ -1374,6 +1379,11 @@ fn serve_mcp(
     if once {
         serve_mcp_probe_once()?;
     } else {
+        if matches!(paths.database_file.try_exists(), Ok(false)) {
+            // An agent may add this server before Cutokyo ever ran. Start its history here;
+            // the refresher reads what does not fit in this first pass.
+            app.refresh_history(paths, &HistoryRoots::discover()?, HISTORY_REFRESH_SLICE)?;
+        }
         let queries = app.open_read_only(&paths.database_file)?;
         spawn_history_refresher(*app, paths.clone());
         cutokyo_core::mcp::serve_stdio(Arc::new(queries))?;
@@ -1456,7 +1466,7 @@ fn serve_mcp_probe_once() -> Result<(), ContractError> {
         ContractError::new(ErrorCode::InvalidContract, "MCP request is malformed JSON")
     })?;
     let response = mcp_probe_response(&request);
-    println!(
+    outln!(
         "{}",
         serde_json::to_string(&response).map_err(|error| json_error(&error))?
     );
@@ -1535,6 +1545,7 @@ fn search_request(arguments: SearchArgs) -> SessionSearch {
         project: arguments.project,
         branch: arguments.branch,
         harness: arguments.harness,
+        opened_in: arguments.opened_in,
         from: arguments.from,
         until: arguments.until,
         tool: arguments.tool,
@@ -1810,9 +1821,9 @@ fn render_success(success: &CommandSuccess, json_output: bool, pending_crash: bo
             },
         };
         match serde_json::to_string(&envelope) {
-            Ok(encoded) => println!("{encoded}"),
+            Ok(encoded) => outln!("{encoded}"),
             Err(error_value) => {
-                eprintln!("failed to serialize JSON response: {error_value}");
+                errln!("failed to serialize JSON response: {error_value}");
                 return ExitCode::from(70);
             }
         }
@@ -1829,13 +1840,13 @@ fn render_human(success: &CommandSuccess) {
             .get("app_version")
             .and_then(Value::as_str)
             .unwrap_or(env!("CARGO_PKG_VERSION"));
-        println!("cutokyo {version}");
+        outln!("cutokyo {version}");
         return;
     }
     if success.command == "doctor" {
-        println!("Cutokyo doctor");
-        println!("  process liveness: alive");
-        println!(
+        outln!("Cutokyo doctor");
+        outln!("  process liveness: alive");
+        outln!(
             "  product readiness: {}",
             if success.exit == 0 {
                 "ready"
@@ -1854,7 +1865,7 @@ fn render_human(success: &CommandSuccess) {
                     .get("message")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                println!("  [{status:4}] {id}: {message}");
+                outln!("  [{status:4}] {id}: {message}");
             }
         }
         return;
@@ -1863,7 +1874,7 @@ fn render_human(success: &CommandSuccess) {
         sync::render(&success.data);
         return;
     }
-    print!("{}", render::text(success.command, &success.data));
+    out!("{}", render::text(success.command, &success.data));
 }
 
 fn render_failure(
@@ -1884,21 +1895,21 @@ fn render_failure(
             },
         };
         match serde_json::to_string(&envelope) {
-            Ok(encoded) => println!("{encoded}"),
+            Ok(encoded) => outln!("{encoded}"),
             Err(serialization_error) => {
-                eprintln!("failed to serialize JSON error: {serialization_error}");
+                errln!("failed to serialize JSON error: {serialization_error}");
             }
         }
     } else {
-        eprintln!("cutokyo: {}", error_value.message);
+        errln!("cutokyo: {}", error_value.message);
         if let Some(field) = &error_value.field {
-            eprintln!("  field: {field}");
+            errln!("  field: {field}");
         }
         if let Some(expected) = &error_value.expected {
-            eprintln!("  expected: {expected}");
+            errln!("  expected: {expected}");
         }
         if let Some(actual) = &error_value.actual {
-            eprintln!("  actual: {actual}");
+            errln!("  actual: {actual}");
         }
     }
     ExitCode::from(exit_code(error_value.code))

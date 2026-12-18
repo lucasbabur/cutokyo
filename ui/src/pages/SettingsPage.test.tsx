@@ -173,10 +173,21 @@ describe("settings appearance preference", () => {
   it("reverts the selected state and theme if saving fails, with an announced error", async () => {
     const client = createBrowserFixtureClient("appearance-save-error");
     const user = userEvent.setup();
-    renderSettings(client);
+    let failSave = () => {};
+    const saveMayFail = new Promise<void>((resolve) => {
+      failSave = resolve;
+    });
+    renderSettings({
+      ...client,
+      patchDesktopPreferences: async (patch) => {
+        await saveMayFail;
+        return client.patchDesktopPreferences(patch);
+      },
+    });
     await waitFor(() => expect(option("System")).toBeTruthy());
     await user.click(screen.getByRole("button", { name: "Dark" }));
     expect(document.documentElement.dataset.theme).toBe("dark");
+    failSave();
     await screen.findByText(/Could not save appearance/);
     expect(option("System")).toBeTruthy();
     expect(document.documentElement.dataset.theme).toBe("light");

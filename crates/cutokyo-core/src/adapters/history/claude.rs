@@ -12,17 +12,20 @@
 use std::{fs, path::Path};
 
 use cutokyo_domain::{
-    Coverage, CoverageState, Harness, RawObservation, Result, Timestamp, is_machine_message,
+    Coverage, CoverageState, Harness, OpenedIn, RawObservation, Result, Timestamp,
+    is_machine_message, is_t3_code_message,
 };
 use serde_json::{Map, Value};
 
 use super::{
     Discovery, Draft, Factory, Finish, MAX_TEXT_CHARS, MAX_TOOL_CHARS, ScanContext, ScanCursor,
-    ScanOutput, SourceFile, already_read, cap_text, cap_tool_input, content_text, finish_scan,
-    meta_object, mtime_seconds, open_turn, parse_timestamp, portable, project_fields, read_chunk,
-    remember_pending, sha256_hex, take_pending, turn_fields, version_in_families,
+    ScanOutput, SourceFile, SourceOwner, already_read, cap_text, cap_tool_input, content_text,
+    finish_scan, meta_object, mtime_seconds, open_turn, parse_timestamp, portable, project_fields,
+    read_chunk, remember_pending, sha256_hex, take_pending, turn_fields, version_in_families,
 };
 
+/// How Claude marks a session that T3 Code started.
+const T3_CODE_ENTRYPOINT: &str = "t3-code";
 /// Parser identity stored on every observation produced here.
 pub const PARSER_VERSION: &str = "history-import-claude-v4";
 /// Claude Code `major.minor` families whose transcripts were observed locally.
@@ -82,6 +85,7 @@ pub fn discover(claude_dir: &Path) -> Discovery {
                 size: metadata.len(),
                 mtime: mtime_seconds(&metadata),
                 path,
+                owner: SourceOwner::Agent,
             });
         }
     }
@@ -136,6 +140,7 @@ fn discover_agents(session_dir: &Path, discovery: &mut Discovery) {
                 size: metadata.len(),
                 mtime: mtime_seconds(&metadata),
                 path,
+                owner: SourceOwner::Agent,
             });
         }
     }
@@ -256,6 +261,15 @@ impl Reader<'_> {
         {
             self.meta
                 .insert("branch".into(), cap_text(branch, 200).0.into());
+        }
+        if !self.meta.contains_key("opened_in")
+            && let Some(app) = match value.get("entrypoint").and_then(Value::as_str) {
+                Some("cli") => Some(OpenedIn::Terminal),
+                Some(T3_CODE_ENTRYPOINT) => Some(OpenedIn::T3Code),
+                _ => None,
+            }
+        {
+            self.meta.insert("opened_in".into(), app.as_str().into());
         }
         if let Some(stamp) = value.get("timestamp").and_then(Value::as_str)
             && let Ok(parsed) = Timestamp::parse(stamp)
@@ -698,6 +712,9 @@ impl Reader<'_> {
         if let Some(last) = text_of(&self.meta, "last_ts") {
             extra.insert("session_ended_at".into(), last.into());
         }
+        if let Some(app) = text_of(&self.meta, "opened_in") {
+            extra.insert("opened_in".into(), app.into());
+        }
         let at = parse_timestamp(text_of(&self.meta, "last_ts"))
             .unwrap_or_else(|| self.captured_at.clone());
         let event = format!(
@@ -765,6 +782,7 @@ pub fn scan(source: &SourceFile, cursor: &ScanCursor, ctx: &ScanContext) -> Resu
             prefix: "claude",
             parser: PARSER_VERSION,
             captured_at: ctx.captured_at.clone(),
+            owner: source.owner,
         },
         captured_at: &ctx.captured_at,
         meta: if chunk.reset {
@@ -833,13 +851,20 @@ pub fn scan(source: &SourceFile, cursor: &ScanCursor, ctx: &ScanContext) -> Resu
 
 /// Who wrote a user record: a `person`, a `program` (`claude -p`, the SDK) or the
 /// `harness` itself. Claude says so in `promptSource` or `origin`; older versions say
-/// neither, and then the text and the entry point tell.
+/// neither, and then the text and the entry point tell. T3 Code runs Claude through the
+/// SDK, so there the SDK carries what the person typed, next to T3 Code's own prompts.
 fn author_of(value: &Value, text: &str) -> &'static str {
     let origin = value
         .get("origin")
         .and_then(|origin| origin.get("kind"))
         .and_then(Value::as_str);
     match (value.get("promptSource").and_then(Value::as_str), origin) {
+        (Some("sdk"), _)
+            if value.get("entrypoint").and_then(Value::as_str) == Some(T3_CODE_ENTRYPOINT)
+                && !is_t3_code_message(text) =>
+        {
+            "person"
+        }
         (Some("sdk"), _) => "program",
         (Some("system"), _) => "harness",
         (Some(_), _) | (None, Some("human")) => "person",

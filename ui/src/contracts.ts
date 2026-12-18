@@ -140,6 +140,9 @@ interface TimelineEntry {
   readonly provenance: Provenance;
 }
 
+/** The app a session was started in. */
+export type OpenedIn = "terminal" | "t3_code";
+
 export interface SessionRecord {
   readonly id: string;
   readonly harness: Harness;
@@ -150,6 +153,8 @@ export interface SessionRecord {
   readonly matches: readonly SessionMatch[];
   readonly project: string | null;
   readonly branch: string | null;
+  /** Null when the agent does not say. */
+  readonly openedIn: OpenedIn | null;
   readonly startedAt: string;
   readonly endedAt: string | null;
   readonly state: "active" | "completed" | "interrupted" | "unknown";
@@ -366,6 +371,7 @@ export interface SessionFilters {
   readonly harness: Harness | "all";
   readonly project: string;
   readonly branch: string;
+  readonly openedIn: OpenedIn | "";
   readonly dateRange: "all" | "today" | "7d" | "30d" | "90d";
   readonly tool: string;
   readonly skill: string;

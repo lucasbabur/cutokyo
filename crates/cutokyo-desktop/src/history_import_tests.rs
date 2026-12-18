@@ -2,7 +2,7 @@
 //! transcript in a disposable home, no real harness storage anywhere.
 use std::{error::Error, fs, path::Path};
 
-use cutokyo_core::app::HistoryRoots;
+use cutokyo_core::app::{HistoryRoots, T3CodeFolders};
 use serde_json::{Value, json};
 
 use super::*;
@@ -34,6 +34,7 @@ fn roots(root: &Path) -> Result<HistoryRoots, Box<dyn Error>> {
         codex: root.join("codex"),
         opencode: root.join("opencode"),
         antigravity: root.join("antigravity"),
+        t3_code: T3CodeFolders::default(),
     })
 }
 
