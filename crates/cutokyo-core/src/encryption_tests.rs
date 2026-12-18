@@ -25,6 +25,10 @@ struct World {
     app: Application,
 }
 
+/// Windows refuses reads of these while history is open. Neither holds history: one is
+/// the writer lock, the other `SQLite`'s index into its log.
+const LOCKED_WHILE_OPEN: [&str; 2] = ["cutokyo.writer.lock", "cutokyo.db-shm"];
+
 impl World {
     fn new() -> TestResult<Self> {
         Ok(Self {
@@ -77,7 +81,9 @@ impl World {
                 let path = entry?.path();
                 if path.is_dir() {
                     waiting.push(path);
-                } else if contains(&path, word)? {
+                } else if !LOCKED_WHILE_OPEN.iter().any(|name| path.ends_with(name))
+                    && contains(&path, word)?
+                {
                     showing.push(path);
                 }
             }
