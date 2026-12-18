@@ -28,7 +28,8 @@ struct World {
 impl World {
     fn new() -> TestResult<Self> {
         Ok(Self {
-            root: tempfile::tempdir()?,
+            // The spool refuses symlinks, and the macOS temporary directory is behind one.
+            root: tempfile::tempdir_in(dunce::canonicalize(std::env::temp_dir())?)?,
             app: Application::new(),
         })
     }
