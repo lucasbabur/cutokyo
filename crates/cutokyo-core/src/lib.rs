@@ -23,6 +23,8 @@ pub mod vault;
 #[cfg(test)]
 mod analysis_tests;
 #[cfg(test)]
+mod encryption_tests;
+#[cfg(test)]
 mod mcp_tests;
 #[cfg(test)]
 mod plugin_protocol_tests;

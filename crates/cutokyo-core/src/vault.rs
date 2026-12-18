@@ -26,7 +26,8 @@ pub const UNLOCK_SECONDS: i64 = 24 * 60 * 60;
 /// Shortest accepted passkey, in characters.
 pub const PASSKEY_MIN_CHARS: usize = 8;
 
-const VAULT_FILE: &str = "vault.json";
+/// Name of the vault file, next to the history or backup it protects.
+pub const VAULT_FILE: &str = "cutokyo-vault.json";
 const VAULT_VERSION: u32 = 1;
 const DATABASE_KEY_CONTEXT: &[u8] = b"cutokyo database key v1";
 
@@ -84,6 +85,25 @@ impl Vault {
         }
     }
 
+    /// Finds the vault that protects `path`: the closest one in its own directory
+    /// or above. A backup carries a copy, so it can be opened on another machine.
+    #[must_use]
+    pub fn protecting(path: &Path) -> Option<Self> {
+        path.ancestors()
+            .skip(1)
+            .map(Self::new)
+            .find(|vault| fs::symlink_metadata(&vault.file).is_ok())
+    }
+
+    /// Puts a copy of the vault into a backup directory.
+    ///
+    /// # Errors
+    ///
+    /// Reports a missing or damaged vault and write failures.
+    pub fn copy_into(&self, directory: &Path) -> Result<()> {
+        Self::new(directory).write(&self.require()?)
+    }
+
     /// Creates the key pair and returns the recovery key, which is shown once and
     /// stored nowhere. The vault starts unlocked.
     ///
@@ -107,7 +127,7 @@ impl Vault {
             sealed_by_passkey: seal_text(&passkey_recipient(passkey), &secret)?,
             sealed_by_recovery_key: seal_text(&recovery.to_public(), &secret)?,
         })?;
-        self.start_session(&identity, now)?;
+        start_session(&identity, now)?;
         Ok(recovery.to_string())
     }
 
@@ -122,7 +142,7 @@ impl Vault {
             &self.require()?.sealed_by_passkey,
             "the passkey is not correct",
         )?;
-        self.start_session(&identity, now)
+        start_session(&identity, now)
     }
 
     /// Replaces a forgotten passkey using the recovery key, and unlocks.
@@ -146,7 +166,7 @@ impl Vault {
         vault.sealed_by_passkey =
             seal_text(&passkey_recipient(new_passkey), &identity.to_string())?;
         self.write(&vault)?;
-        self.start_session(&identity, now)
+        start_session(&identity, now)
     }
 
     /// Forgets the private key now instead of waiting for the 24 hours.
@@ -205,31 +225,31 @@ impl Vault {
         Ok(Some(key))
     }
 
-    /// Encrypts bytes so that only an unlocked vault can read them. Works while
-    /// locked; returns `None` when encryption is off.
+    /// Encrypts one text record so that only an unlocked vault can read it. Works
+    /// while locked; returns `None` when encryption is off.
     ///
     /// # Errors
     ///
     /// Reports a damaged vault, so callers never fall back to plain text silently.
-    pub fn seal(&self, plain: &[u8]) -> Result<Option<Vec<u8>>> {
+    pub fn seal(&self, plain: &[u8]) -> Result<Option<String>> {
         let Some(vault) = self.read()? else {
             return Ok(None);
         };
         let recipient = x25519::Recipient::from_str(&vault.recipient).map_err(|_| damaged())?;
-        age::encrypt(&recipient, plain)
+        age::encrypt_and_armor(&recipient, plain)
             .map(Some)
             .map_err(|_| ContractError::new(ErrorCode::Internal, "could not encrypt a record"))
     }
 
-    /// Reads bytes written by [`Self::seal`].
+    /// Reads a record written by [`Self::seal`].
     ///
     /// # Errors
     ///
-    /// Refuses while locked and when the bytes were changed or cut short.
-    pub fn open_sealed(&self, sealed: &[u8], now: i64) -> Result<Zeroizing<Vec<u8>>> {
+    /// Refuses while locked and when the record was changed or cut short.
+    pub fn open_sealed(&self, sealed: &str, now: i64) -> Result<Zeroizing<Vec<u8>>> {
         let session = live_session(&self.require()?, now)?.ok_or_else(locked)?;
         let identity = x25519::Identity::from_str(&session.identity).map_err(|_| damaged())?;
-        age::decrypt(&identity, sealed)
+        age::decrypt(&identity, sealed.as_bytes())
             .map(Zeroizing::new)
             .map_err(|_| {
                 ContractError::new(
@@ -249,17 +269,6 @@ impl Vault {
         live_session(&vault, now)?.ok_or_else(locked)?;
         fs::remove_file(&self.file).map_err(|error| io("remove the vault", &error))?;
         session::remove(&vault.recipient)
-    }
-
-    fn start_session(&self, identity: &x25519::Identity, now: i64) -> Result<VaultStatus> {
-        let expires_at = now.saturating_add(UNLOCK_SECONDS);
-        let session = Session {
-            identity: identity.to_string().expose_secret().to_owned(),
-            expires_at,
-        };
-        let text = Zeroizing::new(serde_json::to_string(&session).map_err(|_| damaged())?);
-        session::store(&identity.to_public().to_string(), &text)?;
-        Ok(VaultStatus::Unlocked { expires_at })
     }
 
     fn require(&self) -> Result<VaultFile> {
@@ -287,6 +296,17 @@ impl Vault {
         let bytes = serde_json::to_vec_pretty(vault).map_err(|_| damaged())?;
         write_private_file(&self.file, &bytes)
     }
+}
+
+fn start_session(identity: &x25519::Identity, now: i64) -> Result<VaultStatus> {
+    let expires_at = now.saturating_add(UNLOCK_SECONDS);
+    let session = Session {
+        identity: identity.to_string().expose_secret().to_owned(),
+        expires_at,
+    };
+    let text = Zeroizing::new(serde_json::to_string(&session).map_err(|_| damaged())?);
+    session::store(&identity.to_public().to_string(), &text)?;
+    Ok(VaultStatus::Unlocked { expires_at })
 }
 
 fn live_session(vault: &VaultFile, now: i64) -> Result<Option<Session>> {
@@ -344,7 +364,7 @@ fn locked() -> ContractError {
 fn damaged() -> ContractError {
     ContractError::new(
         ErrorCode::InvalidContract,
-        "the vault file is damaged; restore vault.json from a backup",
+        "the vault file is damaged; restore cutokyo-vault.json from a backup",
     )
 }
 
@@ -520,13 +540,12 @@ mod tests {
         world.vault.create(&passkey, NOW)?;
         world.vault.lock()?;
         let sealed = world.vault.seal(b"FLAMINGO")?.ok_or("not sealed")?;
-        assert!(!sealed.windows(8).any(|window| window == b"FLAMINGO"));
+        assert!(!sealed.contains("FLAMINGO"));
         assert!(world.vault.open_sealed(&sealed, NOW).is_err());
         world.vault.unlock(&passkey, NOW)?;
         assert_eq!(*world.vault.open_sealed(&sealed, NOW)?, b"FLAMINGO");
-        let mut cut = sealed;
-        cut.pop();
-        assert!(world.vault.open_sealed(&cut, NOW).is_err());
+        let cut = &sealed[..sealed.len() - 40];
+        assert!(world.vault.open_sealed(cut, NOW).is_err());
         Ok(())
     }
 
