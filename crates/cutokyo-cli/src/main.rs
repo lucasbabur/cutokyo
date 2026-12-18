@@ -2,6 +2,7 @@
 //! TypeScript command implementation.
 
 mod bundle;
+mod encryption;
 mod inventory;
 mod logging;
 mod output;
@@ -174,6 +175,11 @@ enum CliCommand {
         /// Replace current local history, retaining a verified recovery copy.
         #[arg(long)]
         confirm: bool,
+    },
+    /// Encrypt history behind a passkey that opens it for 24 hours. Off by default.
+    Encryption {
+        #[command(subcommand)]
+        command: encryption::EncryptionCommand,
     },
     /// Print the complete application contract snapshot.
     Contract,
@@ -677,6 +683,7 @@ fn run(
                 }),
             )
         }
+        Some(CliCommand::Encryption { command }) => encryption::run(app, paths, command),
         Some(CliCommand::Contract) => json_success("contract", &app.contract_snapshot()),
         Some(CliCommand::Version) => json_success(
             "version",
@@ -1952,6 +1959,7 @@ fn command_name(command: Option<&CliCommand>) -> &'static str {
         Some(CliCommand::Bundle(_)) => "bundle",
         Some(CliCommand::Backup { .. }) => "backup",
         Some(CliCommand::Restore { .. }) => "restore",
+        Some(CliCommand::Encryption { .. }) => "encryption",
         Some(CliCommand::Contract) => "contract",
         Some(CliCommand::Version) => "version",
     }

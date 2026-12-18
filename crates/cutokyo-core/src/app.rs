@@ -1813,6 +1813,27 @@ fn check_health_persistence_marker(paths: &RuntimePaths, findings: &mut DoctorFi
 }
 
 fn check_database(app: &Application, paths: &RuntimePaths, findings: &mut DoctorFindings) {
+    match app.encryption_status(&paths.data_dir) {
+        Ok(VaultStatus::Off) => {}
+        Ok(VaultStatus::Unlocked { .. }) => findings.checks.push(doctor_pass(
+            "encryption",
+            "history is encrypted and unlocked",
+        )),
+        Ok(VaultStatus::Locked) => {
+            findings.unavailable = true;
+            findings.checks.push(doctor_warn(
+                "encryption",
+                "history is encrypted and locked; recording continues",
+                "run `cutokyo encryption unlock` or unlock it in the app",
+            ));
+            return;
+        }
+        Err(error) => findings.checks.push(doctor_fail(
+            "encryption",
+            &error.message,
+            "copy cutokyo-vault.json back from a backup directory",
+        )),
+    }
     if !paths.database_file.is_file() {
         findings.unavailable = true;
         for (id, message) in [

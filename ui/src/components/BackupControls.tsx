@@ -198,9 +198,9 @@ export function BackupControls({
           </Button>
         </div>
         <Disclosure>
-          Only your user account can open these files, but they are not
-          encrypted. Turn on full-disk encryption to protect them. Deleting
-          history does not change backups you already made.
+          Only your user account can open these files. Backups are encrypted
+          when your history is, and open with the same passkey. Deleting history
+          does not change backups you already made.
         </Disclosure>
       </details>
 

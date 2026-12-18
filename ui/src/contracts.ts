@@ -643,8 +643,30 @@ export function applySettingsPatch<T extends Readonly<Record<string, unknown>>>(
   return { ...current, ...patch };
 }
 
+export type EncryptionStatus =
+  | { readonly state: "off" }
+  | { readonly state: "locked" }
+  | { readonly state: "unlocked"; readonly expires_at: number };
+
+export interface EncryptionReceipt {
+  /** Replaces a forgotten passkey. Shown once. */
+  readonly recoveryKey: string;
+  readonly plainBackupsElsewhere: number;
+  readonly backupProblem: string | null;
+}
+
 export interface CommandClient {
-  /** Resolves once local history is open. No other command may run before it. */
+  /** The encryption commands up to `lockHistory` work before history is open. */
+  getEncryptionStatus(): Promise<EncryptionStatus>;
+  unlockHistory(passkey: string): Promise<EncryptionStatus>;
+  recoverHistory(
+    recoveryKey: string,
+    newPasskey: string,
+  ): Promise<EncryptionStatus>;
+  lockHistory(): Promise<EncryptionStatus>;
+  turnOnEncryption(passkey: string): Promise<EncryptionReceipt>;
+  turnOffEncryption(): Promise<void>;
+  /** Resolves once local history is open. Every command below needs it. */
   waitForHistory(): Promise<void>;
   getCapabilities(): Promise<DesktopCapabilities>;
   getBootstrap(): Promise<BootstrapResponse>;

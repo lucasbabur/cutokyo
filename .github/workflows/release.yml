@@ -134,6 +134,10 @@ jobs:
       - name: Install pinned cargo-dist
         run: python3 tools/scripts/source-snapshot.py --root "${{ github.workspace }}" --manifest "$RUNNER_TEMP/install-dist-source.json" -- cargo install cargo-dist --version "$CARGO_DIST_VERSION" --locked
         if: runner.os != 'Windows'
+      - name: Configure OpenSSL with the full Perl, not the one in Git for Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe" >> "$GITHUB_ENV"
       - name: Build target-native cargo-dist artifacts without source rewrites
         shell: bash
         run: python3 tools/scripts/source-snapshot.py --root "${{ github.workspace }}" --manifest "$RUNNER_TEMP/dist-build-source.json" -- dist build --tag="${{ needs.release-contract.outputs.tag }}" --artifacts=local --target="${{ matrix.target }}" --output-format=json
@@ -256,6 +260,10 @@ jobs:
           $certificate = Import-PfxCertificate -FilePath $path -CertStoreLocation Cert:\CurrentUser\My -Password $password
           Remove-Item $path -Force
           "thumbprint=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
+      - name: Configure OpenSSL with the full Perl, not the one in Git for Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe" >> "$GITHUB_ENV"
       - name: Build the cutokyo CLI that ships beside the desktop app
         run: python tools/release/stage-cli-sidecar.py --target "${{ matrix.target }}"
       - name: Build unsigned dry-run Tauri package without source rewrites

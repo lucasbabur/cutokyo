@@ -1271,6 +1271,7 @@ dependencies = [
  "dunce",
  "flate2",
  "jsonschema",
+ "rpassword",
  "serde",
  "serde_json",
  "sha2 0.11.0",

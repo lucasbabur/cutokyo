@@ -33,6 +33,7 @@ import {
 } from "./scenarios.js";
 import { createInventoryFixtureManagement } from "./inventoryManagement.js";
 import { createBackupFixtureManagement } from "./backupManagement.js";
+import { createEncryptionFixture } from "./encryption.js";
 
 const JEV_CASE_SCENARIOS: Readonly<Record<string, string>> = {
   "onboarding-empty-history": "onboarding-empty",
@@ -55,6 +56,7 @@ const VALID_CASES = new Set([
   "appearance-conflict",
   "appearance-save-error",
   "native-capabilities-unavailable",
+  "locked-history",
   "large-inventory",
 ]);
 
@@ -243,6 +245,9 @@ export function createBrowserFixtureClient(
       };
     },
     async waitForHistory(): Promise<void> {},
+    ...createEncryptionFixture(caseName === "locked-history", () => {
+      for (const listener of historyListeners) listener();
+    }),
 
     async getBootstrap(): Promise<BootstrapResponse> {
       await wait();

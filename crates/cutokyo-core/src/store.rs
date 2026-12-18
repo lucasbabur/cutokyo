@@ -581,7 +581,7 @@ pub struct BackupManifest {
 }
 
 /// Honest contents of a database-only local backup.
-pub const BACKUP_SCOPE: &str = "Local session history, raw evidence, search projections, and summaries. Settings, harness configuration, and pending spool entries are excluded. Backups are private local files, not application-encrypted.";
+pub const BACKUP_SCOPE: &str = "Local session history, raw evidence, search projections, and summaries. Settings, harness configuration, and pending spool entries are excluded. Backups are private local files, encrypted when your history is.";
 
 /// One backup directory presented as a single recovery item.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

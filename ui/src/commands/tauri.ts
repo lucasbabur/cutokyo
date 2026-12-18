@@ -15,6 +15,8 @@ import type {
   CaptureSetupPreview,
   CaptureSetupReceipt,
   DashboardResponse,
+  EncryptionReceipt,
+  EncryptionStatus,
   DeletionPreview,
   DeletionReceipt,
   DesktopCapabilities,
@@ -58,6 +60,15 @@ function withTodayStart(filters: ToolCallFilters): ToolCallFilters {
 /** The production adapter exposes only named application use cases over Tauri IPC. */
 export function createTauriCommandClient(): CommandClient {
   return {
+    getEncryptionStatus: () => command<EncryptionStatus>("encryption_status"),
+    unlockHistory: (passkey) =>
+      command<EncryptionStatus>("unlock_history", { passkey }),
+    recoverHistory: (recoveryKey, newPasskey) =>
+      command<EncryptionStatus>("recover_history", { recoveryKey, newPasskey }),
+    lockHistory: () => command<EncryptionStatus>("lock_history"),
+    turnOnEncryption: (passkey) =>
+      command<EncryptionReceipt>("turn_on_encryption", { passkey }),
+    turnOffEncryption: () => command<void>("turn_off_encryption"),
     waitForHistory: () => command<void>("wait_for_history"),
     getCapabilities: () => command<DesktopCapabilities>("desktop_capabilities"),
     getBootstrap: () => command<BootstrapResponse>("desktop_bootstrap"),

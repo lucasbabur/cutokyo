@@ -722,6 +722,26 @@
     text-align: center;
   }
 
+  .vault-content {
+    display: contents;
+  }
+
+  .vault-content[hidden] {
+    display: none;
+  }
+
+  .unlock-form {
+    display: grid;
+    width: min(340px, calc(100vw - 48px));
+    gap: 14px;
+  }
+
+  .unlock-form h1 {
+    margin: 0;
+    font-size: var(--font-size-xl);
+    text-align: center;
+  }
+
   .boot-screen__mark svg {
     width: 48px;
     height: 48px;
@@ -2415,6 +2435,13 @@
 
   .drop-warning .note-list {
     color: inherit;
+  }
+
+  .recovery-key {
+    display: block;
+    padding: 12px;
+    overflow-wrap: anywhere;
+    user-select: all;
   }
 
   .check-row {
