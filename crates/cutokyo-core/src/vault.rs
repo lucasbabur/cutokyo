@@ -29,6 +29,9 @@ pub const PASSKEY_MIN_CHARS: usize = 8;
 /// Name of the vault file, next to the history or backup it protects.
 pub const VAULT_FILE: &str = "cutokyo-vault.json";
 const VAULT_VERSION: u32 = 1;
+/// scrypt cost as a power of two: 256 MiB for each guess. Fixed, because a cost tuned
+/// to a fast machine can be refused as excessive on a slower one.
+const PASSKEY_WORK_FACTOR: u8 = 18;
 const DATABASE_KEY_CONTEXT: &[u8] = b"cutokyo database key v1";
 
 /// Whether history is encrypted and, if so, readable now.
@@ -138,7 +141,7 @@ impl Vault {
     /// Refuses a wrong passkey, and a vault that does not exist.
     pub fn unlock(&self, passkey: &SecretString, now: i64) -> Result<VaultStatus> {
         let identity = open_identity(
-            &age::scrypt::Identity::new(passkey.clone()),
+            &passkey_identity(passkey),
             &self.require()?.sealed_by_passkey,
             "the passkey is not correct",
         )?;
@@ -324,7 +327,15 @@ fn live_session(vault: &VaultFile, now: i64) -> Result<Option<Session>> {
 }
 
 fn passkey_recipient(passkey: &SecretString) -> age::scrypt::Recipient {
-    age::scrypt::Recipient::new(passkey.clone())
+    let mut recipient = age::scrypt::Recipient::new(passkey.clone());
+    recipient.set_work_factor(PASSKEY_WORK_FACTOR);
+    recipient
+}
+
+fn passkey_identity(passkey: &SecretString) -> age::scrypt::Identity {
+    let mut identity = age::scrypt::Identity::new(passkey.clone());
+    identity.set_max_work_factor(PASSKEY_WORK_FACTOR);
+    identity
 }
 
 fn require_passkey(passkey: &SecretString) -> Result<()> {
