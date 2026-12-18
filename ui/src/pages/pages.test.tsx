@@ -609,6 +609,24 @@ describe("desktop route components", () => {
     expect((await client.getProxyStatus()).proxyEnabled).toBe(false);
   });
 
+  it("does not call history unencrypted when a terminal encrypted it first", async () => {
+    const client = createBrowserFixtureClient("onboarding-empty");
+    await client.turnOnEncryption("correct horse");
+    const user = userEvent.setup();
+    renderWithClient(
+      client,
+      <OnboardingPage mode="onboarding" onComplete={() => undefined} />,
+    );
+    const skip = await screen.findByRole("button", { name: "Skip for now" });
+    await waitFor(() =>
+      expect(screen.queryByText(/stored unencrypted/)).toBeNull(),
+    );
+    await user.click(skip);
+    await waitFor(async () => {
+      expect((await client.getBootstrap()).onboardingComplete).toBe(true);
+    });
+  });
+
   it("offers a retry for command-boundary errors", async () => {
     const base = createBrowserFixtureClient("populated-dashboard");
     const client: CommandClient = {

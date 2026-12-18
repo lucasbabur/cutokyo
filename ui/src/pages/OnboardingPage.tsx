@@ -111,7 +111,14 @@ export function OnboardingPage({
     () => new Set<Harness>(),
   );
   const [queue, setQueue] = useState<readonly Harness[]>([]);
-  const [acknowledged, setAcknowledged] = useState(false);
+  const encryption = useCommandResource(
+    () => commands.getEncryptionStatus(),
+    "onboarding-encryption",
+  );
+  // A terminal may have turned encryption on first; plain storage then needs no consent.
+  const encrypted = (encryption.data?.state ?? "off") !== "off";
+  const [ticked, setTicked] = useState(false);
+  const acknowledged = ticked || encrypted;
   const [needsAcknowledgement, setNeedsAcknowledgement] = useState(false);
   const acknowledgement = useRef<HTMLInputElement>(null);
   // Disabled buttons look enabled in the desktop webview, so an unacknowledged
@@ -357,16 +364,18 @@ export function OnboardingPage({
               Skip for now
             </Button>
           )}
-          <label className="check-row">
-            <input
-              ref={acknowledgement}
-              type="checkbox"
-              checked={acknowledged}
-              aria-invalid={needsAcknowledgement && !acknowledged}
-              onChange={(event) => setAcknowledged(event.currentTarget.checked)}
-            />
-            <span>History is stored unencrypted on this device.</span>
-          </label>
+          {encrypted ? null : (
+            <label className="check-row">
+              <input
+                ref={acknowledgement}
+                type="checkbox"
+                checked={ticked}
+                aria-invalid={needsAcknowledgement && !acknowledged}
+                onChange={(event) => setTicked(event.currentTarget.checked)}
+              />
+              <span>History is stored unencrypted on this device.</span>
+            </label>
+          )}
         </div>
       )}
       {/* Below the buttons, so appearing or clearing never moves them under the pointer. */}
