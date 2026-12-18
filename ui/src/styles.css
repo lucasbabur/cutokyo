@@ -2437,6 +2437,19 @@
     color: inherit;
   }
 
+  .form-error::first-letter {
+    text-transform: uppercase;
+  }
+
+  .encryption-form {
+    display: grid;
+    gap: 14px;
+  }
+
+  .encryption-form > * {
+    margin: 0;
+  }
+
   .recovery-key {
     display: block;
     padding: 12px;

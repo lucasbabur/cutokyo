@@ -159,7 +159,7 @@ export function EncryptionControls({
         >
           {alert}
           {receipt === null ? (
-            <>
+            <div className="encryption-form">
               <label className="field-stack">
                 <span>Passkey</span>
                 <input
@@ -195,9 +195,9 @@ export function EncryptionControls({
                   space.
                 </Disclosure>
               )}
-            </>
+            </div>
           ) : (
-            <>
+            <div className="encryption-form">
               <SuccessMessage>Your history is encrypted.</SuccessMessage>
               <p>
                 This key replaces a forgotten passkey. It is shown only once. If
@@ -237,7 +237,7 @@ export function EncryptionControls({
                 />
                 <span>I saved the recovery key.</span>
               </label>
-            </>
+            </div>
           )}
         </Modal>
       ) : null}
