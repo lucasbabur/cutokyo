@@ -1364,6 +1364,7 @@ dependencies = [
  "jsonschema",
  "minisign",
  "rmcp",
+ "rpassword",
  "rusqlite",
  "serde",
  "serde_json",
