@@ -1,6 +1,8 @@
 import {
   type FormEvent,
   type PropsWithChildren,
+  createContext,
+  useContext,
   useEffect,
   useState,
 } from "react";
@@ -110,6 +112,11 @@ export function UnlockScreen({
   );
 }
 
+const LockedContext = createContext(false);
+
+/** Whether the gate covers the app, for content that changes with it. */
+export const useHistoryLocked = () => useContext(LockedContext);
+
 /**
  * Covers the app while history is locked. The app stays mounted but hidden, so an
  * unsaved edit survives a lock that comes in the middle of it.
@@ -140,11 +147,11 @@ export function VaultGate({ children }: PropsWithChildren) {
   }, [commands]);
 
   return (
-    <>
+    <LockedContext value={locked}>
       <div className="vault-content" hidden={locked}>
         {children}
       </div>
       {locked ? <UnlockScreen onUnlocked={() => setLocked(false)} /> : null}
-    </>
+    </LockedContext>
   );
 }

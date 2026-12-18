@@ -82,6 +82,8 @@ describe("encryption", () => {
       "value",
       "draft",
     );
+    const lockAgain = await screen.findByRole("button", { name: "Lock now" });
+    expect(isHidden(lockAgain)).toBe(false);
   });
 
   it("notices by itself that the 24 hours are over", async () => {

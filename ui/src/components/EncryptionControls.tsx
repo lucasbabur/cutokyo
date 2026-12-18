@@ -13,7 +13,7 @@ import {
   SuccessMessage,
   formatDateTime,
 } from "./Primitives.js";
-import { PASSKEY_MIN_CHARS } from "./VaultGate.js";
+import { PASSKEY_MIN_CHARS, useHistoryLocked } from "./VaultGate.js";
 
 export function EncryptionControls({
   onChanged,
@@ -22,9 +22,10 @@ export function EncryptionControls({
 }) {
   const commands = useCommands();
   const announce = useAnnounce();
+  const locked = useHistoryLocked();
   const status = useCommandResource(
     () => commands.getEncryptionStatus(),
-    "encryption-status",
+    `encryption-status-${String(locked)}`,
   );
   const [modal, setModal] = useState<"on" | "off" | null>(null);
   const [passkey, setPasskey] = useState("");
