@@ -5611,11 +5611,7 @@ fn prove_release_workflow_boundaries(production_root: &Path) -> TestResult {
     assert!(!workflow.contains("npm publish"));
     assert!(workflow.contains("Release refused: required signing/publication secrets are absent"));
     assert!(workflow.contains("exit 78"));
-    for secret in [
-        "TAURI_SIGNING_PRIVATE_KEY",
-        "APPLE_CERTIFICATE",
-        "APPLE_ID",
-    ] {
+    for secret in ["TAURI_SIGNING_PRIVATE_KEY", "APPLE_CERTIFICATE", "APPLE_ID"] {
         assert!(
             workflow.contains(secret),
             "missing release preflight {secret}"
