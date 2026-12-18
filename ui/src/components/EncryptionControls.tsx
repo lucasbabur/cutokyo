@@ -188,8 +188,11 @@ export function EncryptionControls({
                 <LoadingState label="Encrypting and checking a copy. A large history takes a few minutes" />
               ) : (
                 <Disclosure>
-                  While unlocked, any program you run can read your history.
-                  Copies made before now can remain in free disk space.
+                  This covers Cutokyo’s history and its backups. The files your
+                  agents keep themselves, such as ~/.claude and ~/.codex, are
+                  not encrypted. While unlocked, any program you run can read
+                  your history. Copies made before now can remain in free disk
+                  space.
                 </Disclosure>
               )}
             </>

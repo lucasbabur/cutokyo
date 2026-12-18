@@ -29,8 +29,9 @@ bounty promise.
 
 ## Security boundaries
 
-v0.x is local-only and defaults to no telemetry. It does not provide application-level
-database encryption or claim portable plugin filesystem/network sandboxing. Use
+v0.x is local-only and defaults to no telemetry. [Encryption](docs/encryption.md) of
+history is off by default and, while unlocked, does not stop programs running as you.
+v0.x does not claim portable plugin filesystem/network sandboxing. Use
 full-disk encryption and review local plugins. Proxy capture and AI analysis are
 explicit opt-in egress paths. These disclosed limits are not vulnerabilities by
 themselves; bypassing consent, leaking secrets, corrupting local evidence, or escaping

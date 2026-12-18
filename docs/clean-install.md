@@ -85,8 +85,8 @@ CLI flags win over environment values. Only one config file is read. Run
 candidates for every setting.
 
 Do not place the database on a network filesystem or cloud-synchronized folder.
-Keep full-disk encryption enabled because `0.x` has no application-level
-database encryption.
+Keep full-disk encryption enabled. Cutokyo's own [encryption](encryption.md) is
+off until you turn it on, and does not cover your agents' files.
 
 ## Upgrade and downgrade
 

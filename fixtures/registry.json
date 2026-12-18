@@ -11,6 +11,12 @@
       ]
     },
     {
+      "name": "spool-line-v2",
+      "schema": "schemas/spool-line.v2.json",
+      "good": ["fixtures/spool/v2/good/sealed.jsonl"],
+      "bad": ["fixtures/spool/v2/bad/plain-payload.jsonl"]
+    },
+    {
       "name": "plugin-protocol-v1",
       "schema": "schemas/plugin-protocol.v1.json",
       "good": [

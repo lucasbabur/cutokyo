@@ -75,8 +75,10 @@ CLI, desktop, and doctor use the same snapshot. A success in one dimension never
 clears another failure. Stored history defaults to keep-until-deleted and supports
 previewed retention, one-session deletion, and confirmed delete-all across raw,
 derived, FTS, and summary rows. Do not promise physical SSD/WAL/backup erasure.
-Database/spool permissions are owner-only; v0.x discloses that it is not application-
-encrypted and recommends full-disk encryption.
+Database/spool permissions are owner-only. Encryption (`vault`) is opt-in: every
+connection takes its key from the closest vault file, a locked vault refuses reads, and
+capture seals entries to the public key, never falling back to plain text. Say that the
+harnesses' own files are not covered, and recommend full-disk encryption.
 
 ## Versioned surfaces
 

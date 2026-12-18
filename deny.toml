@@ -28,7 +28,11 @@ allow = [
   "Unicode-3.0",
   "Zlib",
 ]
-exceptions = []
+# SQLCipher's source package: the SQLite blessing is a public-domain dedication, and
+# WTFPL is LibTomCrypt's permissive alternative to public domain.
+exceptions = [
+  { allow = ["blessing", "WTFPL"], crate = "sqlcipher-src" },
+]
 
 [bans]
 multiple-versions = "warn"

@@ -132,7 +132,9 @@ and backup/restore. Success in one dimension cannot clear another. Ordinary heal
 reads never scan full history.
 
 v0.x uses owner-only database and spool permissions and recommends full-disk
-encryption. It does not claim application-level encryption.
+encryption. Encryption of history, its backups and waiting spool entries is optional
+and off by default; it does not cover the harnesses' own files. See
+[encryption](../encryption.md).
 
 ## Search, resume, and deletion
 
