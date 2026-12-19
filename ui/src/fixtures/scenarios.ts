@@ -228,7 +228,7 @@ const baseOnboarding: OnboardingResponse = {
   },
   complete: true,
   storageDisclosure:
-    "History is stored locally in a plaintext SQLite database with owner-only permissions. Cutokyo v0.x is not application-encrypted; full-disk encryption is recommended.",
+    "History is stored in a SQLite database that only your user account can open. You can encrypt it in Data controls.",
   telemetryDisclosure:
     "Telemetry is off. Proxy capture is an optional egress path and remains disabled until you explicitly consent.",
   harnesses: [

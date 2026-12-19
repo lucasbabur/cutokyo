@@ -5,6 +5,7 @@ import { useCommands, useCommandResource } from "../commands/context.js";
 import type { RetentionPreview, SessionFilters } from "../contracts.js";
 import { useAnnounce } from "../components/Announcer.js";
 import { BackupControls } from "../components/BackupControls.js";
+import { EncryptionControls } from "../components/EncryptionControls.js";
 import { LITERAL_TEXT } from "../domain/literalText.js";
 import { DEFAULT_SESSION_FILTERS } from "../domain/sessionSearch.js";
 import {
@@ -45,6 +46,7 @@ export function DataControlsPage() {
   const [deleteAllOpen, setDeleteAllOpen] = useState(false);
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
+  const [encryptionRevision, setEncryptionRevision] = useState(0);
   const [message, setMessage] = useState<string | null>(null);
   useEffect(() => {
     if (message === null) return;
@@ -231,7 +233,12 @@ export function DataControlsPage() {
           </div>
         </section>
 
+        <EncryptionControls
+          onChanged={() => setEncryptionRevision((value) => value + 1)}
+        />
+
         <BackupControls
+          key={encryptionRevision}
           onRestored={() => {
             previewGeneration.current += 1;
             setModalError(null);

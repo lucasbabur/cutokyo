@@ -870,6 +870,11 @@ fn write_atomic_json_checked<T: Serialize>(
     write_atomic_checked(path, &bytes, existing_mode(path)?, expected_contents)
 }
 
+/// Publishes one owner-only file atomically, creating its private directory.
+pub(crate) fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_atomic(path, bytes, Some(0o600))
+}
+
 fn write_atomic(path: &Path, bytes: &[u8], existing_mode: Option<u32>) -> Result<()> {
     write_atomic_inner(path, bytes, existing_mode, ExpectedContents::Unchecked)
 }

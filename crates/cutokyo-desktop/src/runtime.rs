@@ -1,8 +1,10 @@
-#[cfg(feature = "native-e2e")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use cutokyo_core::{app::Application, config::RuntimePaths};
+use cutokyo_core::{
+    app::{Application, VaultStatus},
+    config::RuntimePaths,
+};
 use cutokyo_domain::SettingsPatch;
 use serde_json::Value;
 use tauri::{Emitter as _, Manager as _};
@@ -51,7 +53,13 @@ const SPOOL_DRAIN_INTERVAL: std::time::Duration = std::time::Duration::from_secs
 /// Pause between drain batches so queries interleave with a large backlog.
 const SPOOL_DRAIN_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
 
+/// How often a locked start looks whether history was unlocked.
+const UNLOCK_POLL: std::time::Duration = std::time::Duration::from_millis(300);
+
 fn spawn_history_import(app: &tauri::AppHandle) {
+    if matches!(vault_status(app), Ok(VaultStatus::Locked)) {
+        return;
+    }
     // A focused window asks for an import even while history is still opening.
     let opened = app.try_state::<DesktopService>();
     if !opened.is_some_and(|service| service.begin_history_import()) {
@@ -263,6 +271,87 @@ fn delete_all_history(
     confirmation: &str,
 ) -> Result<Value, String> {
     state.delete_all(confirmation)
+}
+
+/// Where the vault lives. Managed before history opens, because unlocking comes first.
+struct VaultDirectory(PathBuf);
+
+fn vault_status(app: &tauri::AppHandle) -> Result<VaultStatus, String> {
+    Application::new()
+        .encryption_status(&app.state::<VaultDirectory>().0)
+        .map_err(|error| error.message)
+}
+
+/// Runs one vault change off the main thread and reports the state it left. The
+/// window reloads its data, which a locked vault had hidden.
+async fn change_vault(
+    app: tauri::AppHandle,
+    change: impl FnOnce(&Application, &Path) -> cutokyo_domain::Result<()> + Send + 'static,
+) -> Result<VaultStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        change(&Application::new(), &app.state::<VaultDirectory>().0)
+            .map_err(|error| error.message)?;
+        spawn_history_import(&app);
+        let _ = app.emit(HISTORY_IMPORTED, 0);
+        vault_status(&app)
+    })
+    .await
+    .map_err(|error| format!("Encryption worker failed: {error}"))?
+}
+
+#[tauri::command]
+async fn encryption_status(app: tauri::AppHandle) -> Result<VaultStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || vault_status(&app))
+        .await
+        .map_err(|error| format!("Encryption worker failed: {error}"))?
+}
+
+#[tauri::command]
+async fn unlock_history(app: tauri::AppHandle, passkey: String) -> Result<VaultStatus, String> {
+    change_vault(app, |application, directory| {
+        application.unlock_encryption(directory, passkey).map(drop)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn recover_history(
+    app: tauri::AppHandle,
+    recovery_key: String,
+    new_passkey: String,
+) -> Result<VaultStatus, String> {
+    change_vault(app, |application, directory| {
+        application
+            .recover_encryption(directory, recovery_key, new_passkey)
+            .map(drop)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn lock_history(app: tauri::AppHandle) -> Result<VaultStatus, String> {
+    change_vault(app, |application, directory| {
+        application.lock_encryption(directory)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn turn_on_encryption(app: tauri::AppHandle, passkey: String) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<DesktopService>().turn_on_encryption(passkey)
+    })
+    .await
+    .map_err(|error| format!("Encryption worker failed: {error}"))?
+}
+
+#[tauri::command]
+async fn turn_off_encryption(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<DesktopService>().turn_off_encryption()
+    })
+    .await
+    .map_err(|error| format!("Encryption worker failed: {error}"))?
 }
 
 #[tauri::command]
@@ -530,6 +619,10 @@ async fn wait_for_history(startup: tauri::State<'_, Startup>) -> Result<(), Stri
 }
 
 fn open_history(app: &tauri::AppHandle, paths: RuntimePaths) -> Result<(), String> {
+    // The window asks for the passkey meanwhile; a terminal may also unlock it.
+    while matches!(vault_status(app), Ok(VaultStatus::Locked)) {
+        std::thread::sleep(UNLOCK_POLL);
+    }
     let service = DesktopService::open(paths)?;
     #[cfg(feature = "native-e2e")]
     if let Ok(fixture) = std::env::var("CUTOKYO_DESKTOP_TEST_FIXTURE") {
@@ -633,6 +726,7 @@ pub(crate) fn run() -> Result<(), String> {
             // window paints and says so instead of staying black.
             let startup = Startup::default();
             app.manage(startup.clone());
+            app.manage(VaultDirectory(paths.data_dir.clone()));
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let _ = startup.0.set(open_history(&handle, paths));
@@ -654,6 +748,12 @@ pub(crate) fn run() -> Result<(), String> {
         })
         .invoke_handler(tauri::generate_handler![
             wait_for_history,
+            encryption_status,
+            unlock_history,
+            recover_history,
+            lock_history,
+            turn_on_encryption,
+            turn_off_encryption,
             contract_snapshot,
             desktop_capabilities,
             desktop_bootstrap,

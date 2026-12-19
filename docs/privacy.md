@@ -42,9 +42,10 @@ A channel that is disabled, unavailable, or uninspectable is reported as unknown
 coverage—not as an invented measurement.
 
 Cutokyo `0.x` uses owner-only files where the operating system supports Unix
-permissions, but the SQLite database is **not encrypted by Cutokyo**. Anyone who
-can read the database file may be able to recover stored content. Use full-disk
-encryption, a locked user account, and appropriate device backups.
+permissions. The SQLite database is **not encrypted unless you turn on
+[encryption](encryption.md)**; until then, anyone who can read the file can
+recover stored content. Use full-disk encryption, a locked user account, and
+appropriate device backups either way.
 
 ## Secrets
 

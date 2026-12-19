@@ -33,6 +33,8 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use unicode_normalization::UnicodeNormalization as _;
 use uuid::Uuid;
 
+use crate::vault::Vault;
+
 /// Current forward-only database schema version.
 pub const DATABASE_SCHEMA_VERSION: u32 = 10;
 /// Current rebuildable projection derivation version.
@@ -579,7 +581,7 @@ pub struct BackupManifest {
 }
 
 /// Honest contents of a database-only local backup.
-pub const BACKUP_SCOPE: &str = "Local session history, raw evidence, search projections, and summaries. Settings, harness configuration, and pending spool entries are excluded. Backups are private local files, not application-encrypted.";
+pub const BACKUP_SCOPE: &str = "Local session history, raw evidence, search projections, and summaries. Settings, harness configuration, and pending spool entries are excluded. Backups are private local files, encrypted when your history is.";
 
 /// One backup directory presented as a single recovery item.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -674,6 +676,7 @@ impl WriterStore {
             write_serialization: Mutex::new(()),
             facets: FacetCache::default(),
         };
+        store.finish_encrypting()?;
         let mut connection = open_write_connection(&store.path)?;
         migrate_forward(&mut connection)?;
         set_private_file(&store.path)?;
@@ -1552,6 +1555,9 @@ impl WriterStore {
                 .tempdir_in(parent)
                 .map_err(|error| io_error("stage complete backup directory", &error))?;
             set_private_directory(staging.path())?;
+            if let Some(vault) = Vault::protecting(&self.path) {
+                vault.copy_into(staging.path())?;
+            }
             let database = staging.path().join("history.db");
             if record_receipt {
                 self.backup(&database)?;
@@ -1635,9 +1641,7 @@ impl WriterStore {
         .map_err(|error| io_error("stage restore preview", &error))?;
         set_private_directory(staging.path())?;
         let snapshot = staging.path().join("history.db");
-        fs::copy(&database, &snapshot)
-            .map_err(|error| io_error("snapshot selected backup", &error))?;
-        set_private_file(&snapshot)?;
+        stage_backup(&database, &snapshot)?;
         verify_backup_digest(&snapshot, &manifest)?;
         let connection = open_closed_backup(&snapshot)?;
         validate_backup_connection(&connection, &manifest)?;
@@ -1833,11 +1837,10 @@ impl WriterStore {
         let candidate = staging.path().join("history.db");
         // A backup is a closed database. Copy those exact bytes and verify the
         // staged snapshot, so source changes after preview cannot cross this boundary.
-        fs::copy(backup_path, &candidate)
-            .map_err(|error| io_error("stage verified restore bytes", &error))?;
-        set_private_file(&candidate)?;
+        stage_backup(backup_path, &candidate)?;
         verify_backup_digest(&candidate, &manifest)?;
         let (candidate_rebuilt, _) = prepare_restore_candidate(&candidate)?;
+        self.match_live_encryption(&candidate)?;
 
         // Keep the live inode and its WAL intact. SQLite's backup transaction
         // coordinates existing and arriving readers; no connection can become
@@ -2207,9 +2210,13 @@ impl ReadStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
         validate_local_database_path(&path)?;
-        let connection = open_read_connection(&path)?;
-        refuse_newer_schema(&connection)?;
-        validate_sqlite_runtime(&connection)?;
+        // A long-lived reader may start while history is locked: each query then says so,
+        // and works after the next unlock.
+        if !is_locked(&path)? {
+            let connection = open_read_connection(&path)?;
+            refuse_newer_schema(&connection)?;
+            validate_sqlite_runtime(&connection)?;
+        }
         Ok(Self {
             path,
             facets: FacetCache::default(),
@@ -2922,6 +2929,7 @@ fn open_write_connection(path: &Path) -> Result<Connection> {
             | OpenFlags::SQLITE_OPEN_FULL_MUTEX,
     )
     .map_err(|error| sqlite_error("open SQLite write connection", &error))?;
+    unlock_connection(&connection, path)?;
     configure_connection(&connection, true)?;
     Ok(connection)
 }
@@ -2932,6 +2940,7 @@ fn open_read_connection(path: &Path) -> Result<Connection> {
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_FULL_MUTEX,
     )
     .map_err(|error| sqlite_error("open SQLite read connection", &error))?;
+    unlock_connection(&connection, path)?;
     configure_connection(&connection, false)?;
     Ok(connection)
 }
@@ -5939,6 +5948,7 @@ fn open_closed_backup(path: &Path) -> Result<Connection> {
             | OpenFlags::SQLITE_OPEN_URI,
     )
     .map_err(|error| sqlite_error("open immutable closed backup", &error))?;
+    unlock_connection(&connection, path)?;
     configure_connection(&connection, false)?;
     Ok(connection)
 }
@@ -6648,6 +6658,10 @@ pub use inline_programs::{
     INLINE_INTERPRETERS, InlineProgram, InlineProgramPage, InlineProgramQuery, LibraryUse,
     MAX_INLINE_PROGRAMS, imported_libraries, inline_programs,
 };
+
+#[path = "store_encryption.rs"]
+mod encryption;
+use encryption::{is_locked, stage_backup, unlock_connection};
 
 #[path = "store_history.rs"]
 mod history;

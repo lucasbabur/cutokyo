@@ -16,8 +16,11 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-/// Current spool format written by new capture hooks.
-pub const CURRENT_SPOOL_FORMAT: u32 = 1;
+use crate::{config::write_private_file, vault::Vault};
+
+/// Newest readable spool format: 1 is plain JSON, 2 wraps an encrypted format 1 line.
+/// Capture writes 2 only while encryption is on.
+pub const CURRENT_SPOOL_FORMAT: u32 = 2;
 /// Oldest released spool format that remains replayable.
 pub const OLDEST_SPOOL_FORMAT: u32 = 1;
 /// Maximum retained spool age in days.
@@ -27,6 +30,8 @@ pub const SPOOL_MAX_BYTES: u64 = 500 * 1024 * 1024;
 /// Maximum serialized bytes in one atomic observation file.
 pub const SPOOL_ENTRY_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
+/// One observation as plain JSON.
+const PLAIN_SPOOL_FORMAT: u32 = 1;
 const TEMP_DIRECTORY: &str = ".tmp";
 const QUARANTINE_DIRECTORY: &str = "quarantine";
 const CAP_STATUS_FILE: &str = ".capture-status.json";
@@ -169,7 +174,7 @@ struct SpoolLineV1 {
 impl From<&RawObservation> for SpoolLineV1 {
     fn from(observation: &RawObservation) -> Self {
         Self {
-            format_version: CURRENT_SPOOL_FORMAT,
+            format_version: PLAIN_SPOOL_FORMAT,
             observation_id: observation.observation_id.clone(),
             harness: observation.harness,
             session_key: observation.source.native.session_key.clone(),
@@ -192,7 +197,7 @@ impl TryFrom<SpoolLineV1> for RawObservation {
     type Error = ContractError;
 
     fn try_from(line: SpoolLineV1) -> Result<Self> {
-        if line.format_version != CURRENT_SPOOL_FORMAT {
+        if line.format_version != PLAIN_SPOOL_FORMAT {
             return Err(unsupported_format(line.format_version));
         }
         if line.session_key != line.provenance.native_identity.session_key {
@@ -317,6 +322,12 @@ impl Spool {
             return Err(capacity_error(SpoolCapReason::EntryBytes));
         }
 
+        if let Some(vault) = Vault::protecting(&self.root) {
+            bytes = seal_line(&vault, &bytes)?;
+        }
+        let event_bytes = u64::try_from(bytes.len())
+            .map_err(|error| internal_error("measure encrypted observation", &error))?;
+
         let status = self.current_status_at(now)?;
         if let Some(reason) = status.cap_reason {
             self.persist_cap(reason, now)?;
@@ -397,24 +408,91 @@ impl Spool {
     ///
     /// Rejects truncated, multiline, oversized, unknown-version, and malformed entries.
     pub fn read_entry(&self, entry: &PendingEntry) -> Result<RawObservation> {
-        if entry.bytes > self.limits.max_entry_bytes {
+        // Encrypting a line makes it up to half again as large.
+        let max_bytes = self.limits.max_entry_bytes.saturating_mul(2);
+        if entry.bytes > max_bytes {
             return Err(ContractError::new(
                 ErrorCode::InvalidContract,
                 "spool entry exceeds the replay size bound",
             )
             .at_field(
                 "entry_bytes",
-                format!("at most {}", self.limits.max_entry_bytes),
+                format!("at most {max_bytes}"),
                 entry.bytes.to_string(),
             ));
         }
         let file =
             File::open(&entry.path).map_err(|error| internal_error("open spool entry", &error))?;
         let mut bytes = Vec::new();
-        file.take(self.limits.max_entry_bytes.saturating_add(1))
+        file.take(max_bytes.saturating_add(1))
             .read_to_end(&mut bytes)
             .map_err(|error| internal_error("read spool entry", &error))?;
-        parse_released_spool_line(&bytes)
+        match sealed_text(&bytes) {
+            Some(sealed) => {
+                let vault = Vault::protecting(&self.root).ok_or_else(|| {
+                    ContractError::new(
+                        ErrorCode::InvalidContract,
+                        "spool entry is encrypted, but its vault is missing",
+                    )
+                })?;
+                parse_released_spool_line(&vault.open_sealed(&sealed, unix_now()?)?)
+            }
+            None => parse_released_spool_line(&bytes),
+        }
+    }
+
+    /// Encrypts every waiting and quarantined entry after encryption is turned on.
+    ///
+    /// # Errors
+    ///
+    /// Returns an internal error when an entry cannot be read or replaced.
+    pub fn seal_all(&self, vault: &Vault) -> Result<()> {
+        let _append_lock = self.acquire_append_lock()?;
+        self.rewrite_entries(|bytes| match sealed_text(bytes) {
+            Some(_) => Ok(None),
+            None => seal_line(vault, bytes).map(Some),
+        })
+    }
+
+    /// Decrypts every waiting and quarantined entry, then deletes the vault. New
+    /// capture waits for both, so no entry can be sealed to a vault that is gone.
+    ///
+    /// # Errors
+    ///
+    /// Returns a locked or damaged entry error before the vault is touched.
+    pub fn open_all_and_remove(&self, vault: &Vault) -> Result<()> {
+        let _append_lock = self.acquire_append_lock()?;
+        let now = unix_now()?;
+        self.rewrite_entries(|bytes| {
+            sealed_text(bytes)
+                .map(|sealed| vault.open_sealed(&sealed, now).map(|plain| plain.to_vec()))
+                .transpose()
+        })?;
+        vault.remove(now)
+    }
+
+    fn rewrite_entries(&self, rewrite: impl Fn(&[u8]) -> Result<Option<Vec<u8>>>) -> Result<()> {
+        for (directory, suffix) in [
+            (self.root.clone(), ".jsonl"),
+            (self.quarantine_directory(), ".bad"),
+        ] {
+            for item in fs::read_dir(&directory)
+                .map_err(|error| internal_error("read spool directory", &error))?
+            {
+                let path = item
+                    .map_err(|error| internal_error("read spool directory entry", &error))?
+                    .path();
+                if !path.to_string_lossy().ends_with(suffix) {
+                    continue;
+                }
+                let bytes =
+                    fs::read(&path).map_err(|error| internal_error("read spool entry", &error))?;
+                if let Some(bytes) = rewrite(&bytes)? {
+                    write_private_file(&path, &bytes)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Moves malformed input into durable quarantine before any caller records a cursor.
@@ -793,6 +871,44 @@ fn unsupported_format(actual: u32) -> ContractError {
         format!("{OLDEST_SPOOL_FORMAT} through {CURRENT_SPOOL_FORMAT}"),
         actual.to_string(),
     )
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct SpoolLineV2 {
+    format_version: u32,
+    sealed: String,
+}
+
+fn seal_line(vault: &Vault, plain: &[u8]) -> Result<Vec<u8>> {
+    let sealed = vault
+        .seal(plain)?
+        .ok_or_else(|| ContractError::new(ErrorCode::NotFound, "encryption is off"))?;
+    let mut bytes = serde_json::to_vec(&SpoolLineV2 {
+        format_version: CURRENT_SPOOL_FORMAT,
+        sealed,
+    })
+    .map_err(|error| internal_error("serialize encrypted observation", &error))?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+/// Returns the encrypted text of a complete format 2 line.
+fn sealed_text(bytes: &[u8]) -> Option<String> {
+    serde_json::from_slice::<SpoolLineV2>(bytes.strip_suffix(b"\n")?)
+        .ok()
+        .filter(|line| line.format_version == CURRENT_SPOOL_FORMAT)
+        .map(|line| line.sealed)
+}
+
+fn unix_now() -> Result<i64> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| internal_error("read system clock", &error))
+        .and_then(|now| {
+            i64::try_from(now.as_secs())
+                .map_err(|error| internal_error("convert system clock", &error))
+        })
 }
 
 fn unique_entry_key(now: SystemTime) -> Result<String> {

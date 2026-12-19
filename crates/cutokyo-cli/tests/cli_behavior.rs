@@ -1660,3 +1660,62 @@ fn symlinked_trusted_roots_work_but_a_symlinked_data_directory_is_refused()
     assert_eq!(decode(&refused)?["error"]["code"], "invalid_input");
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn mcp_serve_started_while_locked_answers_after_an_unlock() -> Result<(), Box<dyn std::error::Error>>
+{
+    let directory = tempfile::tempdir()?;
+    let runtime = directory.path().join("runtime");
+    fs::create_dir(&runtime)?;
+    fs::create_dir(directory.path().join("home"))?;
+    let encryption = |action: &str| -> Result<(), Box<dyn std::error::Error>> {
+        let mut child = sandboxed_command(directory.path())
+            .env("XDG_RUNTIME_DIR", &runtime)
+            .args(["encryption", action])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()?;
+        // `lock` reads nothing and may have closed its input already.
+        let _ignored = child
+            .stdin
+            .take()
+            .ok_or("missing stdin")?
+            .write_all(b"correct horse\n");
+        assert!(child.wait()?.success(), "{action}");
+        Ok(())
+    };
+    encryption("on")?;
+    encryption("lock")?;
+
+    let mut child = sandboxed_command(directory.path())
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .args(["mcp", "serve"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().ok_or("missing MCP stdin")?;
+    let mut replies = BufReader::new(child.stdout.take().ok_or("missing MCP stdout")?).lines();
+    let search = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": "cutokyo_session_search", "arguments": {"text": "FLAMINGO"}}});
+    for request in [
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"}}}),
+        &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        &search,
+    ] {
+        writeln!(stdin, "{request}")?;
+    }
+    replies.next().ok_or("no initialize reply")??;
+    let locked = replies.next().ok_or("no reply while locked")??;
+    assert!(locked.contains("history is locked"), "{locked}");
+
+    encryption("unlock")?;
+    writeln!(stdin, "{search}")?;
+    let found: Value = serde_json::from_str(&replies.next().ok_or("no reply")??)?;
+    drop(stdin);
+    child.wait()?;
+    assert_eq!(found["result"]["structuredContent"]["total"], 0, "{found}");
+    Ok(())
+}

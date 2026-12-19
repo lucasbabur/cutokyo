@@ -104,6 +104,10 @@ jobs:
         # Ubuntu 24.04 runners restrict unprivileged user namespaces through
         # AppArmor, so bwrap cannot configure loopback for the offline npm smoke.
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Configure OpenSSL with the full Perl, not the one in Git for Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe" >> "$GITHUB_ENV"
       - name: Allow long paths in Git clones made by the tests
         if: runner.os == 'Windows'
         # Release tests clone the repository under %TEMP%; tracked evidence paths

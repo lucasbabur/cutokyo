@@ -41,6 +41,7 @@ REQUIRED_PATHS = (
     "ui/package.json",
     "schemas/plugin-protocol.v1.json",
     "schemas/spool-line.v1.json",
+    "schemas/spool-line.v2.json",
     "schemas/domain/records.v1.json",
     "schemas/settings/settings-patch.v1.json",
     "fixtures/registry.json",
@@ -114,6 +115,10 @@ SCHEMA_CONTRACTS = {
         "observed_at",
         "kind",
         "payload",
+    },
+    "schemas/spool-line.v2.json": {
+        "format_version",
+        "sealed",
     },
     "schemas/plugin-protocol.v1.json": {
         "protocol_major",
@@ -373,7 +378,7 @@ def gate_contracts(root: Path) -> GateResult:
                                 json.loads(text)
                             except json.JSONDecodeError as exc:
                                 errors.append(f"invalid good JSON fixture {fixture}: {exc}")
-                            if schema == "schemas/spool-line.v1.json" and (not text.endswith("\n") or text.count("\n") != 1):
+                            if schema.startswith("schemas/spool-line.") and (not text.endswith("\n") or text.count("\n") != 1):
                                 errors.append(f"spool fixture must contain exactly one JSON line: {fixture}")
 
     missing_registry_schemas = sorted(set(SCHEMA_CONTRACTS) - registered_schemas)
@@ -536,7 +541,7 @@ path = "architecture.rs"
     fixture_contracts = []
     for index, relative in enumerate(SCHEMA_CONTRACTS):
         stem = Path(relative).stem
-        good = f"fixtures/contracts/{stem}/good.jsonl" if relative == "schemas/spool-line.v1.json" else f"fixtures/contracts/{stem}/good.json"
+        good = f"fixtures/contracts/{stem}/good.jsonl" if relative.startswith("schemas/spool-line.") else f"fixtures/contracts/{stem}/good.json"
         bad = f"fixtures/contracts/{stem}/bad.json"
         _write(root / good, "{}\n")
         _write(root / bad, "{}\n")

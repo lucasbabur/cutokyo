@@ -123,7 +123,7 @@ fn initial_version_surfaces_are_independent() {
     assert_eq!(snapshot.spool_format_version, CURRENT_SPOOL_FORMAT);
     assert_eq!(DATABASE_SCHEMA_VERSION, 10);
     assert_eq!(DERIVE_VERSION, 6);
-    assert_eq!(CURRENT_SPOOL_FORMAT, 1);
+    assert_eq!(CURRENT_SPOOL_FORMAT, 2);
     assert_eq!(OLDEST_SPOOL_FORMAT, 1);
 }
 

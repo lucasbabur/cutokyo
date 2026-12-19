@@ -132,6 +132,7 @@ fn every_schema_has_registered_good_and_bad_golden_fixtures()
         "schemas/plugin-protocol.v1.json",
         "schemas/settings/settings-patch.v1.json",
         "schemas/spool-line.v1.json",
+        "schemas/spool-line.v2.json",
     ]);
     assert_eq!(
         registered_schemas, expected,

@@ -25,7 +25,7 @@ export function createBackupFixtureManagement(
   let sequence = 0;
   let busy = false;
   const scope =
-    "Local session history, raw evidence, search projections, and summaries. Settings, harness configuration, and pending spool entries are excluded. Backups are private local files, not application-encrypted.";
+    "Local session history, raw evidence, search projections, and summaries. Settings, harness configuration, and pending spool entries are excluded. Backups are private local files, encrypted when your history is.";
   const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 18));
 
   return {

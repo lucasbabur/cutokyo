@@ -1186,6 +1186,9 @@ fn mcp_error(error: ContractError) -> McpError {
         DomainErrorCode::InvalidInput | DomainErrorCode::NotFound => {
             McpError::invalid_params(error.message, data)
         }
+        DomainErrorCode::CapabilityUnavailable if error.message == crate::vault::LOCKED_MESSAGE => {
+            McpError::internal_error(error.message, data)
+        }
         _ => McpError::internal_error("Cutokyo read operation failed", data),
     }
 }

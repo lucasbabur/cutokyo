@@ -290,10 +290,11 @@ npx skills add lucasbabur/cutokyo --skill cutokyo
   added only when you pass `--include-crash`.
 
 > [!WARNING]
-> **Your history is stored unencrypted.** `0.x` does not encrypt the SQLite
-> database itself, so session content may sit in plaintext on disk. Turn on
-> full-disk encryption, and read [privacy and diagnostic bundles](docs/privacy.md)
-> before enabling capture or sharing a bundle.
+> **Your history is stored unencrypted unless you turn encryption on**, in
+> **Data controls** or with `cutokyo encryption on`. A passkey then opens it for
+> 24 hours at a time. Your agents' own files, such as `~/.claude`, are not
+> covered, so keep full-disk encryption on. See [encryption](docs/encryption.md)
+> and [privacy](docs/privacy.md).
 
 ## How it's built
 

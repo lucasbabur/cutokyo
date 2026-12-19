@@ -18,9 +18,12 @@ pub mod plugin;
 pub mod proxy;
 pub mod redaction;
 pub mod store;
+pub mod vault;
 
 #[cfg(test)]
 mod analysis_tests;
+#[cfg(test)]
+mod encryption_tests;
 #[cfg(test)]
 mod mcp_tests;
 #[cfg(test)]

@@ -7,6 +7,7 @@ import { CommandProvider } from "./commands/context.js";
 import { createTauriCommandClient } from "./commands/tauri.js";
 import { AnnouncementProvider } from "./components/Announcer.js";
 import { BootScreen } from "./components/BootScreen.js";
+import { UnlockScreen, VaultGate } from "./components/VaultGate.js";
 import { trackInputModality } from "./inputModality.js";
 import type { CommandClient } from "./contracts.js";
 import "./styles.css";
@@ -50,14 +51,30 @@ const bootScreen = setTimeout(() => root.render(<BootScreen />), 300);
 
 void resolveCommandClient()
   .then(async (client) => {
-    await client.waitForHistory();
+    const historyOpened = client.waitForHistory();
+    if ((await client.getEncryptionStatus()).state === "locked") {
+      clearTimeout(bootScreen);
+      await new Promise<void>((resolve) => {
+        // A terminal may unlock history too; it then opens without this screen.
+        void historyOpened.catch(() => undefined).then(resolve);
+        root.render(
+          <CommandProvider client={client}>
+            <UnlockScreen onUnlocked={resolve} />
+          </CommandProvider>,
+        );
+      });
+      root.render(<BootScreen />);
+    }
+    await historyOpened;
     clearTimeout(bootScreen);
     await loadAppearance(client);
     root.render(
       <StrictMode>
         <CommandProvider client={client}>
           <AnnouncementProvider>
-            <App />
+            <VaultGate>
+              <App />
+            </VaultGate>
           </AnnouncementProvider>
         </CommandProvider>
       </StrictMode>,

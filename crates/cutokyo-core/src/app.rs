@@ -8,12 +8,14 @@ use std::{
     time::SystemTime,
 };
 
+use age::secrecy::{ExposeSecret as _, SecretString};
 use cutokyo_domain::{
     CaptureChannel, ContractError, ErrorCode, Harness, InstallationSnapshot, ObservationSink as _,
     OpenedIn, PriceSnapshot, QuotaWindow, QuotaWindowId, RawObservation, Result, SessionId,
     Settings, SettingsPatch, SpoolReceipt, Summary, Timestamp,
 };
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use crate::{
     adapters::{CaptureDecision, CaptureResolver},
@@ -22,6 +24,7 @@ use crate::{
     proxy::{ProxyState, ProxyStateStore},
     redaction::{RedactionError, RedactionErrorCode, Redactor},
     store::{ReadStore, StoreContract, WriterStore, health_persistence_marker_present},
+    vault::Vault,
 };
 
 pub use crate::{
@@ -45,6 +48,7 @@ pub use crate::{
         SqlQueryResult, ToolCallFilter, ToolCallOutcome, ToolCallSample, ToolCallSamplePage,
         ToolCallSampleQuery, ToolCallStat, UsageTotals, unused_names,
     },
+    vault::{PASSKEY_MIN_CHARS, VaultStatus},
 };
 
 #[path = "capture_setup.rs"]
@@ -668,6 +672,52 @@ impl Application {
         doctor_report(self, paths, overrides)
     }
 
+    /// Reports whether history is encrypted and readable now.
+    ///
+    /// # Errors
+    ///
+    /// Reports a damaged vault instead of calling encryption off.
+    pub fn encryption_status(&self, vault_dir: &Path) -> Result<VaultStatus> {
+        Vault::new(vault_dir).status(unix_seconds())
+    }
+
+    /// Opens encrypted history for 24 hours. `vault_dir` is the data directory, or
+    /// a backup directory made by another installation.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a wrong passkey and a directory without encrypted history.
+    pub fn unlock_encryption(&self, vault_dir: &Path, passkey: String) -> Result<VaultStatus> {
+        Vault::new(vault_dir).unlock(&SecretString::from(passkey), unix_seconds())
+    }
+
+    /// Locks history now.
+    ///
+    /// # Errors
+    ///
+    /// Reports a key that could not be removed, since history then stays readable.
+    pub fn lock_encryption(&self, vault_dir: &Path) -> Result<()> {
+        Vault::new(vault_dir).lock()
+    }
+
+    /// Sets a new passkey with the recovery key, and unlocks.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a wrong recovery key or a short passkey; the old passkey then stays.
+    pub fn recover_encryption(
+        &self,
+        vault_dir: &Path,
+        recovery_key: String,
+        new_passkey: String,
+    ) -> Result<VaultStatus> {
+        Vault::new(vault_dir).recover(
+            &SecretString::from(recovery_key),
+            &SecretString::from(new_passkey),
+            unix_seconds(),
+        )
+    }
+
     /// Opens the hook-only atomic spool surface without touching SQLite.
     ///
     /// # Errors
@@ -718,6 +768,21 @@ impl Application {
             store: ReadStore::open(database_path)?,
         })
     }
+}
+
+fn unix_seconds() -> i64 {
+    OffsetDateTime::now_utc().unix_timestamp()
+}
+
+/// What the user must know after turning encryption on.
+#[derive(Debug, Serialize)]
+pub struct EncryptionReceipt {
+    /// Replaces a forgotten passkey. Shown once and stored nowhere.
+    pub recovery_key: String,
+    /// Plain backups outside the default location, which were left alone.
+    pub plain_backups_elsewhere: u64,
+    /// Why some default backups are still plain, if any are.
+    pub backup_problem: Option<String>,
 }
 
 /// Outcome of one finite spool drain pass.
@@ -1108,11 +1173,14 @@ impl LocalCore {
             if index > 0 && index % batch == 0 {
                 between();
             }
-            let rejected = match self
-                .spool
-                .read_entry(entry)
-                .and_then(capture_setup::project_native_spool)
+            let read = self.spool.read_entry(entry);
+            // The vault locked during the pass. The entry is fine and waits for it.
+            if let Err(error) = &read
+                && error.code == ErrorCode::CapabilityUnavailable
             {
+                return Err(error.clone());
+            }
+            let rejected = match read.and_then(capture_setup::project_native_spool) {
                 Ok(observation) => match self
                     .store
                     .ingest_observation(&entry.entry_key, &observation)
@@ -1411,6 +1479,58 @@ impl LocalCore {
         self.store.checkpoint(mode)
     }
 
+    /// Encrypts history, waiting records, and backups, and unlocks them for 24 hours.
+    ///
+    /// # Errors
+    ///
+    /// Leaves everything plain and encryption off when history cannot be converted.
+    pub fn turn_on_encryption(&self, passkey: String) -> Result<EncryptionReceipt> {
+        let vault = self.vault()?;
+        let recovery_key = vault.create(&SecretString::from(passkey), unix_seconds())?;
+        if let Err(error) = self
+            .spool
+            .seal_all(&vault)
+            .and_then(|()| self.store.encrypt())
+        {
+            self.store.decrypt()?;
+            self.spool.open_all_and_remove(&vault)?;
+            return Err(error);
+        }
+        // History is encrypted from here on, so the recovery key must reach the user.
+        let (plain_backups_elsewhere, backup_problem) = match self.store.convert_backups(true) {
+            Ok(elsewhere) => (elsewhere, None),
+            Err(error) => (0, Some(error.to_string())),
+        };
+        Ok(EncryptionReceipt {
+            recovery_key: recovery_key.expose_secret().to_owned(),
+            plain_backups_elsewhere,
+            backup_problem,
+        })
+    }
+
+    /// Returns history, waiting records, and default backups to plain files.
+    ///
+    /// # Errors
+    ///
+    /// Refuses while locked. Keeps the vault unless everything was decrypted.
+    pub fn turn_off_encryption(&self) -> Result<()> {
+        let vault = self.vault()?;
+        if vault.status(unix_seconds())? == VaultStatus::Off {
+            return Err(ContractError::new(ErrorCode::NotFound, "encryption is off"));
+        }
+        self.store.convert_backups(false)?;
+        self.store.decrypt()?;
+        self.spool.open_all_and_remove(&vault)
+    }
+
+    fn vault(&self) -> Result<Vault> {
+        self.store
+            .database_path()
+            .parent()
+            .map(Vault::new)
+            .ok_or_else(|| ContractError::new(ErrorCode::InvalidInput, "history has no directory"))
+    }
+
     /// Creates a private, timestamped database-only backup at the default or a new location.
     ///
     /// # Errors
@@ -1693,6 +1813,27 @@ fn check_health_persistence_marker(paths: &RuntimePaths, findings: &mut DoctorFi
 }
 
 fn check_database(app: &Application, paths: &RuntimePaths, findings: &mut DoctorFindings) {
+    match app.encryption_status(&paths.data_dir) {
+        Ok(VaultStatus::Off) => {}
+        Ok(VaultStatus::Unlocked { .. }) => findings.checks.push(doctor_pass(
+            "encryption",
+            "history is encrypted and unlocked",
+        )),
+        Ok(VaultStatus::Locked) => {
+            findings.unavailable = true;
+            findings.checks.push(doctor_warn(
+                "encryption",
+                "history is encrypted and locked; recording continues",
+                "run `cutokyo encryption unlock` or unlock it in the app",
+            ));
+            return;
+        }
+        Err(error) => findings.checks.push(doctor_fail(
+            "encryption",
+            &error.message,
+            "copy cutokyo-vault.json back from a backup directory",
+        )),
+    }
     if !paths.database_file.is_file() {
         findings.unavailable = true;
         for (id, message) in [

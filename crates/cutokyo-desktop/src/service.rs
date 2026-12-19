@@ -778,7 +778,7 @@ impl DesktopService {
         Ok(json!({
             "meta": route_meta(if notices.is_empty() { "complete" } else { "degraded" }, &notices)?,
             "complete": state.persisted.onboarding_complete,
-            "storageDisclosure": "Cutokyo stores local session evidence in an owner-only SQLite database. v0.x does not add application-level database encryption; use full-disk encryption for at-rest protection.",
+            "storageDisclosure": "History is stored in a SQLite database that only your user account can open. You can encrypt it in Data controls.",
             "telemetryDisclosure": "Cutokyo sends no product telemetry. Proxy capture is a separate, explicit consent boundary and remains off during setup.",
             "harnesses": harnesses,
         }))
@@ -1214,6 +1214,36 @@ impl DesktopService {
             }
         }
         cutokyo_core::app::InventoryRoots::discover(projects)
+    }
+
+    pub(crate) fn turn_on_encryption(&self, passkey: String) -> Result<Value, String> {
+        // Hooks and the search server run this copy; an older one knows no vault.
+        let _current = stable_cli(&self.root);
+        let receipt = self.exclusive(|core| core.turn_on_encryption(passkey))?;
+        Ok(json!({
+            "recoveryKey": receipt.recovery_key,
+            "plainBackupsElsewhere": receipt.plain_backups_elsewhere,
+            "backupProblem": receipt.backup_problem,
+        }))
+    }
+
+    pub(crate) fn turn_off_encryption(&self) -> Result<(), String> {
+        self.exclusive(LocalCore::turn_off_encryption)
+    }
+
+    /// Runs one change while no page of this window reads history.
+    fn exclusive<T>(
+        &self,
+        change: impl FnOnce(&LocalCore) -> cutokyo_domain::Result<T>,
+    ) -> Result<T, String> {
+        let core = self.core.try_lock().map_err(|_| {
+            "Another history operation is running. Wait for it to finish.".to_owned()
+        })?;
+        match &*core {
+            DesktopCore::Owner(core) => change(core).map_err(contract_error),
+            DesktopCore::ReadOnly(_) => Err(READ_ONLY_WINDOW.to_owned()),
+            DesktopCore::Unavailable(message) => Err(message.clone()),
+        }
     }
 
     pub(crate) fn create_backup(&self, destination: Option<&str>) -> Result<Value, String> {

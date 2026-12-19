@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.cutokyo.dev/spool-line/v2",
+  "title": "Cutokyo encrypted spool line v2",
+  "description": "A complete v1 line encrypted with age to the vault's public key. Written only while encryption is on; one JSON value and one newline per file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format_version",
+    "sealed"
+  ],
+  "properties": {
+    "format_version": {
+      "const": 2
+    },
+    "sealed": {
+      "description": "ASCII-armored age file.",
+      "type": "string",
+      "pattern": "^-----BEGIN AGE ENCRYPTED FILE-----\n[A-Za-z0-9+/=\n]+\n-----END AGE ENCRYPTED FILE-----\n$"
+    }
+  }
+}

@@ -69,7 +69,7 @@ Cutokyo uses SQLite's online backup API, not a file copy of the live WAL databas
 
 Cutokyo stages a complete database and manifest in a private sibling directory. Atomic no-replace publication refuses even a destination created while the backup is running. Failed publication cleans only private staging and preserves the unrelated destination. If a directory sync or optional-location registration fails after publication, the error reports the complete backup's retained path instead of deleting it.
 
-On Unix, backup directories use owner-only `0700` permissions and database and manifest files use `0600`. Backups are not application-encrypted. Use full-disk encryption and control the lifetime of copies on other disks. Deleting history does not rewrite old backups, filesystem snapshots, WAL remnants, or SSD blocks, and Cutokyo does not promise physical secure erasure.
+On Unix, backup directories use owner-only `0700` permissions and database and manifest files use `0600`. Backups are encrypted only while [encryption](encryption.md) is on. Use full-disk encryption and control the lifetime of copies on other disks. Deleting history does not rewrite old backups, filesystem snapshots, WAL remnants, or SSD blocks, and Cutokyo does not promise physical secure erasure.
 
 ## Recovery and verification tests
 
