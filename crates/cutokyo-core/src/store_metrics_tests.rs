@@ -458,6 +458,7 @@ fn window_metrics_match_the_synthetic_world() -> TestResult {
                 cache_input_tokens: Some(1000),
                 cache_read_tokens: Some(900),
                 median_autonomy_seconds: Some(210),
+                turn_time: None,
             },
             HarnessMetrics {
                 harness: Harness::Codex,
@@ -481,6 +482,7 @@ fn window_metrics_match_the_synthetic_world() -> TestResult {
                 cache_input_tokens: None,
                 cache_read_tokens: None,
                 median_autonomy_seconds: Some(90),
+                turn_time: None,
             },
         ]
     );
@@ -498,12 +500,16 @@ fn window_metrics_match_the_synthetic_world() -> TestResult {
             McpServerMetrics {
                 server: "ephra-tools".to_owned(),
                 calls: 2,
-                failed: 1
+                failed: 1,
+                last_succeeded_at: Some("2026-10-10T10:04:30Z".to_owned()),
+                failures_since: 0,
             },
             McpServerMetrics {
                 server: "agent-screen".to_owned(),
                 calls: 1,
-                failed: 0
+                failed: 0,
+                last_succeeded_at: Some("2026-10-11T11:00:40Z".to_owned()),
+                failures_since: 0,
             },
         ]
     );
@@ -551,6 +557,47 @@ fn window_failure_kinds_and_heaviest_sessions_match_the_synthetic_world() -> Tes
             finished_tool_calls: 8,
         }]
     );
+    Ok(())
+}
+
+#[test]
+fn a_server_failing_since_its_last_success_says_so() -> TestResult {
+    let (_root, store) = world()?;
+    for (id, at) in [("z1", "10:05"), ("z2", "10:06")] {
+        tool(
+            &store,
+            id,
+            Harness::ClaudeCode,
+            "session:a",
+            "mcp__ephra-tools__query",
+            "failed",
+            &json!({}),
+            &format!("2026-10-10T{at}:00Z"),
+        )?;
+    }
+    tool(
+        &store,
+        "z3",
+        Harness::ClaudeCode,
+        "session:a",
+        "mcp__gone__query",
+        "failed",
+        &json!({}),
+        "2026-10-10T10:07:00Z",
+    )?;
+    let metrics = store.reader().setup_metrics(&october()?)?;
+    let status = |name: &str| {
+        metrics
+            .mcp_servers
+            .iter()
+            .find(|row| row.server == name)
+            .map(|row| (row.last_succeeded_at.as_deref(), row.failures_since))
+    };
+    assert_eq!(
+        status("ephra-tools"),
+        Some((Some("2026-10-10T10:04:30Z"), 2))
+    );
+    assert_eq!(status("gone"), Some((None, 1)));
     Ok(())
 }
 
@@ -836,6 +883,7 @@ fn forked_copies_refusals_and_output_errors_are_counted_apart() -> TestResult {
             cache_input_tokens: Some(100),
             cache_read_tokens: Some(50),
             median_autonomy_seconds: Some(20),
+            turn_time: None,
         }]
     );
     // The refusal is not a failure kind; the forked copy is counted once.

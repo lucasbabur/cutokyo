@@ -110,7 +110,7 @@ pub struct InlineProgramPage {
 
 /// Reads the shell command from a stored input, or the readable start of a preview.
 /// Returns the command and whether it is incomplete.
-fn stored_command(input: &str) -> Option<(String, bool)> {
+pub(super) fn stored_command(input: &str) -> Option<(String, bool)> {
     let value = serde_json::from_str::<serde_json::Value>(input).ok()?;
     let command = |value: &serde_json::Value| match value.get("command")? {
         serde_json::Value::String(command) => Some(command.clone()),
@@ -201,6 +201,37 @@ fn heredoc_interpreter(before: &str) -> Option<&'static str> {
         .flatten()
 }
 
+/// Splits a line that opens a heredoc into the text before `<<` and the end marker.
+fn heredoc_start(line: &str) -> Option<(&str, &str)> {
+    let at = line
+        .find("<<")
+        .filter(|at| !line[at + 2..].starts_with('<'))?;
+    let marker = line[at + 2..]
+        .trim_start_matches('-')
+        .trim_start()
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | ')'))
+        .next()
+        .unwrap_or("")
+        .trim_matches(['\'', '"']);
+    (!marker.is_empty()).then_some((&line[..at], marker))
+}
+
+/// The command without its heredoc bodies and end markers.
+pub(super) fn without_heredocs(command: &str) -> String {
+    let mut output = Vec::new();
+    let mut lines = command.lines();
+    while let Some(line) = lines.next() {
+        output.push(line);
+        // A digit after `<<` is a shift, as in `$((1 << 3))`.
+        if let Some((_, marker)) = heredoc_start(line)
+            && !marker.starts_with(|c: char| c.is_ascii_digit())
+        {
+            lines.by_ref().find(|line| line.trim() == marker);
+        }
+    }
+    output.join("\n")
+}
+
 /// Pulls every inline program out of one shell command, with its interpreter.
 #[must_use]
 pub fn inline_programs(command: &str) -> Vec<(&'static str, String)> {
@@ -210,25 +241,12 @@ pub fn inline_programs(command: &str) -> Vec<(&'static str, String)> {
     while index < lines.len() {
         let line = lines[index];
         index += 1;
-        let Some(at) = line
-            .find("<<")
-            .filter(|at| !line[at + 2..].starts_with('<'))
-        else {
+        let Some((before, marker)) = heredoc_start(line) else {
             continue;
         };
-        let Some(name) = heredoc_interpreter(&line[..at]) else {
+        let Some(name) = heredoc_interpreter(before) else {
             continue;
         };
-        let marker = line[at + 2..]
-            .trim_start_matches('-')
-            .trim_start()
-            .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | ')'))
-            .next()
-            .unwrap_or("")
-            .trim_matches(['\'', '"']);
-        if marker.is_empty() {
-            continue;
-        }
         let mut body = Vec::new();
         while index < lines.len() && lines[index].trim() != marker {
             body.push(lines[index]);

@@ -444,6 +444,7 @@ export function createBrowserFixtureClient(
       const empty: SetupMetrics = {
         harnesses: [],
         repeatFailures: [],
+        slowPrograms: [],
         failureKinds: [],
         heaviestSessions: [],
         mcpServers: [],

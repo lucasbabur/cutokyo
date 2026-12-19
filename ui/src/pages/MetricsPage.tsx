@@ -7,6 +7,7 @@ import type {
   SetupMetrics,
   SetupMetricsResponse,
   ToolCallFilters,
+  TurnTime,
 } from "../contracts.js";
 import { HARNESS_NAMES, HarnessLabel } from "../components/HarnessMark.js";
 import {
@@ -14,6 +15,7 @@ import {
   ErrorState,
   LoadingState,
   PageHeader,
+  formatDateTime,
 } from "../components/Primitives.js";
 import { RouteNotice } from "../components/Notices.js";
 import {
@@ -259,6 +261,11 @@ function MetricsContent({
           rows={current.harnesses}
           previous={previous?.harnesses ?? null}
         />
+        <TurnTimePanel
+          rows={current.harnesses}
+          previous={previous?.harnesses ?? null}
+        />
+        <SlowPrograms metrics={current} />
         <ToolCallsPanel filters={filters} />
         <RepeatFailures metrics={current} />
         <McpServers metrics={current} />
@@ -360,6 +367,139 @@ function HarnessTable({
   );
 }
 
+const TURN_PARTS: readonly {
+  readonly label: string;
+  readonly seconds: (time: TurnTime) => number;
+}[] = [
+  {
+    label: "Model",
+    seconds: (time) => time.turnSeconds - time.waitingSeconds,
+  },
+  { label: "Commands", seconds: (time) => time.commandSeconds },
+  { label: "Polling", seconds: (time) => time.pollingSeconds },
+  { label: "Subagents", seconds: (time) => time.agentSeconds },
+  { label: "You", seconds: (time) => time.personSeconds },
+  { label: "Other tools", seconds: (time) => time.otherToolSeconds },
+];
+
+function TurnTimePanel({
+  rows,
+  previous,
+}: {
+  readonly rows: readonly HarnessMetrics[];
+  readonly previous: readonly HarnessMetrics[] | null;
+}) {
+  const part = (
+    source: readonly HarnessMetrics[],
+    seconds: (time: TurnTime) => number,
+  ) =>
+    sumRatio(
+      source,
+      (row) => (row.turnTime === null ? null : seconds(row.turnTime)),
+      (row) => row.turnTime?.turnSeconds ?? null,
+    );
+  const total = part(rows, (time) => time.turnSeconds);
+  return (
+    <section className="panel" aria-labelledby="turn-time-heading">
+      <div className="panel__header">
+        <h2 id="turn-time-heading">
+          Turn time
+          {total === null ? null : ` · ${durationText(total.total)}`}
+        </h2>
+      </div>
+      {total === null ? (
+        <EmptyState
+          compact
+          title="No turn times"
+          description="No finished turn was recorded in this window."
+        />
+      ) : (
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Spent on</th>
+              <th scope="col" className="numeric">
+                Time
+              </th>
+              <th scope="col" className="numeric">
+                Share
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {TURN_PARTS.map(({ label, seconds }) => {
+              const now = part(rows, seconds);
+              const before = previous === null ? null : part(previous, seconds);
+              return (
+                <tr key={label}>
+                  <th scope="row">{label}</th>
+                  <td className="numeric">{durationText(now?.part ?? null)}</td>
+                  <td className="numeric">
+                    {rateText(now)}
+                    {before === null ? null : (
+                      <span className="metrics-previous">
+                        {rateText(before)}
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+function SlowPrograms({ metrics }: { readonly metrics: SetupMetrics }) {
+  return (
+    <section className="panel" aria-labelledby="slow-programs-heading">
+      <div className="panel__header">
+        <h2 id="slow-programs-heading">Slowest programs</h2>
+      </div>
+      {metrics.slowPrograms.length === 0 ? (
+        <EmptyState
+          compact
+          title="No slow programs"
+          description="No shell command took a second or more."
+        />
+      ) : (
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Program</th>
+              <th scope="col" className="numeric">
+                Calls
+              </th>
+              <th scope="col" className="numeric">
+                Total
+              </th>
+              <th scope="col" className="numeric">
+                Longest
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {metrics.slowPrograms.map((row) => (
+              <tr key={row.program}>
+                <th scope="row">
+                  <a href={routeHref("/metrics", row.toolName)}>
+                    {row.program}
+                  </a>
+                </th>
+                <td className="numeric">{formatInteger(row.calls)}</td>
+                <td className="numeric">{durationText(row.seconds)}</td>
+                <td className="numeric">{durationText(row.longestSeconds)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 function RepeatFailures({ metrics }: { readonly metrics: SetupMetrics }) {
   return (
     <section className="panel" aria-labelledby="repeat-failures-heading">
@@ -423,6 +563,9 @@ function McpServers({ metrics }: { readonly metrics: SetupMetrics }) {
               <th scope="col" className="numeric">
                 Error rate
               </th>
+              <th scope="col" className="numeric">
+                Last worked
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -431,6 +574,16 @@ function McpServers({ metrics }: { readonly metrics: SetupMetrics }) {
                 <th scope="row">{row.server}</th>
                 <td className="numeric">{formatInteger(row.calls)}</td>
                 <td className="numeric">{percent(row.failed, row.calls)}</td>
+                <td className="numeric">
+                  {row.lastSucceededAt === null
+                    ? "Never"
+                    : formatDateTime(row.lastSucceededAt)}
+                  {row.failuresSince === 0 ? null : (
+                    <span className="metrics-failing">
+                      {formatInteger(row.failuresSince)} failed since
+                    </span>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>

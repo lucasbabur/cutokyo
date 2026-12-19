@@ -48,6 +48,24 @@ describe("metrics", () => {
     expect(autonomy.getByText("3m 14s")).toBeTruthy();
   });
 
+  it("splits turn time by what agents waited for and ranks slow programs", async () => {
+    show(createBrowserFixtureClient(null));
+    const turns = await screen.findByRole("region", {
+      name: "Turn time · 67h 30m",
+    });
+    // Codex has no turn times here, so only Claude counts: 58,320s of 243,000s.
+    const commands = within(turns).getByRole("row", { name: /^Commands/ });
+    expect(within(commands).getByText("16h 12m")).toBeTruthy();
+    expect(within(commands).getByText("24.0%")).toBeTruthy();
+    expect(within(commands).getByText("20.0%")).toBeTruthy();
+    const model = within(turns).getByRole("row", { name: /^Model/ });
+    expect(within(model).getByText("28.0%")).toBeTruthy();
+    const programs = screen.getByRole("region", { name: "Slowest programs" });
+    const cargo = within(programs).getByRole("row", { name: /cargo/ });
+    expect(within(cargo).getByText("6h")).toBeTruthy();
+    expect(within(cargo).getByText("8m 18s")).toBeTruthy();
+  });
+
   it("links repeat failures to their tool samples and lists unused items", async () => {
     show(createBrowserFixtureClient(null));
     const failures = await screen.findByRole("region", {
@@ -61,6 +79,7 @@ describe("metrics", () => {
     const servers = screen.getByRole("region", { name: "MCP servers" });
     const ephra = within(servers).getByRole("row", { name: /ephra-tools/ });
     expect(within(ephra).getByText("14.1%")).toBeTruthy();
+    expect(within(ephra).getByText("3 failed since")).toBeTruthy();
     expect(
       screen.getByRole("region", { name: /^Unused skills · \d+$/ }),
     ).toBeTruthy();
@@ -77,6 +96,7 @@ describe("metrics", () => {
       await card("Interrupts per 100 messages").findByText("—"),
     ).toBeTruthy();
     expect(card("Compactions per session").getByText("—")).toBeTruthy();
+    expect(screen.getByText("No turn times")).toBeTruthy();
     await userEvent.selectOptions(
       screen.getByRole("combobox", { name: "Date" }),
       "all",
