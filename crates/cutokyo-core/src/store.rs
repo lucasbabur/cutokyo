@@ -2043,13 +2043,23 @@ impl WriterStore {
         }
         let _guard = self.write_guard()?;
         let mut connection = open_write_connection(&self.path)?;
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(|error| sqlite_error("begin session deletion", &error))?;
         let ids = session_ids
             .iter()
             .map(|session_id| session_id.as_str().to_owned())
             .collect::<Vec<_>>();
+        // The writer guard keeps this answer true until the transaction commits.
+        let separable = sessions_are_separable(&connection, &ids)?;
+        if separable {
+            // No child table indexes its observation column, so the cascade would scan all
+            // of them once per deleted observation. `delete_separable_sessions_tx` names
+            // every dependent row instead. SQLite ignores this pragma inside a transaction.
+            connection
+                .pragma_update(None, "foreign_keys", false)
+                .map_err(|error| sqlite_error("suspend deletion cascades", &error))?;
+        }
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(|error| sqlite_error("begin session deletion", &error))?;
         let receipt = deletion_counts_tx(&transaction, Some(&ids))?;
         if receipt.sessions != u64::try_from(session_ids.len()).unwrap_or(u64::MAX) {
             return Err(ContractError::new(
@@ -2070,34 +2080,11 @@ impl WriterStore {
                 params_from_iter(ids.iter()),
             )
             .map_err(|error| sqlite_error("reset deleted session import cursors", &error))?;
-        transaction
-            .execute(
-                &format!("DELETE FROM message_fts WHERE session_id IN ({placeholders})"),
-                params_from_iter(ids.iter()),
-            )
-            .map_err(|error| sqlite_error("delete session FTS rows", &error))?;
-        transaction
-            .execute(
-                &format!("DELETE FROM summaries WHERE summary_id IN (SELECT summary_id FROM summary_sessions WHERE session_id IN ({placeholders}))"),
-                params_from_iter(ids.iter()),
-            )
-            .map_err(|error| sqlite_error("delete session summaries", &error))?;
-        transaction
-            .execute(
-                &format!("DELETE FROM sessions WHERE session_id IN ({placeholders})"),
-                params_from_iter(ids.iter()),
-            )
-            .map_err(|error| sqlite_error("delete session projections", &error))?;
-        transaction
-            .execute(
-                &format!(
-                    "DELETE FROM raw_observations WHERE projected_session_id IN ({placeholders})"
-                ),
-                params_from_iter(ids.iter()),
-            )
-            .map_err(|error| sqlite_error("delete session raw observations", &error))?;
-        let surviving_summary_links = load_summary_links(&transaction)?;
-        rebuild_projections_tx(&transaction, &surviving_summary_links)?;
+        if separable {
+            delete_separable_sessions_tx(&transaction, &ids)?;
+        } else {
+            delete_sessions_and_rebuild_tx(&transaction, &ids)?;
+        }
         transaction
             .commit()
             .map_err(|error| sqlite_error("commit session deletion", &error))?;
@@ -4640,7 +4627,7 @@ fn rebuild_projections_tx(
             .map_err(|error| sqlite_error("clear derived table for rebuild", &error))?;
     }
     purge_superseded_history_import(transaction)?;
-    for_each_raw_observation(transaction, |observation| {
+    for_each_raw_observation(transaction, "", &[], |observation| {
         let session_id = projected_session_id(observation)?;
         derive_observation_tx(transaction, observation, &session_id)
     })?;
@@ -4679,6 +4666,191 @@ fn rebuild_projections_tx(
     Ok(())
 }
 
+/// Deletes sessions that share derived rows with others, then replays what is left.
+fn delete_sessions_and_rebuild_tx(transaction: &Transaction<'_>, ids: &[String]) -> Result<()> {
+    let placeholders = sql_placeholders(ids.len());
+    transaction
+        .execute(
+            &format!("DELETE FROM message_fts WHERE session_id IN ({placeholders})"),
+            params_from_iter(ids.iter()),
+        )
+        .map_err(|error| sqlite_error("delete session FTS rows", &error))?;
+    transaction
+        .execute(
+            &format!("DELETE FROM summaries WHERE summary_id IN (SELECT summary_id FROM summary_sessions WHERE session_id IN ({placeholders}))"),
+            params_from_iter(ids.iter()),
+        )
+        .map_err(|error| sqlite_error("delete session summaries", &error))?;
+    transaction
+        .execute(
+            &format!("DELETE FROM sessions WHERE session_id IN ({placeholders})"),
+            params_from_iter(ids.iter()),
+        )
+        .map_err(|error| sqlite_error("delete session projections", &error))?;
+    transaction
+        .execute(
+            &format!("DELETE FROM raw_observations WHERE projected_session_id IN ({placeholders})"),
+            params_from_iter(ids.iter()),
+        )
+        .map_err(|error| sqlite_error("delete session raw observations", &error))?;
+    let surviving_summary_links = load_summary_links(transaction)?;
+    rebuild_projections_tx(transaction, &surviving_summary_links)?;
+    Ok(())
+}
+
+/// True when no remaining session has evidence for a row the selected sessions also
+/// derive, projects aside. Only then can their rows go without replaying the history.
+fn sessions_are_separable(connection: &Connection, ids: &[String]) -> Result<bool> {
+    let placeholders = sql_placeholders(ids.len());
+    // Accounts, installations, prices and quotas belong to no session, and the winner is
+    // the only evidence stored with them.
+    let shared_kind: bool = connection
+        .query_row(
+            &format!(
+                "SELECT EXISTS (SELECT 1 FROM raw_observations, json_each(payload_json) AS field
+                 WHERE projected_session_id IN ({placeholders}) AND field.key IN
+                 ('account_id', 'installation_snapshot', 'installation_snapshot_id', 'snapshot_id',
+                  'price_snapshot', 'price_snapshot_id', 'quota_window', 'quota_window_id'))"
+            ),
+            params_from_iter(ids.iter()),
+            |row| row.get(0),
+        )
+        .map_err(|error| sqlite_error("look for shared facts", &error))?;
+    if shared_kind {
+        return Ok(false);
+    }
+    // Keys are compared without their kind: a chance match only costs a replay.
+    let keys = "SELECT json_extract(payload_json, '$.turn_id') AS key, projected_session_id AS session_id FROM raw_observations
+         UNION ALL SELECT json_extract(payload_json, '$.message_id'), projected_session_id FROM raw_observations
+         UNION ALL SELECT json_extract(payload_json, '$.tool_call_id'), projected_session_id FROM raw_observations
+         UNION ALL SELECT json_extract(payload_json, '$.agent_run_id'), projected_session_id FROM raw_observations
+         UNION ALL SELECT projection_key, projected_session_id FROM projection_sources JOIN raw_observations USING (observation_id) WHERE projection_kind='message'";
+    let shared_key: bool = connection
+        .query_row(
+            &format!(
+                "WITH selected(id) AS (VALUES {}),
+                 owned(key) AS MATERIALIZED (SELECT DISTINCT key FROM ({keys}) WHERE session_id IN (SELECT id FROM selected) AND key IS NOT NULL)
+                 SELECT EXISTS (SELECT 1 FROM ({keys}) WHERE session_id NOT IN (SELECT id FROM selected) AND key IN (SELECT key FROM owned))",
+                vec!["(?)"; ids.len()].join(",")
+            ),
+            params_from_iter(ids.iter()),
+            |row| row.get(0),
+        )
+        .map_err(|error| sqlite_error("look for rows shared between sessions", &error))?;
+    Ok(!shared_key)
+}
+
+/// Deletes sessions that pass `sessions_are_separable`. Runs with foreign keys off.
+fn delete_separable_sessions_tx(transaction: &Transaction<'_>, ids: &[String]) -> Result<()> {
+    let selected = format!("({})", sql_placeholders(ids.len()));
+    let observations = format!(
+        "(SELECT observation_id FROM raw_observations WHERE projected_session_id IN {selected})"
+    );
+    let delete = |sql: &str| {
+        transaction
+            .execute(sql, params_from_iter(ids.iter()))
+            .map_err(|error| sqlite_error("delete session rows", &error))
+    };
+    let projects = {
+        let mut statement = transaction
+            .prepare(&format!("SELECT DISTINCT projection_key FROM projection_sources WHERE projection_kind='project' AND observation_id IN {observations}"))
+            .map_err(|error| sqlite_error("prepare touched projects", &error))?;
+        statement
+            .query_map(params_from_iter(ids.iter()), |row| row.get::<_, String>(0))
+            .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+            .map_err(|error| sqlite_error("read touched projects", &error))?
+    };
+    // The per-row search triggers scan an unindexed column; clear the search rows at once.
+    transaction
+        .execute(
+            "INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('bulk_import_in_progress', '1'), ('bulk_rebuild_in_progress', '1')",
+            [],
+        )
+        .map_err(|error| sqlite_error("mark session deletion", &error))?;
+    delete(&format!(
+        "DELETE FROM summaries WHERE summary_id IN (SELECT summary_id FROM summary_sessions WHERE session_id IN {selected})"
+    ))?;
+    transaction
+        .execute(
+            "DELETE FROM summary_sessions WHERE summary_id NOT IN (SELECT summary_id FROM summaries)",
+            [],
+        )
+        .map_err(|error| sqlite_error("delete summary links", &error))?;
+    delete(&format!(
+        "DELETE FROM projection_sources WHERE observation_id IN {observations}"
+    ))?;
+    for table in [
+        "message_fts",
+        "session_search",
+        "canonical_message_search",
+        "context_breakdowns",
+        "usage_values",
+        "agent_runs",
+        "tool_calls",
+        "turns",
+        "messages",
+        "sessions",
+    ] {
+        delete(&format!(
+            "DELETE FROM {table} WHERE session_id IN {selected}"
+        ))?;
+    }
+    delete(&format!(
+        "DELETE FROM raw_observations WHERE projected_session_id IN {selected}"
+    ))?;
+    for project in &projects {
+        rederive_project_tx(transaction, project)?;
+    }
+    transaction
+        .execute(
+            "DELETE FROM schema_meta WHERE key IN ('bulk_import_in_progress', 'bulk_rebuild_in_progress')",
+            [],
+        )
+        .map_err(|error| sqlite_error("clear session deletion marker", &error))?;
+    Ok(())
+}
+
+/// Derives one project again from the evidence that still names it.
+fn rederive_project_tx(transaction: &Transaction<'_>, project_id: &str) -> Result<()> {
+    let label = || {
+        transaction
+            .query_row(
+                "SELECT name, path FROM projects WHERE project_id=?1",
+                [project_id],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| sqlite_error("read project label", &error))
+    };
+    let before = label()?;
+    transaction
+        .execute("DELETE FROM projects WHERE project_id=?1", [project_id])
+        .map_err(|error| sqlite_error("clear project", &error))?;
+    for_each_raw_observation(
+        transaction,
+        "WHERE observation_id IN (SELECT observation_id FROM projection_sources WHERE projection_kind='project' AND projection_key=?1)",
+        &[project_id],
+        |observation| derive_project_tx(transaction, observation).map(|_| ()),
+    )?;
+    let after = label()?;
+    if after.is_some() && after != before {
+        for sql in [
+            "DELETE FROM session_search WHERE session_id IN (SELECT session_id FROM sessions WHERE project_id=?1)",
+            "INSERT INTO session_search SELECT * FROM session_search_documents WHERE session_id IN (SELECT session_id FROM sessions WHERE project_id=?1)",
+        ] {
+            transaction
+                .execute(sql, [project_id])
+                .map_err(|error| sqlite_error("rebuild project search", &error))?;
+        }
+    }
+    Ok(())
+}
+
 fn load_summary_links(connection: &Connection) -> Result<Vec<(String, String)>> {
     let mut statement = connection
         .prepare(
@@ -4701,15 +4873,17 @@ fn load_summary_links(connection: &Connection) -> Result<Vec<(String, String)>> 
 /// rebuild never holds the whole (potentially gigabyte-sized) history in memory.
 fn for_each_raw_observation(
     connection: &Connection,
+    filter: &str,
+    values: &[&str],
     mut visit: impl FnMut(&RawObservation) -> Result<()>,
 ) -> Result<()> {
     let mut statement = connection
         .prepare(
-            "SELECT observation_id, harness, observed_at, kind, payload_json, channel, captured_at, native_event_id, native_resume_id, native_session_key, native_sequence, parser_version, confidence, coverage_json FROM raw_observations ORDER BY captured_at_epoch, kind LIKE '%.message_author', observation_id",
+            &format!("SELECT observation_id, harness, observed_at, kind, payload_json, channel, captured_at, native_event_id, native_resume_id, native_session_key, native_sequence, parser_version, confidence, coverage_json FROM raw_observations {filter} ORDER BY captured_at_epoch, kind LIKE '%.message_author', observation_id"),
         )
         .map_err(|error| sqlite_error("prepare raw replay", &error))?;
     let rows = statement
-        .query_map([], |row| {
+        .query_map(params_from_iter(values), |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -7636,6 +7810,148 @@ mod tests {
                 .quota_window(&QuotaWindowId::parse("quota:shared")?)?
                 .is_none()
         );
+        Ok(())
+    }
+
+    /// Every derived and search row, in an order that ignores insertion.
+    fn derived_rows(path: &Path) -> rusqlite::Result<Vec<String>> {
+        let connection = rusqlite::Connection::open(path)?;
+        let mut rows = Vec::new();
+        for table in [
+            "raw_observations",
+            "projection_sources",
+            "projects",
+            "sessions",
+            "messages",
+            "turns",
+            "tool_calls",
+            "agent_runs",
+            "usage_values",
+            "context_breakdowns",
+            "summaries",
+            "summary_sessions",
+            "message_fts",
+            "session_search",
+            "canonical_message_search",
+            "schema_meta",
+        ] {
+            let mut statement = connection.prepare(&format!("SELECT * FROM {table}"))?;
+            let columns = statement.column_count();
+            let mut found = statement.query([])?;
+            while let Some(row) = found.next()? {
+                let values = (0..columns)
+                    .map(|index| row.get::<_, rusqlite::types::Value>(index))
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                rows.push(format!("{table} {values:?}"));
+            }
+        }
+        rows.sort();
+        Ok(rows)
+    }
+
+    fn seed_linked_sessions(store: &WriterStore) -> cutokyo_domain::Result<()> {
+        // `gone` wins the shared project; `fork` repeats a message of `origin`.
+        for (id, session, channel, extra) in [
+            (
+                "gone-1",
+                "gone",
+                CaptureChannel::HookOrPlugin,
+                json!({"project":"winner","message_id":"message:gone","turn_id":"turn:gone",
+                       "tool_name":"Read","tool_call_id":"tool:gone","agent_name":"helper","agent_run_id":"agent:gone",
+                       "usage":{"input_tokens":7},"context_breakdown":{"user_tokens":3}}),
+            ),
+            (
+                "kept-1",
+                "kept",
+                CaptureChannel::ConsentedProxy,
+                json!({"project":"fallback","message_id":"message:kept","turn_id":"turn:kept",
+                       "tool_name":"Edit","tool_call_id":"tool:kept","usage":{"input_tokens":9}}),
+            ),
+            (
+                "kept-2",
+                "kept",
+                CaptureChannel::ConsentedProxy,
+                json!({"project":"other name","project_path":"/work/shared","message_id":"message:kept:2"}),
+            ),
+            (
+                "origin-1",
+                "origin",
+                CaptureChannel::HookOrPlugin,
+                json!({"project":"winner","native_message_id":"copied"}),
+            ),
+            (
+                "fork-1",
+                "fork",
+                CaptureChannel::ConsentedProxy,
+                json!({"project":"fallback","native_message_id":"copied"}),
+            ),
+        ] {
+            let mut payload = json!({"session_id":format!("session:{session}"),"project_id":"project:shared","text":format!("needle {session}")});
+            if let (Some(all), Some(extra)) = (payload.as_object_mut(), extra.as_object()) {
+                all.extend(extra.clone());
+            }
+            store.ingest_observation(
+                &format!("{id}.jsonl"),
+                &observation(
+                    &format!("obs:{id}"),
+                    &format!("session:{session}"),
+                    channel,
+                    payload,
+                    "2026-09-19T10:00:00Z",
+                )?,
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn deleting_a_session_leaves_what_a_full_replay_would()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        for (name, sessions, separable) in [
+            ("alone", vec!["session:gone"], true),
+            ("several", vec!["session:gone", "session:kept"], true),
+            ("both-copies", vec!["session:origin", "session:fork"], true),
+            ("copied", vec!["session:origin"], false),
+        ] {
+            let path = directory.path().join(format!("{name}.db"));
+            let store = WriterStore::open(&path, owner(name)?)?;
+            seed_linked_sessions(&store)?;
+            let mut connection = open_write_connection(&path)?;
+            connection.execute_batch(
+                "INSERT INTO summaries VALUES ('summary:both','p','m','v','key','text','2026-09-19T10:00:00Z',0,'{}');
+                 INSERT INTO summary_sessions VALUES ('summary:both','session:gone'), ('summary:both','session:kept');",
+            )?;
+            rebuild_projections(&mut connection)?;
+            let ids = sessions
+                .iter()
+                .map(|session| SessionId::parse(*session))
+                .collect::<cutokyo_domain::Result<Vec<_>>>()?;
+            let keys = sessions.iter().map(ToString::to_string).collect::<Vec<_>>();
+            assert_eq!(
+                super::sessions_are_separable(&connection, &keys)?,
+                separable,
+                "{name}"
+            );
+
+            store.delete_sessions_transaction(&ids)?;
+
+            let deleted = derived_rows(&path)?;
+            assert!(
+                sessions
+                    .iter()
+                    .all(|session| !deleted.iter().any(|row| row.contains(session))),
+                "{name}: a deleted session is still named"
+            );
+            let dangling: i64 = connection.query_row(
+                "SELECT count(*) FROM pragma_foreign_key_check",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(dangling, 0, "{name}");
+            rebuild_projections(&mut connection)?;
+            assert_eq!(deleted, derived_rows(&path)?, "{name}");
+        }
         Ok(())
     }
 
