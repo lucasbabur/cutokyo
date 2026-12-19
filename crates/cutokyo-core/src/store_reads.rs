@@ -27,11 +27,20 @@ const EDIT_TOOLS: [&str; 8] = [
 /// Input fields that name the file, across harnesses.
 const PATH_FIELDS: [&str; 4] = ["file_path", "filePath", "Path", "notebook_path"];
 
+/// Images an agent looks at are mostly screenshots saved over the last one, so reading
+/// the same path again shows something new.
+const IMAGES: [&str; 5] = ["gif", "jpeg", "jpg", "png", "webp"];
+
+fn is_image(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, kind)| IMAGES.contains(&kind.to_ascii_lowercase().as_str()))
+}
+
 /// File reads of one harness in a window.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FileReads {
-    /// Reads that succeeded.
+    /// Reads that succeeded, images aside.
     pub reads: u64,
     /// Reads of a file part the session had read before and not edited since. An edit
     /// made through a shell command is not seen.
@@ -110,6 +119,9 @@ pub(super) fn read_file_reads(
             .ok()
             .as_ref()
             .and_then(input_path);
+        if READ_TOOLS.contains(&tool.as_str()) && path.as_deref().is_some_and(is_image) {
+            continue;
+        }
         let tally = output.entry(harness).or_default();
         if READ_TOOLS.contains(&tool.as_str()) {
             tally.reads += 1;
@@ -130,7 +142,14 @@ pub(super) fn read_file_reads(
 mod tests {
     use serde_json::json;
 
-    use super::input_path;
+    use super::{input_path, is_image};
+
+    #[test]
+    fn images_are_told_apart_by_their_ending() {
+        assert!(is_image("/tmp/shot.PNG"));
+        assert!(!is_image("/src/png"));
+        assert!(!is_image("/src/image.rs"));
+    }
 
     #[test]
     fn a_path_is_found_in_whole_and_cut_inputs() {
