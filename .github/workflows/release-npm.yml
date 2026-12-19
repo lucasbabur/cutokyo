@@ -111,6 +111,10 @@ jobs:
       - name: Install pinned cargo-dist
         run: python3 tools/scripts/source-snapshot.py --root "${{ github.workspace }}" --manifest "$RUNNER_TEMP/install-dist-source.json" -- cargo install cargo-dist --version "$CARGO_DIST_VERSION" --locked
         if: runner.os != 'Windows' && inputs.mode != 'publish-npm'
+      - name: Configure OpenSSL with the full Perl, not the one in Git for Windows
+        if: runner.os == 'Windows' && inputs.mode != 'publish-npm'
+        shell: bash
+        run: echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe" >> "$GITHUB_ENV"
       - name: Build target-native cargo-dist artifacts without source rewrites
         if: inputs.mode != 'publish-npm'
         shell: bash
