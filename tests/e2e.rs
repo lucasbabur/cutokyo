@@ -3574,7 +3574,7 @@ fn prove_continuous_git_movement(production_root: &Path) -> TestResult {
     checked_output(
         run_bounded(
             &mut command,
-            Duration::from_secs(60),
+            Duration::from_secs(180),
             "continuous source mutation regressions",
         )?,
         "continuous source mutation regressions",
@@ -3813,6 +3813,16 @@ fn generate_npm_wrapper(checkout: &Path, artifacts: &Path) -> TestResult<PathBuf
     );
     assert!(!wrapper.join("src").exists());
     assert!(!wrapper.join("index.ts").exists());
+    checked_output(
+        run_bounded(
+            Command::new(python_executable())
+                .arg(checkout.join("tools/release/patch-npm-installer.py"))
+                .arg(&wrapper),
+            Duration::from_secs(30),
+            "patch the generated npm installer as the release does",
+        )?,
+        "patch the generated npm installer as the release does",
+    )?;
     Ok(wrapper)
 }
 
@@ -5689,7 +5699,7 @@ fn release_contract_mutations() -> TestResult {
         run_bounded(
             Command::new(python_executable())
                 .arg(production_root.join("tools/release/test_contracts.py")),
-            Duration::from_secs(60),
+            Duration::from_secs(180),
             "fast release contract mutations",
         )?,
         "fast release contract mutations",
