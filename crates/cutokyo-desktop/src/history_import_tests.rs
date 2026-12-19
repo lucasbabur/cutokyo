@@ -111,7 +111,9 @@ fn deleting_everywhere_removes_the_transcript_and_a_reimport_finds_nothing() -> 
     let roots = roots(world.path())?;
     let transcript = roots
         .claude
-        .join(format!("projects/-synthetic-app/{SESSION}.jsonl"));
+        .join("projects")
+        .join("-synthetic-app")
+        .join(format!("{SESSION}.jsonl"));
     let age = |hours| -> TestResult {
         fs::File::options()
             .write(true)
