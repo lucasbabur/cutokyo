@@ -34,8 +34,8 @@ class NativePackageHarness(unittest.TestCase):
             self.assertNotEqual(ports[0], ports[1])
             self.assertNotEqual(roots[0], roots[1])
             for root, port in zip(roots, ports):
-                env = NATIVE.build_environment(root)
-                self.assertEqual(env["CARGO_TARGET_DIR"], str(root / "target"))
+                env = NATIVE.build_environment(root, root / "build")
+                self.assertEqual(env["CARGO_TARGET_DIR"], str(root / "build"))
                 self.assertEqual(env["CUTOKYO_NATIVE_ASSET_DIR"], str(root / "assets"))
                 self.assertEqual(NATIVE.tauri_config(root)["build"]["frontendDist"], str(root / "assets"))
                 self.assertIn(str(NATIVE.UI), NATIVE.tauri_config(root)["build"]["beforeBuildCommand"])
@@ -416,7 +416,7 @@ class NativePackageHarness(unittest.TestCase):
             (root / "target/debug/cutokyo-desktop").write_text("never launch this build executable")
             package = bundles / "test.deb"
             subprocess.run(["dpkg-deb", "--build", str(source), str(package)], check=True)
-            actual_package, application = NATIVE.extract_package(root, dict(os.environ))
+            actual_package, application = NATIVE.extract_package(root, root / "target", dict(os.environ))
             self.assertEqual(actual_package, package)
             self.assertEqual(application, root / "package/usr/bin/cutokyo-desktop")
             self.assertEqual(subprocess.check_output([application], text=True), "bundled-only\n")
@@ -428,7 +428,7 @@ class NativePackageHarness(unittest.TestCase):
             (root / "target/debug").mkdir(parents=True)
             (root / "target/debug/cutokyo-desktop").write_text("source executable")
             with self.assertRaisesRegex(RuntimeError, "Expected one built Debian package"):
-                NATIVE.extract_package(root, dict(os.environ))
+                NATIVE.extract_package(root, root / "target", dict(os.environ))
 
     def test_owned_app_stops_before_cleanup_even_when_runner_fails(self):
         for exit_code in (0, 7):
@@ -458,7 +458,7 @@ class NativePackageHarness(unittest.TestCase):
         self.assertTrue(before)
         with tempfile.TemporaryDirectory(prefix="cutokyo-native-test-wdio-") as temporary:
             root = Path(temporary)
-            env = NATIVE.build_environment(root)
+            env = NATIVE.build_environment(root, root / "target")
             subprocess.run(["pnpm", "build:e2e:tauri:ui"], cwd=ui, env=env, check=True)
             self.assertTrue((root / "assets/index.html").is_file())
             self.assertEqual(before, production_hashes())
