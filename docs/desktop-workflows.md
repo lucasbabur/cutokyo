@@ -62,6 +62,11 @@ kind, and choose **Manage** to read the actual source. Editable installations
 support saving changes and removal with a retained recovery copy. Cutokyo-owned
 capture and search entries explain why they cannot be edited here.
 
+**Check MCP servers** connects to each enabled server in your own configuration and
+marks it up, down or wanting a login. Servers a project defines run commands from that
+repository, so check those one at a time from their panel. If you start Claude Code
+with `--mcp-config`, name that file in **Settings** to include its servers.
+
 A skill or supported MCP server can be installed into another harness as an
 independent copy. The preview names the destination and explains unavailable
 formats or credential substitutions. Existing installations are never

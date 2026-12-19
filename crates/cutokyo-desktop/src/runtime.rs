@@ -401,6 +401,18 @@ fn inventory_query(state: tauri::State<'_, DesktopService>) -> Result<Value, Str
     state.inventory()
 }
 
+#[tauri::command]
+async fn check_mcp_servers(
+    app: tauri::AppHandle,
+    item_id: Option<String>,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<DesktopService>().check_mcp_servers(item_id)
+    })
+    .await
+    .map_err(|error| format!("MCP check worker failed: {error}"))?
+}
+
 #[expect(clippy::needless_pass_by_value, reason = "Tauri CommandArg owns State")]
 #[tauri::command]
 fn inventory_document(
@@ -779,6 +791,7 @@ pub(crate) fn run() -> Result<(), String> {
             preview_backup_restore,
             restore_backup,
             inventory_query,
+            check_mcp_servers,
             inventory_document,
             save_inventory_document,
             remove_inventory_item,

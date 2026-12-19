@@ -780,7 +780,7 @@ test("agent tool rows show description, kind symbols, harness marks and an align
         name: /^Installed in /,
       }),
   ).not.toHaveCount(0);
-  // The search field and the rescan button share one 34px line.
+  // The search field and the header buttons share one 34px line.
   const boxes = await page
     .locator(".tools-header > label, .tools-header > button")
     .evaluateAll((nodes) =>
@@ -789,7 +789,7 @@ test("agent tool rows show description, kind symbols, harness marks and an align
         return { top: box.top, bottom: box.bottom };
       }),
     );
-  expect(boxes).toHaveLength(3);
+  expect(boxes).toHaveLength(4);
   for (const box of boxes) {
     expect(Math.abs(box.bottom - box.top - 34)).toBeLessThanOrEqual(1);
     expect(Math.abs(box.top - boxes[0]!.top)).toBeLessThanOrEqual(1);

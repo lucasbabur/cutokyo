@@ -541,6 +541,7 @@ const baseSettings: DesktopSettings = {
   proxy_enabled: false,
   search_mcp_enabled: true,
   retention_days: null,
+  claude_mcp_config: null,
   updater_choice: "notify",
   crash_reports_enabled: false,
   appearance: "system",

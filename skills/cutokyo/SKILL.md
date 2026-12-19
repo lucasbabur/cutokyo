@@ -25,7 +25,9 @@ Pick the branch:
   example. `heaviestSessions` lists the top token users; input tokens per finished
   call far above the rest means a long-lived lead re-reading its whole context.
   Subtract `oneShotSessions` (headless one-shots) before comparing per-session rates.
-- **MCP server status** (which server is down): `mcpServers` in `cutokyo_agent_metrics`.
+- **MCP server status** (which server is down): `cutokyo inventory check` connects to
+  them now and starts their commands, so run it only when the person wants a live answer.
+  Past status: `mcpServers` in `cutokyo_agent_metrics`.
   `failuresSince` above zero means it has only failed since `lastSucceededAt`. This is
   evidence from past calls, so confirm with one live call before reporting it down.
 - **What agents wait for** (slow commands, the compute bottleneck, polling, subagents,

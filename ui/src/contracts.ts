@@ -665,10 +665,22 @@ export interface BackupRestoreReceipt {
   readonly integrityResult: string;
 }
 
+export interface McpCheck {
+  readonly itemId: string;
+  readonly name: string;
+  readonly harnesses: readonly Harness[];
+  readonly status: "up" | "login_required" | "down" | "unknown";
+  /** Cause when the server is not up. */
+  readonly detail: string | null;
+  readonly tools: number | null;
+}
+
 export interface DesktopSettings {
   readonly proxy_enabled: boolean;
   readonly search_mcp_enabled: boolean;
   readonly retention_days: number | null;
+  /** File given to Claude Code with --mcp-config. */
+  readonly claude_mcp_config: string | null;
   readonly updater_choice: "automatic" | "notify" | "manual";
   readonly crash_reports_enabled: boolean;
   readonly appearance: "system" | "light" | "dark";
@@ -766,6 +778,8 @@ export interface CommandClient {
   previewBackupRestore(path: string): Promise<BackupRestorePreview>;
   restoreBackup(previewToken: string): Promise<BackupRestoreReceipt>;
   getInventory(): Promise<InventoryResponse>;
+  /** Connects to one MCP server, or to every enabled one of the person's own. */
+  checkMcpServers(itemId: string | null): Promise<readonly McpCheck[]>;
   getInventoryDocument(itemId: string): Promise<InventoryDocument>;
   saveInventoryDocument(
     itemId: string,

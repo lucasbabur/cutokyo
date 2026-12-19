@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertTriangle,
   Copy,
   LayoutGrid,
@@ -14,6 +15,7 @@ import {
   type Harness,
   type InventoryItem,
   type InventoryKind,
+  type McpCheck,
 } from "../contracts.js";
 import { CopySkills } from "../components/CopySkills.js";
 import { useAnnounce } from "../components/Announcer.js";
@@ -23,6 +25,7 @@ import {
   type InstallRequest,
 } from "../components/InventoryManager.js";
 import { KIND_LABEL, KindIcon } from "../components/KindIcon.js";
+import { McpStatusBadge, worstCheck } from "../components/McpStatus.js";
 import {
   Button,
   EmptyState,
@@ -129,6 +132,11 @@ export function InventoryPage() {
   const [toggleError, setToggleError] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
   const [toggling, setToggling] = useState<ReadonlySet<string>>(new Set());
+  const [checks, setChecks] = useState<ReadonlyMap<string, McpCheck>>(
+    new Map(),
+  );
+  /** The server being checked, "all", or null when idle. */
+  const [checking, setChecking] = useState<string | null>(null);
   const announce = useAnnounce();
   const rowButtons = useRef(new Map<string, HTMLButtonElement>());
 
@@ -211,6 +219,26 @@ export function InventoryPage() {
       });
     }
   };
+  const check = async (itemId: string | null) => {
+    setToggleError(null);
+    setChecking(itemId ?? "all");
+    try {
+      const results = await commands.checkMcpServers(itemId);
+      setChecks(
+        (current) =>
+          new Map([
+            ...(itemId === null ? [] : current),
+            ...results.map((result) => [result.itemId, result] as const),
+          ]),
+      );
+      const up = results.filter((result) => result.status === "up").length;
+      announce(`${up} of ${results.length} MCP servers are up.`);
+    } catch (reason) {
+      setToggleError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setChecking(null);
+    }
+  };
   const count = (predicate: (tool: Tool) => boolean) =>
     searched.filter(predicate).length;
   const attention = count(needsAttention);
@@ -252,6 +280,17 @@ export function InventoryPage() {
             placeholder="Search tools"
           />
         </label>
+        {data.items.some((item) => item.kind === "mcp") ? (
+          <Button
+            size="small"
+            title="Start or contact each of your MCP servers once"
+            disabled={checking !== null}
+            onClick={() => void check(null)}
+          >
+            <Activity aria-hidden="true" />
+            {checking === "all" ? "Checking…" : "Check MCP servers"}
+          </Button>
+        ) : null}
         <Button size="small" onClick={() => setCopying(true)}>
           <Copy aria-hidden="true" />
           Copy skills
@@ -401,6 +440,9 @@ export function InventoryPage() {
                       <ToolRow
                         key={tool.key}
                         tool={tool}
+                        check={worstCheck(
+                          tool.items.map((item) => checks.get(item.id)),
+                        )}
                         selected={tool.key === selected?.key}
                         buttonRef={(button) => {
                           if (button === null) {
@@ -432,6 +474,9 @@ export function InventoryPage() {
             onSelect={(item) => select(selected, item)}
             toggleBusy={toggling.has(selected.key)}
             onToggle={(item, on) => void toggle(selected.key, [item], on)}
+            check={checks.get(selectedItem.id)}
+            checking={checking !== null}
+            onCheck={() => void check(selectedItem.id)}
             onClose={() => {
               rowButtons.current.get(selected.key)?.focus();
               setSelectedKey(null);
@@ -447,6 +492,7 @@ export function InventoryPage() {
 
 function ToolRow({
   tool,
+  check,
   selected,
   buttonRef,
   toggleBusy,
@@ -455,6 +501,7 @@ function ToolRow({
   onInstall,
 }: {
   readonly tool: Tool;
+  readonly check: McpCheck | undefined;
   readonly selected: boolean;
   readonly buttonRef: (button: HTMLButtonElement | null) => void;
   readonly toggleBusy: boolean;
@@ -513,6 +560,7 @@ function ToolRow({
                   {unusual.state}
                 </span>
               )}
+              {check === undefined ? null : <McpStatusBadge check={check} />}
             </span>
             <span className="tool-row__description" id={descriptionId}>
               {first.description}

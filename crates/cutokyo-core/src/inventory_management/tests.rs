@@ -9,6 +9,7 @@ fn roots(root: &Path) -> InventoryRoots {
         opencode_config: None,
         opencode_global: None,
         projects: vec![root.join("project")],
+        claude_mcp_config: None,
     }
 }
 fn write(path: &Path, bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.cutokyo.dev/settings/patch/v1",
   "title": "Cutokyo settings patch v1",
-  "description": "Omitted properties are unchanged. Null retention_days restores keep-until-deleted.",
+  "description": "Omitted properties are unchanged. Null retention_days restores keep-until-deleted. An empty claude_mcp_config clears it.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -13,6 +13,7 @@
       "minimum": 1,
       "maximum": 36500,
       "default": null
-    }
+    },
+    "claude_mcp_config": { "type": "string", "default": "" }
   }
 }

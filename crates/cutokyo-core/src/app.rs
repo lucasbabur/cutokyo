@@ -36,7 +36,8 @@ pub use crate::{
     },
     inventory_management::{
         InventoryDocument, InventoryReceipt, InventoryRoots, LiveInventory, LiveInventoryItem,
-        SyncAction, SyncConflict, SyncPlan, SyncRequest, SyncSkip,
+        McpCheck, McpCheckTarget, McpStatus, SyncAction, SyncConflict, SyncPlan, SyncRequest,
+        SyncSkip,
     },
     store::{
         BackupInfo, BackupManifest, BackupRestorePlan, CheckpointMode, CheckpointResult,
@@ -399,6 +400,21 @@ impl Application {
         roots: &InventoryRoots,
     ) -> std::result::Result<LiveInventory, String> {
         crate::inventory_management::discover(roots)
+    }
+
+    /// Connects to MCP servers as their agents would and reports which answer.
+    ///
+    /// This runs configured commands and contacts configured addresses, so call it only
+    /// when the person asks. It blocks until every server answered or timed out.
+    ///
+    /// # Errors
+    /// Fails when the configuration cannot be read or the item is not an MCP server.
+    pub fn check_mcp_servers(
+        &self,
+        roots: &InventoryRoots,
+        target: &McpCheckTarget,
+    ) -> std::result::Result<Vec<McpCheck>, String> {
+        crate::inventory_management::check(roots, target)
     }
 
     /// Reads an opaque discovered source and its exact revision.

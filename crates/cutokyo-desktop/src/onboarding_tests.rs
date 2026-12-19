@@ -66,6 +66,7 @@ fn setup_tokens_are_snapshot_bound_consumed_once_and_browse_saves_no_capture_cla
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
+            claude_mcp_config: None,
             home,
         };
         let receiver = root.join("bin/cutokyo");

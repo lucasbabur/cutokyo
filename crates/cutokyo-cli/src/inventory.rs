@@ -1,7 +1,7 @@
 //! CLI native inventory commands use exactly the desktop application use cases.
 use crate::{CommandSuccess, json_success};
 use clap::Subcommand;
-use cutokyo_core::app::{Application, InventoryRoots, RuntimePaths};
+use cutokyo_core::app::{Application, InventoryRoots, McpCheckTarget, RuntimePaths};
 use cutokyo_domain::{ContractError, ErrorCode, Harness};
 use std::{fs, path::PathBuf};
 
@@ -9,6 +9,10 @@ use std::{fs, path::PathBuf};
 pub(crate) enum InventoryCommand {
     /// Discover the current native files (not an old stored snapshot).
     List,
+    /// Connect to MCP servers as their agents would and report which answer. Without
+    /// an ID it checks your own enabled servers; a project's server needs its ID,
+    /// because checking runs the command the repository configured.
+    Check { item_id: Option<String> },
     /// Show actual source content, revision and safe install targets.
     Show { item_id: String },
     /// Save UTF-8 content from a file; the revision must match the shown source.
@@ -52,12 +56,13 @@ pub(crate) enum InventoryCommand {
 fn error(message: String) -> ContractError {
     ContractError::new(ErrorCode::InvalidInput, message)
 }
-pub(crate) fn run(
+/// Agent folders, the current and named project, and every project in history.
+fn roots(
     app: &Application,
     paths: &RuntimePaths,
+    claude_mcp_config: Option<&str>,
     project: Option<&PathBuf>,
-    command: InventoryCommand,
-) -> Result<CommandSuccess, ContractError> {
+) -> Result<InventoryRoots, ContractError> {
     let mut projects = std::env::current_dir().ok().into_iter().collect::<Vec<_>>();
     if let Some(project) = project {
         let project = fs::canonicalize(project)
@@ -74,13 +79,31 @@ pub(crate) fn run(
             }
         }
     }
-    let roots = InventoryRoots::discover(projects).map_err(error)?;
+    Ok(InventoryRoots::discover(projects)
+        .map_err(error)?
+        .with_claude_mcp_config(claude_mcp_config))
+}
+pub(crate) fn run(
+    app: &Application,
+    paths: &RuntimePaths,
+    claude_mcp_config: Option<&str>,
+    project: Option<&PathBuf>,
+    command: InventoryCommand,
+) -> Result<CommandSuccess, ContractError> {
+    let roots = roots(app, paths, claude_mcp_config, project)?;
     let recovery = paths.data_dir.join("inventory-recovery");
     match command {
         InventoryCommand::List => json_success(
             "inventory.list",
             &app.discover_inventory(&roots).map_err(error)?,
         ),
+        InventoryCommand::Check { item_id } => {
+            let target = item_id.map_or(McpCheckTarget::User, McpCheckTarget::Item);
+            json_success(
+                "inventory.check",
+                &app.check_mcp_servers(&roots, &target).map_err(error)?,
+            )
+        }
         InventoryCommand::Show { item_id } => json_success(
             "inventory.show",
             &app.inventory_document(&roots, &item_id).map_err(error)?,

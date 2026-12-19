@@ -1194,6 +1194,10 @@ impl DesktopService {
         {
             return Ok(roots);
         }
+        let extra = self.shared_settings()?.claude_mcp_config;
+        let with_extra = |roots: cutokyo_core::app::InventoryRoots| {
+            roots.with_claude_mcp_config(extra.as_deref())
+        };
         let mut projects = std::env::current_dir().ok().into_iter().collect::<Vec<_>>();
         // The store is used only to locate known project roots; native source
         // contents and authorization are always freshly discovered from disk.
@@ -1202,7 +1206,7 @@ impl DesktopService {
                 DesktopCore::Owner(core) => core.inventory_project_roots(),
                 DesktopCore::ReadOnly(core) => core.inventory_project_roots(),
                 DesktopCore::Unavailable(_) => {
-                    return cutokyo_core::app::InventoryRoots::discover(projects);
+                    return cutokyo_core::app::InventoryRoots::discover(projects).map(with_extra);
                 }
             };
             if let Ok(known) = known {
@@ -1213,7 +1217,7 @@ impl DesktopService {
                 }
             }
         }
-        cutokyo_core::app::InventoryRoots::discover(projects)
+        cutokyo_core::app::InventoryRoots::discover(projects).map(with_extra)
     }
 
     pub(crate) fn turn_on_encryption(&self, passkey: String) -> Result<Value, String> {
@@ -1353,6 +1357,19 @@ impl DesktopService {
             "brokerState": "unknown",
             "searchMcpEnabled": self.shared_settings()?.search_mcp_enabled,
         }))
+    }
+
+    /// Connects to one MCP server, or to every enabled one of the person's own.
+    pub(crate) fn check_mcp_servers(&self, item_id: Option<String>) -> Result<Value, String> {
+        let target = item_id.map_or(
+            cutokyo_core::app::McpCheckTarget::User,
+            cutokyo_core::app::McpCheckTarget::Item,
+        );
+        serde_json::to_value(
+            self.application
+                .check_mcp_servers(&self.inventory_roots()?, &target)?,
+        )
+        .map_err(|_| "Cannot serialize MCP check".to_owned())
     }
 
     pub(crate) fn inventory_document(&self, item_id: &str) -> Result<Value, String> {
@@ -2057,6 +2074,7 @@ impl DesktopService {
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
+            claude_mcp_config: None,
             home,
         };
         let inventory_marker = roots.home.join(".inventory-seeded");
@@ -2300,6 +2318,7 @@ fn settings_value(state: &PersistedDesktopState, settings: &Settings) -> Value {
         "proxy_enabled": settings.proxy_enabled,
         "search_mcp_enabled": settings.search_mcp_enabled,
         "retention_days": settings.retention_days,
+        "claude_mcp_config": settings.claude_mcp_config,
         "updater_choice": state.updater_choice.as_str(),
         "crash_reports_enabled": state.crash_reports_enabled,
         "appearance": state.appearance.as_str(),
@@ -2960,6 +2979,7 @@ mod tests {
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
+            claude_mcp_config: None,
             home,
         };
         for skill in ["unslop", "fleet"] {
@@ -3436,6 +3456,7 @@ mod tests {
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
+            claude_mcp_config: None,
             home,
         };
         fs::create_dir_all(&roots.claude)?;
@@ -3498,6 +3519,7 @@ mod tests {
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
+            claude_mcp_config: None,
             home,
         };
         let bundle = roots.claude.join("skills/desktop-skill");

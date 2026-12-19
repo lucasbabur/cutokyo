@@ -29,6 +29,7 @@ fn spec(root: &Path, harness: Harness) -> std::result::Result<CaptureSetupSpec, 
             opencode_config: None,
             opencode_global: None,
             projects: Vec::new(),
+            claude_mcp_config: None,
             home,
         },
         paths: Application::new().runtime_paths(

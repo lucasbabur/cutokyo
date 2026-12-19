@@ -26,6 +26,7 @@ import type {
   HealthResponse,
   InventoryDocument,
   InventoryResponse,
+  McpCheck,
   SkillCopyPlan,
   OnboardingResponse,
   PluginVerification,
@@ -129,6 +130,8 @@ export function createTauriCommandClient(): CommandClient {
     restoreBackup: (previewToken) =>
       command<BackupRestoreReceipt>("restore_backup", { previewToken }),
     getInventory: () => command<InventoryResponse>("inventory_query"),
+    checkMcpServers: (itemId) =>
+      command<readonly McpCheck[]>("check_mcp_servers", { itemId }),
     getInventoryDocument: (itemId) =>
       command<InventoryDocument>("inventory_document", { itemId }),
     saveInventoryDocument: (itemId, revision, content) =>

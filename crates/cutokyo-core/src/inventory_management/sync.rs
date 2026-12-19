@@ -489,7 +489,13 @@ fn plan(
     if source.is_none() && !request.targets.is_empty() {
         return Err("Choose which harness to copy from".into());
     }
-    let (entries, mut notices) = discover_entries(roots)?;
+    // A Claude MCP file kept outside Claude's own configuration is loaded on demand, so
+    // its servers are not copied to agents that would always start them.
+    let installed = InventoryRoots {
+        claude_mcp_config: None,
+        ..roots.clone()
+    };
+    let (entries, mut notices) = discover_entries(&installed)?;
     let groups = groups(roots, &entries, request.kind.as_deref(), &mut notices);
     let mut planner = Planner {
         roots,

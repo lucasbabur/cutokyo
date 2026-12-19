@@ -40,7 +40,7 @@ rusqlite = { version = "=0.43.0", features = ["backup", "bundled-sqlcipher-vendo
 rusqlite_migration = "=2.9.0"
 fs4 = "=1.1.0"
 rmcp = { version = "=3.12.1", default-features = false, features = ["client", "macros", "server", "transport-child-process", "transport-io", "transport-streamable-http-client-reqwest"] }
-reqwest = { version = "=0.13.5", default-features = false }
+reqwest = { version = "=0.13.5", default-features = false, features = ["native-tls"] }
 schemars = "=1.2.1"
 sha2 = "=0.11.0"
 toml_edit = { version = "=0.25.15", features = ["parse"] }

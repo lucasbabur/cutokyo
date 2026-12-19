@@ -35,6 +35,24 @@ afterEach(() => {
   setAppearancePreference("system");
 });
 
+describe("Claude MCP file", () => {
+  it("saves the path and clears it when emptied", async () => {
+    const client = createBrowserFixtureClient(null);
+    const patch = vi.spyOn(client, "patchSettings");
+    const user = userEvent.setup();
+    renderSettings(client);
+    const field = await screen.findByRole("textbox", {
+      name: "Claude MCP file",
+    });
+    await user.type(field, "~/mcp.json{Enter}");
+    expect(patch).toHaveBeenLastCalledWith({ claude_mcp_config: "~/mcp.json" });
+    await screen.findByDisplayValue("~/mcp.json");
+    await user.clear(screen.getByRole("textbox", { name: "Claude MCP file" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(patch).toHaveBeenLastCalledWith({ claude_mcp_config: "" });
+  });
+});
+
 describe("settings appearance preference", () => {
   it("selects an accessible segment immediately, saves only appearance, and keeps it on remount", async () => {
     const client = createBrowserFixtureClient("visual-keyboard");
