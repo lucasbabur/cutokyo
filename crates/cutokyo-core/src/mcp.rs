@@ -148,7 +148,7 @@ pub struct SetupMetricsOutput {
     /// Metrics for the window: per-harness `harnesses` (sessions, oneShotSessions,
     /// finishedToolCalls, failedToolCalls, humanMessages, interrupts, corrections,
     /// compactions, cacheInputTokens, cacheReadTokens, medianAutonomySeconds,
-    /// turnTime; null means the harness does not record it), `repeatFailures`, `slowPrograms`, `failureKinds`
+    /// turnTime, personWait, fileReads; null means the harness does not record it), `repeatFailures`, `slowPrograms`, `failureKinds`
     /// (agent failures by cause with a redacted example), `heaviestSessions` (top
     /// sessions by tokens with their finished tool calls), `mcpServers`, `projects`
     /// and `skillsUsed`.
@@ -517,7 +517,11 @@ impl CutokyoReadPort for QueryUseCases {
         let history_imported_at = QueryUseCases::history_import_status(self)?
             .last_run
             .map(|report| report.finished_at);
-        let to_value = |metrics| {
+        let to_value = |mut metrics: crate::store::SetupMetrics| {
+            // The per-model split exists to price usage and would fill an agent's context.
+            for project in &mut metrics.projects {
+                project.models.clear();
+            }
             serde_json::to_value(metrics).map_err(|error| {
                 ContractError::new(
                     DomainErrorCode::InvalidContract,
@@ -1069,7 +1073,7 @@ impl CutokyoMcpServer {
 
     #[tool(
         name = "cutokyo_agent_metrics",
-        description = "Measure how well the local agent setup works over the last N days (default 7, 0 for all history) and the N days before, optionally for one harness: tool error rate inputs, interrupts and corrections per human message, context compactions, cache reads within total input, median seconds from each human message to the agent's last activity before the next one (background tasks included; for how long one turn took, use turns.started_at_epoch and ended_at_epoch in cutokyo_sql_query), `turnTime` (how long finished turns lasted and how much of that the agent waited for shell commands, polling, subagents, the person and other tools; the rest of turnSeconds after waitingSeconds is the model), `slowPrograms` (shell programs by total time agents waited for them), shell programs failing three or more times, MCP server call and failure counts with each server's last successful call and the failures since (evidence from past calls, not a live connection check), token use per project, and skills invoked. Facts a forked Claude session copied from its parent count once. True agent failures are failedToolCalls minus blockedToolCalls (refused by a rule, hook, the person or worktree isolation). outputErrorCalls counts shell calls that exited zero but printed an error phrase; a hand audit found many are probes or printed logs, so it is a lead to inspect, not part of the failure rate. `warmup`, per harness and per project, splits those failures between each session's first ten calls and the rest, and between a program's first run in a session and later runs; a project failing far more while warming up lacks context the agent keeps rediscovering. Waiting is wall-clock, so it includes approval prompts and network time, and kinds overlap when subagents run in parallel: do not add them up. Interrupts, compactions and turnTime are null for harnesses that do not record them. `history_imported_at` says when native history was last re-read; sessions after it are missing.",
+        description = "Measure how well the local agent setup works over the last N days (default 7, 0 for all history) and the N days before, optionally for one harness: tool error rate inputs, interrupts and corrections per human message, context compactions, cache reads within total input, median seconds from each human message to the agent's last activity before the next one (background tasks included; for how long one turn took, use turns.started_at_epoch and ended_at_epoch in cutokyo_sql_query), `turnTime` (how long finished turns lasted and how much of that the agent waited for shell commands, polling, subagents, the person and other tools; the rest of turnSeconds after waitingSeconds is the model), `slowPrograms` (shell programs by total time agents waited for them), `personWait` (waits from an agent's last activity, after at least a minute of work, to the person's next message: count, median and total of those up to an hour, and how many were longer because the person was likely away; side-by-side agents each count), `fileReads` (reads through the harness's read tool, and how many repeated a file part the session had read and not edited since; a shell edit or a compaction in between is not seen), shell programs failing three or more times, MCP server call and failure counts with each server's last successful call and the failures since (evidence from past calls, not a live connection check), token use, agent busy time and waiting time per project, and skills invoked. Facts a forked Claude session copied from its parent count once. True agent failures are failedToolCalls minus blockedToolCalls (refused by a rule, hook, the person or worktree isolation). outputErrorCalls counts shell calls that exited zero but printed an error phrase; a hand audit found many are probes or printed logs, so it is a lead to inspect, not part of the failure rate. `warmup`, per harness and per project, splits those failures between each session's first ten calls and the rest, and between a program's first run in a session and later runs; a project failing far more while warming up lacks context the agent keeps rediscovering. Waiting is wall-clock, so it includes approval prompts and network time, and kinds overlap when subagents run in parallel: do not add them up. Interrupts, compactions and turnTime are null for harnesses that do not record them. `history_imported_at` says when native history was last re-read; sessions after it are missing.",
         annotations(
             title = "Measure the agent setup",
             read_only_hint = true,

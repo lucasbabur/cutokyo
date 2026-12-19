@@ -66,6 +66,31 @@ describe("metrics", () => {
     expect(within(cargo).getByText("8m 18s")).toBeTruthy();
   });
 
+  it("shows waits for the person, repeated reads and project cost at list price", async () => {
+    show(createBrowserFixtureClient(null));
+    const waits = await screen.findByRole("region", {
+      name: "Waiting for you",
+    });
+    const claude = within(waits).getByRole("row", { name: /Claude Code/ });
+    expect(within(claude).getByText("2m 24s")).toBeTruthy();
+    expect(within(claude).getByText("21h 45m")).toBeTruthy();
+    expect(within(claude).getByText("21")).toBeTruthy();
+    // 206 of 1210 reads, before 200 of 1000; Codex has no read tool.
+    const harnesses = screen.getByRole("region", { name: "By harness" });
+    expect(within(harnesses).getByText("17.0%")).toBeTruthy();
+    expect(within(harnesses).getByText("20.0%")).toBeTruthy();
+    const projects = screen.getByRole("region", { name: "Projects" });
+    const ours = within(projects).getByRole("row", { name: /cutokyo/ });
+    // 922,166 plain input, 1.08B cache reads, 27M cache writes, 2.1M output.
+    expect(within(ours).getByText("$396.79")).toBeTruthy();
+    expect(within(ours).getByText("56h")).toBeTruthy();
+    expect(within(ours).getByText("17h")).toBeTruthy();
+    const ephra = within(projects).getByRole("row", { name: /^ephra/ });
+    expect(within(ephra).getByText(/^≥ \$/)).toBeTruthy();
+    const none = within(projects).getByRole("row", { name: /No project/ });
+    expect(within(none).getAllByText("—")).toHaveLength(2);
+  });
+
   it("links repeat failures to their tool samples and lists unused items", async () => {
     show(createBrowserFixtureClient(null));
     const failures = await screen.findByRole("region", {

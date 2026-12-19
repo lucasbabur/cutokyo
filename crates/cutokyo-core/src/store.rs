@@ -468,13 +468,16 @@ pub struct UsageTotals {
     pub provider_cost_micros: Option<u64>,
 }
 
-/// Usage totals for one model within a session; `model` is `None` when unreported.
+/// Usage totals for one model within a session, split by list-price tier so each
+/// entry holds requests of similar size; `model` is `None` when unreported.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelUsage {
     /// Model name as the harness reported it.
     pub model: Option<String>,
-    /// Totals for this model.
+    /// Requests summed here.
+    pub requests: u64,
+    /// Totals over those requests.
     pub totals: UsageTotals,
 }
 
@@ -2508,7 +2511,17 @@ impl ReadStore {
         let placeholders = vec!["?"; session_ids.len()].join(",");
         let mut statement = connection
             .prepare(&format!(
-                "SELECT session_id, model, SUM(value) FILTER (WHERE metric = 'input_tokens'), SUM(value) FILTER (WHERE metric = 'output_tokens'), SUM(value) FILTER (WHERE metric = 'cache_read_tokens'), SUM(value) FILTER (WHERE metric = 'cache_write_tokens'), SUM(value) FILTER (WHERE metric = 'provider_cost_micros') FROM usage_values WHERE session_id IN ({placeholders}) GROUP BY session_id, model ORDER BY session_id, model"
+                "SELECT session_id, model, sum(input), sum(output), sum(cache_read), sum(cache_write), sum(cost), count(*)
+                 FROM (SELECT session_id, model,
+                              sum(value) FILTER (WHERE metric = 'input_tokens') AS input,
+                              sum(value) FILTER (WHERE metric = 'output_tokens') AS output,
+                              sum(value) FILTER (WHERE metric = 'cache_read_tokens') AS cache_read,
+                              sum(value) FILTER (WHERE metric = 'cache_write_tokens') AS cache_write,
+                              sum(value) FILTER (WHERE metric = 'provider_cost_micros') AS cost
+                       FROM usage_values WHERE session_id IN ({placeholders})
+                       GROUP BY session_id, native_usage_key, model)
+                 GROUP BY session_id, model, {tier} ORDER BY session_id, model, {tier}",
+                tier = metrics::price_tier_sql("input"),
             ))
             .map_err(|error| sqlite_error("prepare model usage", &error))?;
         let rows = statement
@@ -2523,6 +2536,7 @@ impl ReadStore {
                         row.get::<_, String>(0)?,
                         ModelUsage {
                             model: row.get(1)?,
+                            requests: nonnegative_i64_to_u64(row.get(7)?),
                             totals: UsageTotals {
                                 input_tokens: metric(2)?,
                                 output_tokens: metric(3)?,
@@ -6648,9 +6662,14 @@ pub use tool_calls::{
 #[path = "store_metrics.rs"]
 mod metrics;
 pub use metrics::{
-    FailureKind, HarnessMetrics, McpServerMetrics, MetricsWindow, ProjectUsage, RepeatFailure,
-    SessionUsage, SetupMetrics, WarmupCurve, command_program, mcp_server, unused_names,
+    FailureKind, HarnessMetrics, McpServerMetrics, MetricsWindow, ModelTokens, PersonWait,
+    ProjectUsage, RepeatFailure, SessionUsage, SetupMetrics, WarmupCurve, command_program,
+    mcp_server, unused_names,
 };
+
+#[path = "store_reads.rs"]
+mod reads;
+pub use reads::FileReads;
 
 #[path = "store_waits.rs"]
 mod waits;

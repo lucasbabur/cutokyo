@@ -115,6 +115,8 @@ export interface UsageRecord {
   readonly nativeUsageKey: string;
   readonly harness: Harness;
   readonly model: string | null;
+  /** Requests summed here, all in the same list-price tier. */
+  readonly requests: number;
   readonly inputTokens: number | null;
   readonly outputTokens: number | null;
   readonly cacheReadTokens: number | null;
@@ -246,6 +248,25 @@ export interface HarnessMetrics {
   readonly medianAutonomySeconds: number | null;
   /** Null when the harness does not record when turns end. */
   readonly turnTime: TurnTime | null;
+  readonly personWait: PersonWait;
+  /** Null when the harness has no file-reading tool. */
+  readonly fileReads: FileReads | null;
+}
+
+/** Waits from an agent's last activity to the person's next message. */
+interface PersonWait {
+  /** Waits of at most an hour. */
+  readonly waits: number;
+  readonly medianSeconds: number | null;
+  readonly seconds: number;
+  /** Waits over an hour, left out of the other fields. */
+  readonly longWaits: number;
+}
+
+interface FileReads {
+  readonly reads: number;
+  /** Reads of a file part already read in the session and not edited since. */
+  readonly repeated: number;
 }
 
 /** Seconds of finished turns by what the agent waited for; kinds can overlap. */
@@ -321,7 +342,22 @@ interface ProjectUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
   readonly providerCostMicros: number | null;
+  readonly models: readonly ModelTokens[];
+  /** Length of finished turns; null when no turn end is recorded. */
+  readonly busySeconds: number | null;
+  readonly personWaitSeconds: number;
   readonly warmup: WarmupCurve;
+}
+
+/** Tokens one model used in requests of the same list-price tier. */
+export interface ModelTokens {
+  readonly model: string | null;
+  readonly requests: number;
+  readonly inputTokens: number | null;
+  readonly cacheReadTokens: number | null;
+  readonly cacheWriteTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly providerCostMicros: number | null;
 }
 
 export interface SetupMetrics {

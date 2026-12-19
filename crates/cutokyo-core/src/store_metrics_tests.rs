@@ -459,6 +459,14 @@ fn window_metrics_match_the_synthetic_world() -> TestResult {
                 cache_read_tokens: Some(900),
                 median_autonomy_seconds: Some(210),
                 turn_time: None,
+                // Last reply at 10:05:00, next message at 10:06:00.
+                person_wait: PersonWait {
+                    waits: 1,
+                    median_seconds: Some(60),
+                    seconds: 60,
+                    long_waits: 0,
+                },
+                file_reads: None,
             },
             HarnessMetrics {
                 harness: Harness::Codex,
@@ -483,9 +491,18 @@ fn window_metrics_match_the_synthetic_world() -> TestResult {
                 cache_read_tokens: None,
                 median_autonomy_seconds: Some(90),
                 turn_time: None,
+                person_wait: PersonWait::default(),
+                file_reads: None,
             },
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn window_programs_servers_projects_and_skills_match_the_synthetic_world() -> TestResult {
+    let (_root, store) = world()?;
+    let metrics = store.reader().setup_metrics(&october()?)?;
     assert_eq!(
         metrics.repeat_failures,
         vec![RepeatFailure {
@@ -521,6 +538,15 @@ fn window_metrics_match_the_synthetic_world() -> TestResult {
             input_tokens: 1100,
             output_tokens: 60,
             provider_cost_micros: None,
+            models: vec![ModelTokens {
+                requests: 2,
+                input_tokens: 1100,
+                cache_read_tokens: 900,
+                output_tokens: 60,
+                ..ModelTokens::default()
+            }],
+            busy_seconds: None,
+            person_wait_seconds: 60,
             warmup: claude_curve(),
         }]
     );
@@ -598,6 +624,148 @@ fn a_server_failing_since_its_last_success_says_so() -> TestResult {
         Some((Some("2026-10-10T10:04:30Z"), 2))
     );
     assert_eq!(status("gone"), Some((None, 1)));
+    Ok(())
+}
+
+/// Waits count only after a minute of work, and those over an hour stand apart.
+#[test]
+fn agents_wait_for_the_person_after_real_work() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store = WriterStore::open(
+        root.path().join("history.db"),
+        LockOwner::current("metrics", None)?,
+    )?;
+    let claude = Harness::ClaudeCode;
+    let s = "session:wait";
+    observe(
+        &store,
+        "w0",
+        claude,
+        "session",
+        "2026-10-10T09:00:00Z",
+        json!({"session_id": s, "project": "gamma", "title": "w"}),
+    )?;
+    for (id, role, at) in [
+        ("w1", "user", "09:00:00"),
+        ("w2", "assistant", "09:05:00"),
+        // Ten minutes after five minutes of work.
+        ("w3", "user", "09:15:00"),
+        ("w4", "assistant", "09:15:20"),
+        // Five minutes, but after a 20-second answer.
+        ("w5", "user", "09:20:20"),
+        ("w6", "assistant", "09:30:00"),
+        // Three hours: away.
+        ("w7", "user", "12:30:00"),
+        ("w8", "assistant", "12:40:00"),
+    ] {
+        message(
+            &store,
+            id,
+            claude,
+            s,
+            role,
+            "words",
+            &format!("2026-10-10T{at}Z"),
+        )?;
+    }
+    usage(
+        &store,
+        "w9",
+        s,
+        &json!({"usage_key": "req:w", "input_tokens": 10, "output_tokens": 1}),
+        "2026-10-10T09:05:00Z",
+    )?;
+    let metrics = store.reader().setup_metrics(&october()?)?;
+    assert_eq!(
+        metrics.harnesses[0].person_wait,
+        PersonWait {
+            waits: 1,
+            median_seconds: Some(600),
+            seconds: 600,
+            long_waits: 1,
+        }
+    );
+    assert_eq!(metrics.projects[0].person_wait_seconds, 600);
+    Ok(())
+}
+
+/// An edit to the file, or an unreadable edit, makes the next read a first read again.
+#[test]
+fn repeated_reads_exclude_files_edited_since() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store = WriterStore::open(
+        root.path().join("history.db"),
+        LockOwner::current("metrics", None)?,
+    )?;
+    let part = json!({"file_path": "/a.rs", "offset": 1, "limit": 9});
+    let other_part = json!({"file_path": "/a.rs", "offset": 10, "limit": 9});
+    let edit = json!({"bytes": 9000, "preview": "{\"file_path\":\"/a.rs\",\"new_string\":\"x"});
+    for (index, (name, state, input)) in [
+        ("Read", "succeeded", &part),
+        ("Read", "succeeded", &other_part),
+        ("Read", "failed", &part),
+        ("Read", "succeeded", &part), // repeated
+        ("Edit", "succeeded", &edit),
+        ("Read", "succeeded", &part),
+        ("Read", "succeeded", &part), // repeated
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        tool(
+            &store,
+            &format!("rr{index}"),
+            Harness::ClaudeCode,
+            "session:reads",
+            name,
+            state,
+            input,
+            &format!("2026-10-10T10:00:0{index}Z"),
+        )?;
+    }
+    let metrics = store.reader().setup_metrics(&october()?)?;
+    assert_eq!(
+        metrics.harnesses[0].file_reads,
+        Some(FileReads {
+            reads: 5,
+            repeated: 2,
+        })
+    );
+    Ok(())
+}
+
+/// Requests above a list-price threshold stay apart from smaller ones, so neither the
+/// project's nor the session's total is priced as one huge request.
+#[test]
+fn usage_is_grouped_by_request_size() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store = WriterStore::open(
+        root.path().join("history.db"),
+        LockOwner::current("metrics", None)?,
+    )?;
+    for (id, input) in [("p1", 100_000), ("p2", 90_000), ("p3", 300_000)] {
+        usage(
+            &store,
+            id,
+            "session:price",
+            &json!({"usage_key": id, "model": "gpt-6.1-sol", "input_tokens": input, "output_tokens": 5}),
+            "2026-10-10T10:00:00Z",
+        )?;
+    }
+    let expected = vec![(2, 190_000), (1, 300_000)];
+    let metrics = store.reader().setup_metrics(&october()?)?;
+    let project = metrics.projects[0]
+        .models
+        .iter()
+        .map(|model| (model.requests, model.input_tokens))
+        .collect::<Vec<_>>();
+    assert_eq!(project, expected);
+    let id = cutokyo_domain::SessionId::parse("session:price")?;
+    let session = store.model_usage_for(std::slice::from_ref(&id))?[&id]
+        .iter()
+        .map(|model| (model.requests, model.totals.input_tokens.unwrap_or(0)))
+        .collect::<Vec<_>>();
+    assert_eq!(session, expected);
     Ok(())
 }
 
@@ -884,6 +1052,8 @@ fn forked_copies_refusals_and_output_errors_are_counted_apart() -> TestResult {
             cache_read_tokens: Some(50),
             median_autonomy_seconds: Some(20),
             turn_time: None,
+            person_wait: PersonWait::default(),
+            file_reads: None,
         }]
     );
     // The refusal is not a failure kind; the forked copy is counted once.
@@ -904,6 +1074,15 @@ fn forked_copies_refusals_and_output_errors_are_counted_apart() -> TestResult {
             input_tokens: 100,
             output_tokens: 5,
             provider_cost_micros: None,
+            models: vec![ModelTokens {
+                requests: 1,
+                input_tokens: 100,
+                cache_read_tokens: 50,
+                output_tokens: 5,
+                ..ModelTokens::default()
+            }],
+            busy_seconds: None,
+            person_wait_seconds: 0,
             warmup: curve,
         }]
     );

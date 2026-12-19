@@ -4,6 +4,7 @@ import type { SessionRecord, UsageRecord } from "../contracts.js";
 import { dashboardSessions } from "../fixtures/scenarios.js";
 import {
   estimateCost,
+  listPrice,
   quotaPercent,
   reconcileUsage,
   usageByHarness,
@@ -93,6 +94,29 @@ describe("usage reconciliation", () => {
     );
     // $4 input + $0.20 cache read + $5 cache write + $20 output per million.
     expect(estimateCost([sessionWithUsage(opus)])).toBe(29_200_000);
+  });
+
+  it("prices requests by their own size, not by their sum", () => {
+    const tokens = {
+      model: "gpt-6.1-sol",
+      requests: 10,
+      inputTokens: 1_000_000,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      outputTokens: 0,
+      providerCostMicros: null,
+    };
+    // Ten 100k requests pay $2 per million; one of a million pays $4.
+    expect(listPrice([tokens])).toEqual({ micros: 2_000_000, complete: true });
+    expect(listPrice([{ ...tokens, requests: 1 }])?.micros).toBe(4_000_000);
+    const effort = { ...tokens, model: "gemini-4-neon-high" };
+    expect(listPrice([effort])?.micros).toBe(3_000_000);
+    const unlisted = { ...tokens, model: "unlisted-model" };
+    expect(listPrice([tokens, unlisted])).toEqual({
+      micros: 2_000_000,
+      complete: false,
+    });
+    expect(listPrice([unlisted])).toBeNull();
   });
 
   it("falls back to the harness cost only when the model has no list price", () => {

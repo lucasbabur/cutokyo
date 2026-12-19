@@ -81,6 +81,8 @@ pub struct SlowProgram {
 pub(super) struct Waits {
     /// Per harness name; a harness without finished turns is absent.
     pub(super) turn_time: BTreeMap<String, TurnTime>,
+    /// Seconds of finished turns by project identity.
+    pub(super) project_seconds: BTreeMap<Option<String>, u64>,
     /// Programs by total time, longest first.
     pub(super) slow_programs: Vec<SlowProgram>,
 }
@@ -175,10 +177,12 @@ pub(super) fn read_waits(
     let mut programs = BTreeMap::<String, ProgramTally>::new();
     let calls = read_call_spans(transaction, bounds, &mut programs)?;
     let mut turn_time = BTreeMap::<String, TurnTime>::new();
-    for ((harness, session), turns) in read_turn_spans(transaction, bounds)? {
+    let mut project_seconds = BTreeMap::<Option<String>, u64>::new();
+    for ((harness, session, project), turns) in read_turn_spans(transaction, bounds)? {
         let turns = joined(turns);
         let time = turn_time.entry(harness).or_default();
         time.turn_seconds += length(&turns);
+        *project_seconds.entry(project).or_default() += length(&turns);
         let Some(calls) = calls.get(&session) else {
             continue;
         };
@@ -200,18 +204,23 @@ pub(super) fn read_waits(
     }
     Ok(Waits {
         turn_time,
+        project_seconds,
         slow_programs: slow_programs(programs),
     })
 }
 
-/// Finished turns by harness and session.
+/// Harness, session and project identity.
+type SessionKey = (String, String, Option<String>);
+
+/// Finished turns by session.
 fn read_turn_spans(
     transaction: &rusqlite::Transaction<'_>,
     bounds: &Bounds,
-) -> Result<BTreeMap<(String, String), Vec<Span>>> {
+) -> Result<BTreeMap<SessionKey, Vec<Span>>> {
     let mut statement = transaction
         .prepare(
-            "SELECT s.harness, s.session_id, 'turn ' || t.native_turn_id, t.started_at_epoch, t.ended_at_epoch
+            "SELECT s.harness, s.session_id, 'turn ' || t.native_turn_id, t.started_at_epoch, t.ended_at_epoch,
+                    s.project_id
              FROM sessions s CROSS JOIN turns t
              WHERE t.session_id = s.session_id AND t.started_at_epoch >= ?1 AND t.started_at_epoch < ?2
                AND (?3 IS NULL OR s.harness = ?3) AND t.ended_at_epoch >= t.started_at_epoch
@@ -225,16 +234,20 @@ fn read_turn_spans(
                 row.get::<_, String>(1)?,
                 row.get::<_, Option<String>>(2)?,
                 (row.get::<_, i64>(3)?, row.get::<_, i64>(4)?),
+                row.get::<_, Option<String>>(5)?,
             ))
         })
         .map_err(|error| sqlite_error("query turn times", &error))?;
     let mut forks = Forks::default();
-    let mut turns = BTreeMap::<(String, String), Vec<Span>>::new();
+    let mut turns = BTreeMap::<SessionKey, Vec<Span>>::new();
     for row in rows {
-        let (harness, session, native, span) =
+        let (harness, session, native, span, project) =
             row.map_err(|error| sqlite_error("read turn times", &error))?;
         if forks.keeps(&harness, &session, native) {
-            turns.entry((harness, session)).or_default().push(span);
+            turns
+                .entry((harness, session, project))
+                .or_default()
+                .push(span);
         }
     }
     Ok(turns)

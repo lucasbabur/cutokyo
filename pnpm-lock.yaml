@@ -36,8 +36,8 @@ importers:
         specifier: 1.2.4
         version: 1.2.4
       '@pydantic/genai-prices':
-        specifier: 0.1.13
-        version: 0.1.13
+        specifier: 0.4.0
+        version: 0.4.0
       '@tauri-apps/api':
         specifier: 2.11.1
         version: 2.11.1
@@ -986,8 +986,8 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  '@pydantic/genai-prices@0.1.13':
-    resolution: {integrity: sha512-kKzGgPFJmKK/muihOFYDtuS8PXYliRFFYWDfzwDFy7bOgyZUnEnDXpBZpo4eT2aM8bz3bXvO50F8AhFSKvMxlw==}
+  '@pydantic/genai-prices@0.4.0':
+    resolution: {integrity: sha512-NVMjVzT5IFznqYEoB/ZHUmM+3GhA1eU6pDTE+PS47bGyHXPg+tBUGkUoYBDanvhwMVJ4L5/PqdIpuL03zXPBRA==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -4335,7 +4335,7 @@ snapshots:
       - react-native-b4a
       - supports-color
 
-  '@pydantic/genai-prices@0.1.13': {}
+  '@pydantic/genai-prices@0.4.0': {}
 
   '@rolldown/binding-android-arm-eabi@1.2.9':
     optional: true

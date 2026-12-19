@@ -22,6 +22,7 @@ import {
   formatCompact,
   formatInteger,
   formatMicros,
+  listPrice,
 } from "../domain/reconcile.js";
 import { routeHref } from "../router.js";
 import {
@@ -114,6 +115,13 @@ const compactions = (rows: readonly HarnessMetrics[]) =>
     rows,
     (row) => row.compactions,
     (row) => (row.compactions === null ? null : row.sessions),
+  );
+
+const repeatedReads = (rows: readonly HarnessMetrics[]) =>
+  sumRatio(
+    rows,
+    (row) => row.fileReads?.repeated ?? null,
+    (row) => row.fileReads?.reads ?? null,
   );
 
 interface Headline {
@@ -266,6 +274,10 @@ function MetricsContent({
           previous={previous?.harnesses ?? null}
         />
         <SlowPrograms metrics={current} />
+        <PersonWaits
+          rows={current.harnesses}
+          previous={previous?.harnesses ?? null}
+        />
         <ToolCallsPanel filters={filters} />
         <RepeatFailures metrics={current} />
         <McpServers metrics={current} />
@@ -328,6 +340,9 @@ function HarnessTable({
               <th scope="col" className="numeric">
                 Compactions /session
               </th>
+              <th scope="col" className="numeric">
+                Repeated reads
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -357,6 +372,7 @@ function HarnessTable({
                   )}
                   {cell((r) => rateText(cacheHits(r)))}
                   {cell((r) => perSessionText(compactions(r)))}
+                  {cell((r) => rateText(repeatedReads(r)))}
                 </tr>
               );
             })}
@@ -441,6 +457,80 @@ function TurnTimePanel({
                         {rateText(before)}
                       </span>
                     )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+function PersonWaits({
+  rows,
+  previous,
+}: {
+  readonly rows: readonly HarnessMetrics[];
+  readonly previous: readonly HarnessMetrics[] | null;
+}) {
+  const waited = rows.filter(
+    ({ personWait }) => personWait.waits + personWait.longWaits > 0,
+  );
+  return (
+    <section className="panel" aria-labelledby="person-waits-heading">
+      <div className="panel__header">
+        <h2 id="person-waits-heading">Waiting for you</h2>
+      </div>
+      {waited.length === 0 ? (
+        <EmptyState
+          compact
+          title="No waits"
+          description="No agent worked a minute and then waited for a reply."
+        />
+      ) : (
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th scope="col">Harness</th>
+              <th scope="col" className="numeric">
+                Median
+              </th>
+              <th scope="col" className="numeric">
+                Total
+              </th>
+              <th scope="col" className="numeric">
+                Over 1h
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {waited.map(({ harness, personWait }) => {
+              const before = previous?.find((row) => row.harness === harness);
+              return (
+                <tr key={harness}>
+                  <th scope="row">
+                    <HarnessLabel harness={harness} />
+                  </th>
+                  <td className="numeric">
+                    {durationText(personWait.medianSeconds)}
+                    {before === undefined ? null : (
+                      <span className="metrics-previous">
+                        {durationText(before.personWait.medianSeconds)}
+                      </span>
+                    )}
+                  </td>
+                  <td className="numeric">
+                    {durationText(personWait.seconds)}
+                    {before === undefined ? null : (
+                      <span className="metrics-previous">
+                        {durationText(before.personWait.seconds)}
+                      </span>
+                    )}
+                  </td>
+                  <td className="numeric">
+                    {formatInteger(personWait.longWaits)}
                   </td>
                 </tr>
               );
@@ -593,10 +683,14 @@ function McpServers({ metrics }: { readonly metrics: SetupMetrics }) {
   );
 }
 
+/** Cost at list prices; "≥" when some of the usage has no known price. */
+function costText(project: SetupMetrics["projects"][number]): string {
+  const cost = listPrice(project.models);
+  if (cost === null) return "—";
+  return `${cost.complete ? "" : "≥ "}${formatMicros(cost.micros)}`;
+}
+
 function Projects({ metrics }: { readonly metrics: SetupMetrics }) {
-  const showCost = metrics.projects.some(
-    (row) => row.providerCostMicros !== null,
-  );
   return (
     <section className="panel panel--span-2" aria-labelledby="projects-heading">
       <div className="panel__header">
@@ -622,11 +716,15 @@ function Projects({ metrics }: { readonly metrics: SetupMetrics }) {
               <th scope="col" className="numeric">
                 Output tokens
               </th>
-              {showCost ? (
-                <th scope="col" className="numeric">
-                  Reported cost
-                </th>
-              ) : null}
+              <th scope="col" className="numeric">
+                At list price
+              </th>
+              <th scope="col" className="numeric">
+                Agents busy
+              </th>
+              <th scope="col" className="numeric">
+                Waiting for you
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -636,13 +734,11 @@ function Projects({ metrics }: { readonly metrics: SetupMetrics }) {
                 <td className="numeric">{formatInteger(row.sessions)}</td>
                 <td className="numeric">{formatCompact(row.inputTokens)}</td>
                 <td className="numeric">{formatCompact(row.outputTokens)}</td>
-                {showCost ? (
-                  <td className="numeric">
-                    {row.providerCostMicros === null
-                      ? "—"
-                      : formatMicros(row.providerCostMicros)}
-                  </td>
-                ) : null}
+                <td className="numeric">{costText(row)}</td>
+                <td className="numeric">{durationText(row.busySeconds)}</td>
+                <td className="numeric">
+                  {durationText(row.personWaitSeconds)}
+                </td>
               </tr>
             ))}
           </tbody>
