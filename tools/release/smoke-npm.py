@@ -256,7 +256,8 @@ def scrubbed_environment(root: Path, npm_cache: Path, egress_guard: Path) -> dic
             "http_proxy": "http://127.0.0.1:9/",
             "https_proxy": "http://127.0.0.1:9/",
             "all_proxy": "http://127.0.0.1:9/",
-            "NODE_OPTIONS": f"--require={egress_guard}",
+            # Node splits this value at spaces unless the path is quoted and escaped.
+            "NODE_OPTIONS": f"--require={json.dumps(os.fspath(egress_guard))}",
             "npm_config_audit": "false",
             "npm_config_cache": os.fspath(npm_cache),
             "npm_config_fund": "false",
