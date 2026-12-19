@@ -215,29 +215,32 @@ async fn resume_session(app: tauri::AppHandle, session_id: String) -> Result<Val
     .map_err(|error| format!("Terminal resume worker failed: {error}"))?
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri implements `CommandArg` for `State`, not `&State`"
-)]
 #[tauri::command]
-fn preview_session_deletion(
-    state: tauri::State<'_, DesktopService>,
-    session_id: &str,
+async fn preview_session_deletion(
+    app: tauri::AppHandle,
+    session_id: String,
 ) -> Result<Value, String> {
-    state.preview_session_deletion(session_id)
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<DesktopService>()
+            .preview_session_deletion(&session_id)
+    })
+    .await
+    .map_err(|error| format!("Deletion preview worker failed: {error}"))?
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri implements `CommandArg` for `State`, not `&State`"
-)]
 #[tauri::command]
-fn delete_session(
-    state: tauri::State<'_, DesktopService>,
-    session_id: &str,
-    preview_token: &str,
+async fn delete_session(
+    app: tauri::AppHandle,
+    session_id: String,
+    preview_token: String,
+    everywhere: bool,
 ) -> Result<Value, String> {
-    state.delete_session(session_id, preview_token)
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<DesktopService>()
+            .delete_session(&session_id, &preview_token, everywhere)
+    })
+    .await
+    .map_err(|error| format!("Deletion worker failed: {error}"))?
 }
 
 #[expect(

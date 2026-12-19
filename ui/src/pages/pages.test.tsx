@@ -371,11 +371,11 @@ describe("desktop route components", () => {
     trigger.focus();
     await user.click(trigger);
     const dialog = await screen.findByRole("dialog", {
-      name: "Delete only this session?",
+      name: "Delete this session?",
     });
     const cancel = within(dialog).getByRole("button", { name: "Cancel" });
-    const confirm = within(dialog).getByRole("button", {
-      name: "Delete selected session",
+    const confirm = await within(dialog).findByRole("button", {
+      name: "Delete everywhere",
     });
     await waitFor(() => {
       expect((confirm as HTMLButtonElement).disabled).toBe(false);
@@ -389,6 +389,63 @@ describe("desktop route components", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(cancel).not.toBe(document.activeElement);
+  });
+
+  it("lists the agent's own copy and deletes it only when asked to", async () => {
+    const base = createBrowserFixtureClient("search-resume");
+    const deleteSession = vi
+      .fn(base.deleteSession)
+      .mockRejectedValueOnce(new Error("Close the session first."));
+    const user = userEvent.setup();
+    renderWithClient(
+      { ...base, deleteSession },
+      <SessionsPage sessionId="session-claude-73A9" />,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Delete session" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("Also kept by Claude Code");
+    expect(within(dialog).getByText(/^4 prompts in /)).toBeTruthy();
+    const everywhere = within(dialog).getByRole("button", {
+      name: "Delete everywhere",
+    });
+    await user.click(everywhere);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Close the session first.",
+    );
+    expect(deleteSession.mock.lastCall?.[2]).toBe(true);
+    await user.click(
+      within(dialog).getByRole("button", { name: "Delete from Cutokyo" }),
+    );
+    expect(deleteSession.mock.lastCall?.[2]).toBe(false);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("offers no deletion everywhere while the agent has the session open", async () => {
+    const base = createBrowserFixtureClient("search-resume");
+    const user = userEvent.setup();
+    renderWithClient(
+      {
+        ...base,
+        previewSessionDeletion: async (id) => {
+          const preview = await base.previewSessionDeletion(id);
+          return {
+            ...preview,
+            agentCopy: { ...preview.agentCopy, blocked: "Close it there." },
+          };
+        },
+      },
+      <SessionsPage sessionId="session-claude-73A9" />,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Delete session" }),
+    );
+    const everywhere = await screen.findByRole("button", {
+      name: "Delete everywhere",
+    });
+    expect((everywhere as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Close it there.")).toBeTruthy();
   });
 
   it("previews and cancels capture without applying native changes", async () => {

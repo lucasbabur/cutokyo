@@ -14,7 +14,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useCommands, useCommandResource } from "../commands/context.js";
 import {
   HARNESS_ORDER,
-  type DeletionPreview,
+  type SessionDeletionPreview,
   type ResumePreview,
   type SessionFilters,
   type SessionRecord,
@@ -575,9 +575,9 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
   );
   const announce = useAnnounce();
   const [resume, setResume] = useState<ResumePreview | "loading" | null>(null);
-  const [deletion, setDeletion] = useState<DeletionPreview | "loading" | null>(
-    null,
-  );
+  const [deletion, setDeletion] = useState<
+    SessionDeletionPreview | "loading" | null
+  >(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
@@ -635,13 +635,15 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
       setActionError(reason instanceof Error ? reason.message : String(reason));
     }
   };
-  const executeDeletion = async () => {
+  const executeDeletion = async (everywhere: boolean) => {
     if (deletion === null || deletion === "loading") return;
+    setActionError(null);
     setActionBusy(true);
     try {
       const result = await commands.deleteSession(
         sessionId,
         deletion.previewToken,
+        everywhere,
       );
       announce("Session deleted.");
       setDeletion(null);
@@ -686,7 +688,7 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
           </>
         }
       />
-      {actionError === null || resume !== null ? null : (
+      {actionError === null || resume !== null || deletion !== null ? null : (
         <p className="form-error" role="alert">
           {actionError}
         </p>
@@ -855,7 +857,7 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
 
       {deletion === null ? null : (
         <Modal
-          title="Delete only this session?"
+          title="Delete this session?"
           onClose={() => setDeletion(null)}
           footer={
             <>
@@ -863,10 +865,20 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
               <Button
                 variant="danger"
                 disabled={deletion === "loading" || actionBusy}
-                onClick={() => void executeDeletion()}
+                onClick={() => void executeDeletion(false)}
               >
-                {actionBusy ? "Deleting…" : "Delete selected session"}
+                Delete from Cutokyo
               </Button>
+              {deletion === "loading" ||
+              deletion.agentCopy.items.length === 0 ? null : (
+                <Button
+                  variant="danger"
+                  disabled={actionBusy || deletion.agentCopy.blocked !== null}
+                  onClick={() => void executeDeletion(true)}
+                >
+                  {actionBusy ? "Deleting…" : "Delete everywhere"}
+                </Button>
+              )}
             </>
           }
         >
@@ -880,7 +892,27 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
                   { term: "Messages", value: deletion.messages },
                 ]}
               />
-              <Disclosure>{deletion.disclosure}</Disclosure>
+              {deletion.agentCopy.items.length === 0 ? null : (
+                <section className="agent-copy">
+                  <h3>
+                    Also kept by {HARNESS_NAMES[deletion.agentCopy.harness]}
+                  </h3>
+                  <ul>
+                    {deletion.agentCopy.items.map((entry) => (
+                      <li key={entry}>{entry}</li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+              {deletion.agentCopy.blocked === null ? null : (
+                <p>{deletion.agentCopy.blocked}</p>
+              )}
+              <Disclosure>{deletion.agentCopy.disclosure}</Disclosure>
+              {actionError === null ? null : (
+                <p className="form-error" role="alert">
+                  {actionError}
+                </p>
+              )}
             </>
           )}
         </Modal>

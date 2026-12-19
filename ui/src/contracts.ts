@@ -487,6 +487,18 @@ export interface DeletionPreview {
   readonly disclosure: string;
 }
 
+export interface SessionDeletionPreview extends DeletionPreview {
+  /** What the agent that recorded the session still keeps of it. */
+  readonly agentCopy: {
+    readonly harness: Harness;
+    /** Everything that would be deleted, one readable line each. */
+    readonly items: readonly string[];
+    /** Why it cannot be deleted now. */
+    readonly blocked: string | null;
+    readonly disclosure: string;
+  };
+}
+
 export interface DeletionReceipt {
   readonly sessions: number;
   readonly rawObservations: number;
@@ -765,10 +777,12 @@ export interface CommandClient {
   getSetupMetrics(filters: ToolCallFilters): Promise<SetupMetricsResponse>;
   previewResume(sessionId: string): Promise<ResumePreview>;
   resumeSession(sessionId: string): Promise<ActionReceipt>;
-  previewSessionDeletion(sessionId: string): Promise<DeletionPreview>;
+  previewSessionDeletion(sessionId: string): Promise<SessionDeletionPreview>;
   deleteSession(
     sessionId: string,
     previewToken: string,
+    /** Also deletes the copy kept by the agent that recorded it. */
+    everywhere: boolean,
   ): Promise<DeletionReceipt>;
   previewRetention(days: number): Promise<RetentionPreview>;
   applyRetention(previewToken: string): Promise<DeletionReceipt>;

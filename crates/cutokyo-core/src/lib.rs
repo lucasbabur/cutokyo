@@ -14,6 +14,7 @@ pub mod ingest;
 pub mod inventory_management;
 pub mod mcp;
 pub mod mcp_config;
+mod native_copy;
 pub mod plugin;
 pub mod proxy;
 pub mod redaction;

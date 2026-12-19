@@ -17,7 +17,7 @@ import type {
   DashboardResponse,
   EncryptionReceipt,
   EncryptionStatus,
-  DeletionPreview,
+  SessionDeletionPreview,
   DeletionReceipt,
   DesktopCapabilities,
   DesktopSettings,
@@ -111,9 +111,15 @@ export function createTauriCommandClient(): CommandClient {
     resumeSession: (sessionId: string) =>
       command<ActionReceipt>("resume_session", { sessionId }),
     previewSessionDeletion: (sessionId: string) =>
-      command<DeletionPreview>("preview_session_deletion", { sessionId }),
-    deleteSession: (sessionId: string, previewToken: string) =>
-      command<DeletionReceipt>("delete_session", { sessionId, previewToken }),
+      command<SessionDeletionPreview>("preview_session_deletion", {
+        sessionId,
+      }),
+    deleteSession: (sessionId, previewToken, everywhere) =>
+      command<DeletionReceipt>("delete_session", {
+        sessionId,
+        previewToken,
+        everywhere,
+      }),
     previewRetention: (days: number) =>
       command<RetentionPreview>("preview_retention", { days }),
     applyRetention: (previewToken: string) =>
