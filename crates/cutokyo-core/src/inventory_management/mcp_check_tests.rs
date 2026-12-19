@@ -2,7 +2,7 @@
 use std::{
     fs,
     io::{Read, Write},
-    net::TcpListener,
+    net::{Shutdown, TcpListener},
     path::Path,
 };
 
@@ -28,7 +28,7 @@ fn roots(home: &Path) -> InventoryRoots {
 
 fn home() -> Result<(tempfile::TempDir, std::path::PathBuf), std::io::Error> {
     let directory = tempfile::tempdir()?;
-    let home = fs::canonicalize(directory.path())?;
+    let home = directory.path().to_owned();
     Ok((directory, home))
 }
 
@@ -47,6 +47,10 @@ fn http_server(response: &'static str) -> Result<String, std::io::Error> {
             let mut request = [0_u8; 8192];
             let _read = stream.read(&mut request);
             let _written = stream.write_all(response.as_bytes());
+            // Closing with unread input resets the connection and can lose the answer.
+            let _shut = stream.shutdown(Shutdown::Write);
+            let _limited = stream.set_read_timeout(Some(Duration::from_secs(1)));
+            while matches!(stream.read(&mut request), Ok(1..)) {}
         }
     });
     Ok(url)
