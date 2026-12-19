@@ -190,6 +190,7 @@ jobs:
           test -n "$npm_directory"
           # The MCP registry accepts a package only when it names its registry entry.
           (cd "$npm_directory" && npm pkg set mcpName=io.github.lucasbabur/cutokyo)
+          python3 tools/release/patch-npm-installer.py "$npm_directory"
           python3 tools/scripts/source-snapshot.py --root "${{ github.workspace }}" --manifest "$RUNNER_TEMP/npm-pack-source.json" -- npm pack "./$npm_directory" --pack-destination ./global-installers
           mkdir -p global-installers/npm-dependencies
           cp tests/fixtures/release/detect-libc-2.1.2.tgz global-installers/npm-dependencies/

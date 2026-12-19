@@ -412,7 +412,7 @@ def main() -> int:
     input_digests = {label: sha256(path) for label, path in source_inputs.items()}
     executable_digest = archived_executable_digest(source_inputs["native archive"])
 
-    with tempfile.TemporaryDirectory(prefix="cutokyo-npm-smoke-") as temporary_name:
+    with tempfile.TemporaryDirectory(prefix="cutokyo npm smoke ") as temporary_name:
         root = Path(temporary_name)
         root.chmod(0o700)
         inputs = root / "inputs"
