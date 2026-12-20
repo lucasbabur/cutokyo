@@ -138,7 +138,7 @@ describe("Cutokyo native Tauri application", () => {
       await messageCount.waitForDisplayed();
       assert.equal(await deletedSession.getText(), "Native exact resume 73A9");
       assert.equal(await messageCount.getText(), "1");
-      await $("button=Delete selected session").click();
+      await $("button=Delete from Cutokyo").click();
 
       const returnedSessionsHeading = await $("h1=Sessions");
       await returnedSessionsHeading.waitForDisplayed();

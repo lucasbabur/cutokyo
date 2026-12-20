@@ -61,7 +61,7 @@ const VALID_CASES = new Set([
 ]);
 
 const DELETION_DISCLOSURE =
-  "This removes the selected history from Cutokyo. Copies can remain in your backups and in free disk space until they are overwritten.";
+  "This removes the selected history from Cutokyo. Copies can remain in your backups and in unused database or disk space until it is overwritten.";
 
 function wait(milliseconds = 18): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -559,7 +559,23 @@ export function createBrowserFixtureClient(
       const session = await client.getSession(sessionId);
       const preview = deletionPreview([session], "delete-session");
       previews.set(preview.previewToken, preview);
-      return structuredClone(preview);
+      return {
+        ...structuredClone(preview),
+        agentCopy: {
+          harness: session.harness,
+          items:
+            session.harness === "claude_code"
+              ? [
+                  "4 prompts in /home/lucas/.claude/history.jsonl",
+                  `/home/lucas/.claude/file-history/${sessionId}`,
+                  `/home/lucas/.claude/projects/-home-lucas-app/${sessionId}.jsonl`,
+                ]
+              : [],
+          blocked: null,
+          disclosure:
+            "Copies can remain in your backups, in other sessions that quote or continue this one, in temporary files Claude Code made, and in unused database or disk space until it is overwritten.",
+        },
+      };
     },
     async deleteSession(sessionId: string, previewToken: string) {
       await wait();

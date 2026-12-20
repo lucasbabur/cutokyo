@@ -162,7 +162,7 @@ fn stored_detail_keeps_per_event_provenance_and_latest_summary() -> TestResult {
     let token = preview["previewToken"]
         .as_str()
         .ok_or("missing preview token")?;
-    let receipt = owner.delete_session("session:detail", token)?;
+    let receipt = owner.delete_session("session:detail", token, false)?;
     assert_eq!(receipt["messages"], 3);
     assert_eq!(receipt["summaries"], 2);
     assert!(owner.session_detail("session:detail").is_err());

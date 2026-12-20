@@ -135,6 +135,23 @@ One-session deletion, retention application, and delete-all remove linked raw,
 derived, FTS, and summary rows from the active Cutokyo database. Destructive
 commands preview their scope and require exact confirmation.
 
+One-session deletion can also delete the copy kept by the agent that recorded it
+(**Delete everywhere**, or `sessions delete --everywhere`). The preview lists every
+item:
+
+- **Codex and OpenCode** run their own delete commands. Cutokyo also removes the
+  session's lines from Codex's prompt history and OpenCode's saved diff, which those
+  commands leave.
+- **Claude Code:** the transcripts, the session's folders (subagents, tool results, file
+  history, environment) and its lines in the prompt history.
+- **Antigravity:** the conversation and its subagents, their lines in the prompt history,
+  and their rows in the conversation index, which holds the full text.
+
+A session that is open, was used in the last two minutes, or changed since the preview is
+not deleted. The agent's copy goes first, so a failure leaves the session listed in
+Cutokyo and the deletion can be repeated. Copies stay in backups, in sessions that quote
+or continue the deleted one, and in temporary files the agent made, such as pasted text.
+
 This is logical deletion, not certified secure erasure. It cannot alter existing
 backups, filesystem snapshots, SSD remapping, previously exported bundles, or
 all historical WAL pages. Checkpointing or vacuuming may reduce ordinary local

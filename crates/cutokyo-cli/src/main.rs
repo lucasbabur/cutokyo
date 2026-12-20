@@ -227,6 +227,9 @@ enum SessionsCommand {
     /// Preview one-session deletion; confirmation must repeat the ID.
     Delete {
         session_id: String,
+        /// Also delete the copy kept by the agent that recorded it.
+        #[arg(long)]
+        everywhere: bool,
         #[arg(long, value_name = "SESSION_ID")]
         confirm_session: Option<String>,
     },
@@ -701,6 +704,58 @@ fn run(
     }
 }
 
+/// Previews, or deletes when confirmed, one session here and optionally in its agent.
+fn delete_session(
+    app: &Application,
+    paths: &RuntimePaths,
+    session_id: &str,
+    everywhere: bool,
+    confirm_session: Option<&str>,
+) -> Result<CommandSuccess, ContractError> {
+    let queries = app.open_read_only(&paths.database_file)?;
+    let session = queries
+        .session(session_id)?
+        .ok_or_else(|| ContractError::new(ErrorCode::NotFound, "session was not found"))?;
+    let native = if everywhere {
+        let roots = HistoryRoots::discover()?;
+        Some((app.native_copy(&session, &roots), roots))
+    } else {
+        None
+    };
+    if confirm_session.is_none() {
+        return json_success(
+            "sessions.delete",
+            &json!({
+                "preview": true,
+                "session": session,
+                "required_confirmation": session_id,
+                "agent_copy": native.as_ref().map(|(copy, _)| json!({
+                    "items": copy.items(),
+                    "blocked": copy.blocked(),
+                })),
+                "disclosure": native.as_ref().map_or_else(
+                    || cutokyo_core::app::DELETION_DISCLOSURE.to_owned(),
+                    |(copy, _)| copy.disclosure(),
+                ),
+            }),
+        );
+    }
+    if confirm_session != Some(session_id) {
+        return Err(ContractError::new(
+            ErrorCode::InvalidInput,
+            "session deletion confirmation must exactly repeat the session ID",
+        ));
+    }
+    drop(queries);
+    let owner = LockOwner::current("cli", None)?;
+    let core = app.open_local(&paths.database_file, &paths.spool_dir, owner)?;
+    let receipt = match &native {
+        Some((copy, roots)) => core.delete_session_everywhere(&session.session_id, copy, roots)?,
+        None => core.delete_session(&session.session_id)?,
+    };
+    json_success("sessions.delete", &receipt)
+}
+
 fn sessions(
     app: &Application,
     paths: &RuntimePaths,
@@ -740,35 +795,15 @@ fn sessions(
         }
         SessionsCommand::Delete {
             session_id,
+            everywhere,
             confirm_session,
-        } => {
-            let queries = app.open_read_only(&paths.database_file)?;
-            let session = queries
-                .session(&session_id)?
-                .ok_or_else(|| ContractError::new(ErrorCode::NotFound, "session was not found"))?;
-            if confirm_session.is_none() {
-                return json_success(
-                    "sessions.delete",
-                    &json!({
-                        "preview": true,
-                        "session": session,
-                        "required_confirmation": session_id,
-                        "disclosure": cutokyo_core::app::DELETION_DISCLOSURE
-                    }),
-                );
-            }
-            if confirm_session.as_deref() != Some(session_id.as_str()) {
-                return Err(ContractError::new(
-                    ErrorCode::InvalidInput,
-                    "session deletion confirmation must exactly repeat the session ID",
-                ));
-            }
-            drop(queries);
-            let owner = LockOwner::current("cli", None)?;
-            let core = app.open_local(&paths.database_file, &paths.spool_dir, owner)?;
-            let receipt = core.delete_session(&session.session_id)?;
-            json_success("sessions.delete", &receipt)
-        }
+        } => delete_session(
+            app,
+            paths,
+            &session_id,
+            everywhere,
+            confirm_session.as_deref(),
+        ),
         SessionsCommand::DeleteAll { confirm } => {
             if confirm.is_none() {
                 let queries = app.open_read_only(&paths.database_file)?;

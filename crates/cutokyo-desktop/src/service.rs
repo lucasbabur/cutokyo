@@ -216,7 +216,7 @@ impl Default for PersistedDesktopState {
 #[derive(Clone, Debug)]
 enum PendingAction {
     CaptureSetup(Box<cutokyo_core::app::CaptureSetupPlan>),
-    DeleteSession(SessionId),
+    DeleteSession(SessionId, Box<cutokyo_core::app::NativeCopy>),
     Retention(RetentionPlan),
     BackupRestore(cutokyo_core::app::BackupRestorePlan),
 }
@@ -1069,10 +1069,21 @@ impl DesktopService {
         let id = SessionId::parse(session_id.to_owned()).map_err(contract_error)?;
         let result = self.find_session(&id)?;
         let counts = self.core()?.preview_session_deletion(&id)?;
+        let native = match self.history_roots() {
+            Ok(roots) => self.application.native_copy(&result, &roots),
+            Err(reason) => cutokyo_core::app::NativeCopy::unavailable(result.harness, &reason),
+        };
+        let native_view = json!({
+            "harness": result.harness,
+            "items": native.items(),
+            "blocked": native.blocked(),
+            "disclosure": native.disclosure(),
+        });
         let token = action_token("delete");
-        self.mutable()?
-            .pending
-            .insert(token.clone(), PendingAction::DeleteSession(id));
+        self.mutable()?.pending.insert(
+            token.clone(),
+            PendingAction::DeleteSession(id, Box::new(native)),
+        );
         Ok(json!({
             "previewToken": token,
             "sessionIds": [result.session_id.as_str()],
@@ -1082,33 +1093,56 @@ impl DesktopService {
             "summaries": counts.summaries,
             "ftsRows": counts.fts_rows,
             "disclosure": counts.disclosure,
+            "agentCopy": native_view,
         }))
     }
 
+    /// Where the agents keep their sessions, as the last import saw them.
+    fn history_roots(&self) -> Result<HistoryRoots, String> {
+        let known = self
+            .history_import
+            .lock()
+            .map_err(|_| "History import lock unavailable")?
+            .roots
+            .clone();
+        known.map_or_else(|| HistoryRoots::discover().map_err(contract_error), Ok)
+    }
+
+    /// Deletes one previewed session from Cutokyo and, with `everywhere`, from its agent.
     pub(crate) fn delete_session(
         &self,
         session_id: &str,
         preview_token: &str,
+        everywhere: bool,
     ) -> Result<Value, String> {
         let id = SessionId::parse(session_id.to_owned()).map_err(contract_error)?;
-        {
+        let native = {
             let state = self.mutable()?;
             match state.pending.get(preview_token) {
-                Some(PendingAction::DeleteSession(preview_id)) if preview_id == &id => {}
+                Some(PendingAction::DeleteSession(preview_id, native)) if preview_id == &id => {
+                    native.clone()
+                }
                 _ => {
                     return Err(
                         "Deletion preview expired or does not match this session.".to_owned()
                     );
                 }
             }
-        }
-        let receipt = match &*self.core()? {
-            DesktopCore::Owner(core) => core.delete_session(&id).map_err(contract_error)?,
+        };
+        // The agent's own delete command can take seconds, so the lock is not held.
+        let owner = match &*self.core()? {
+            DesktopCore::Owner(core) => Arc::clone(core),
             DesktopCore::ReadOnly(_) => {
                 return Err(READ_ONLY_WINDOW.to_owned());
             }
             DesktopCore::Unavailable(message) => return Err(message.clone()),
         };
+        let receipt = if everywhere {
+            owner.delete_session_everywhere(&id, &native, &self.history_roots()?)
+        } else {
+            owner.delete_session(&id)
+        }
+        .map_err(contract_error)?;
         self.mutable()?.pending.remove(preview_token);
         Ok(deletion_receipt_value(&receipt))
     }
@@ -3270,10 +3304,13 @@ mod tests {
             .ok_or("missing deletion token")?;
         assert!(
             service
-                .delete_session("session:older-hit-0500", token)
+                .delete_session("session:older-hit-0500", token, false)
                 .is_err()
         );
-        assert_eq!(service.delete_session(selected, token)?["sessions"], 1);
+        assert_eq!(
+            service.delete_session(selected, token, false)?["sessions"],
+            1
+        );
         assert!(service.session_detail(selected).is_err());
         assert!(reader.session_detail(selected).is_err());
         assert!(service.preview_resume(selected).is_err());
@@ -3312,8 +3349,12 @@ mod tests {
         let token = preview["previewToken"]
             .as_str()
             .ok_or_else(|| "missing deletion token".to_owned())?;
-        assert!(service.delete_session("session:wrong", token).is_err());
-        let receipt = service.delete_session(session_id, token)?;
+        assert!(
+            service
+                .delete_session("session:wrong", token, false)
+                .is_err()
+        );
+        let receipt = service.delete_session(session_id, token, false)?;
         assert_eq!(receipt["sessions"], 1);
         assert!(service.session_detail(session_id).is_err());
         Ok(())

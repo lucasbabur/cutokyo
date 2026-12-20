@@ -105,6 +105,49 @@ fn fresh_profile_shows_past_sessions_and_resumes_the_exact_native_target() -> Te
 }
 
 #[test]
+fn deleting_everywhere_removes_the_transcript_and_a_reimport_finds_nothing() -> TestResult {
+    let world = tempfile::tempdir()?;
+    let service = DesktopService::open(test_paths(world.path())?)?;
+    let roots = roots(world.path())?;
+    let transcript = roots
+        .claude
+        .join("projects")
+        .join("-synthetic-app")
+        .join(format!("{SESSION}.jsonl"));
+    let age = |hours| -> TestResult {
+        fs::File::options()
+            .write(true)
+            .open(&transcript)?
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_hours(hours))?;
+        Ok(())
+    };
+    age(1)?;
+    service.set_history_roots(roots);
+    drive(&service)?;
+    let id = service.search_sessions(&SessionFilters::default())?["sessions"][0]["id"]
+        .as_str()
+        .ok_or("session id")?
+        .to_owned();
+    let preview = service.preview_session_deletion(&id)?;
+    assert_eq!(preview["agentCopy"]["items"], json!([transcript]));
+    assert!(preview["agentCopy"]["blocked"].is_null());
+    let token = preview["previewToken"].as_str().ok_or("token")?;
+
+    // The session moved on after the preview: neither copy is deleted.
+    age(0)?;
+    assert!(service.delete_session(&id, token, true).is_err());
+    assert!(transcript.exists());
+    assert!(service.session_detail(&id).is_ok());
+
+    age(1)?;
+    assert_eq!(service.delete_session(&id, token, true)?["sessions"], 1);
+    assert!(!transcript.exists());
+    assert!(service.session_detail(&id).is_err());
+    assert_eq!(drive(&service)?, 0);
+    Ok(())
+}
+
+#[test]
 fn read_only_windows_never_import() -> TestResult {
     let world = tempfile::tempdir()?;
     let paths = test_paths(world.path())?;

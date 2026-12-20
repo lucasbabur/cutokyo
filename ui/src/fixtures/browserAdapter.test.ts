@@ -57,7 +57,7 @@ describe("isolated browser fixtures", () => {
   it("deletes only the previewed session and preserves its neighbor", async () => {
     const client = createBrowserFixtureClient("retention-delete");
     const preview = await client.previewSessionDeletion("delete-me-73A9");
-    await client.deleteSession("delete-me-73A9", preview.previewToken);
+    await client.deleteSession("delete-me-73A9", preview.previewToken, false);
     expect(client.fixtureAudit().sessionIds).toEqual(["keep-me-73A9"]);
   });
 

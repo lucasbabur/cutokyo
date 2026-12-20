@@ -39,6 +39,7 @@ pub use crate::{
         McpCheck, McpCheckTarget, McpStatus, SyncAction, SyncConflict, SyncPlan, SyncRequest,
         SyncSkip,
     },
+    native_copy::NativeCopy,
     store::{
         BackupInfo, BackupManifest, BackupRestorePlan, CheckpointMode, CheckpointResult,
         ConnectionEvidence, DELETE_ALL_CONFIRMATION, DELETION_DISCLOSURE, DeletionReceipt,

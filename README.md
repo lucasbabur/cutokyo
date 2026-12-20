@@ -219,6 +219,7 @@ cutokyo capture-setup --harness claude_code --uninstall
 cutokyo retention preview --days 30 --write-plan retention-plan.json
 cutokyo retention apply --plan retention-plan.json --confirm-digest DIGEST
 cutokyo sessions delete SESSION_ID --confirm-session SESSION_ID
+cutokyo sessions delete SESSION_ID --everywhere  # preview, with the agent's own copy
 cutokyo sessions delete-all --confirm 'DELETE ALL LOCAL HISTORY'
 
 cutokyo config list --show-origin

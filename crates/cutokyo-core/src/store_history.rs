@@ -654,6 +654,91 @@ pub fn antigravity_conversations(
         .map_err(|error| sqlite_error("read Antigravity conversation index", &error))
 }
 
+/// Deletes conversations from Antigravity's index, which also holds their full text.
+///
+/// # Errors
+///
+/// Returns an error, with nothing deleted, when the index is busy or its layout changed.
+pub fn delete_antigravity_conversations(
+    path: &std::path::Path,
+    ids: &std::collections::BTreeSet<String>,
+) -> Result<()> {
+    let failed = |error: rusqlite::Error| sqlite_error("delete from Antigravity's index", &error);
+    let mut connection = rusqlite::Connection::open_with_flags(
+        path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(failed)?;
+    connection
+        .busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(failed)?;
+    // Overwrites the freed pages, so the text does not linger in the file.
+    connection
+        .pragma_update(None, "secure_delete", "ON")
+        .map_err(failed)?;
+    let transaction = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(failed)?;
+    for table in [
+        "conversations_fts",
+        "conversation_parents",
+        "conversation_summaries",
+    ] {
+        let exists = transaction
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = ?1)",
+                [table],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(failed)?;
+        if !exists {
+            continue;
+        }
+        for id in ids {
+            transaction
+                .execute(
+                    &format!("DELETE FROM {table} WHERE conversation_id = ?1"),
+                    [id],
+                )
+                .map_err(failed)?;
+        }
+        if table == "conversations_fts" {
+            // Deleted words stay in the search index until it is merged.
+            transaction
+                .execute(
+                    "INSERT INTO conversations_fts(conversations_fts) VALUES('optimize')",
+                    [],
+                )
+                .map_err(failed)?;
+        }
+    }
+    transaction.commit().map_err(failed)
+}
+
+/// One `OpenCode` session and its subagent sessions, each with its last change in
+/// milliseconds since 1970; empty when the session is not there.
+///
+/// # Errors
+///
+/// Returns an error when the database cannot be opened or its layout is not understood.
+pub fn opencode_session_tree(path: &std::path::Path, id: &str) -> Result<Vec<(String, u64)>> {
+    let failed = |error: rusqlite::Error| sqlite_error("read OpenCode's sessions", &error);
+    let connection = open_native_read_only(path, "OpenCode")?;
+    let mut statement = connection
+        .prepare(
+            "WITH RECURSIVE tree(id) AS (SELECT id FROM session WHERE id = ?1 UNION SELECT session.id FROM session JOIN tree ON session.parent_id = tree.id) SELECT id, time_updated FROM session WHERE id IN tree ORDER BY id",
+        )
+        .map_err(failed)?;
+    statement
+        .query_map([id], |row| {
+            let updated = u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0);
+            Ok((row.get(0)?, updated))
+        })
+        .map_err(failed)?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(failed)
+}
+
 /// Read-only handle to an `OpenCode` database.
 pub struct OpenCodeDatabase {
     connection: rusqlite::Connection,

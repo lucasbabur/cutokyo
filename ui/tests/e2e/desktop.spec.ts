@@ -146,11 +146,11 @@ test("retention and delete-all cancellation are previewed; one-session deletion 
     "/?jev_case=retention-delete-confirmation#/sessions/delete-me-73A9",
   );
   await page.getByRole("button", { name: "Delete session" }).click();
-  const one = page.getByRole("dialog", { name: "Delete only this session?" });
+  const one = page.getByRole("dialog", { name: "Delete this session?" });
   await expect(
     one.getByText(/Copies can remain in your backups/i),
   ).toBeVisible();
-  await one.getByRole("button", { name: "Delete selected session" }).click();
+  await one.getByRole("button", { name: "Delete from Cutokyo" }).click();
   await expect
     .poll(async () => (await fixtureAudit(page)).sessionIds)
     .toEqual(["keep-me-73A9"]);

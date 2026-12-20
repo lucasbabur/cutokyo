@@ -6866,6 +6866,7 @@ pub use history::{
     AntigravityConversationRow, HistoryBatchOutcome, HistoryImportPolicy, HistorySourceState,
     HistorySourceStatus, HistorySourceSummary, OpenCodeDatabase, OpenCodeMessageRow,
     OpenCodePartRow, OpenCodeSessionRow, antigravity_conversations,
+    delete_antigravity_conversations, opencode_session_tree,
 };
 
 #[cfg(test)]
