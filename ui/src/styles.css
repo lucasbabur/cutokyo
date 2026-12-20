@@ -4975,6 +4975,12 @@
     font-size: var(--font-size-2xs);
   }
 
+  .metrics-failing {
+    display: block;
+    color: var(--danger-text);
+    font-size: var(--font-size-2xs);
+  }
+
   .metrics-names {
     display: flex;
     flex-wrap: wrap;

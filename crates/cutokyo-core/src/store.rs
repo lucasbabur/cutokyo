@@ -6826,6 +6826,10 @@ pub use metrics::{
     SessionUsage, SetupMetrics, WarmupCurve, command_program, mcp_server, unused_names,
 };
 
+#[path = "store_waits.rs"]
+mod waits;
+pub use waits::{SlowProgram, TurnTime};
+
 #[path = "store_inline_programs.rs"]
 mod inline_programs;
 pub use inline_programs::{

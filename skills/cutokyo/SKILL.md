@@ -25,6 +25,13 @@ Pick the branch:
   example. `heaviestSessions` lists the top token users; input tokens per finished
   call far above the rest means a long-lived lead re-reading its whole context.
   Subtract `oneShotSessions` (headless one-shots) before comparing per-session rates.
+- **MCP server status** (which server is down): `mcpServers` in `cutokyo_agent_metrics`.
+  `failuresSince` above zero means it has only failed since `lastSucceededAt`. This is
+  evidence from past calls, so confirm with one live call before reporting it down.
+- **What agents wait for** (slow commands, the compute bottleneck, polling, subagents,
+  the person): `turnTime` and `slowPrograms` in `cutokyo_agent_metrics`. Divide each
+  kind by `turnSeconds`; `turnSeconds - waitingSeconds` is the model. Kinds overlap
+  when subagents run in parallel, so compare them instead of adding them up.
 - **Scripts agents keep rewriting** (python/node heredocs, `-c`/`-e` one-offs):
   `cutokyo_inline_programs`. Start with its `libraries` grouping, then read the
   bodies of the leads before proposing a reusable tool.

@@ -244,6 +244,29 @@ export interface HarnessMetrics {
   readonly cacheInputTokens: number | null;
   readonly cacheReadTokens: number | null;
   readonly medianAutonomySeconds: number | null;
+  /** Null when the harness does not record when turns end. */
+  readonly turnTime: TurnTime | null;
+}
+
+/** Seconds of finished turns by what the agent waited for; kinds can overlap. */
+export interface TurnTime {
+  readonly turnSeconds: number;
+  /** Time with any tool call open; the rest is the model working. */
+  readonly waitingSeconds: number;
+  readonly commandSeconds: number;
+  /** Shell commands that sleep or watch until something else finishes. */
+  readonly pollingSeconds: number;
+  readonly agentSeconds: number;
+  readonly personSeconds: number;
+  readonly otherToolSeconds: number;
+}
+
+interface SlowProgram {
+  readonly program: string;
+  readonly toolName: string;
+  readonly calls: number;
+  readonly seconds: number;
+  readonly longestSeconds: number;
 }
 
 interface RepeatFailure {
@@ -286,6 +309,10 @@ interface McpServerMetrics {
   readonly server: string;
   readonly calls: number;
   readonly failed: number;
+  /** Null when no call succeeded. */
+  readonly lastSucceededAt: string | null;
+  /** Failed calls after the last success, refusals excluded. */
+  readonly failuresSince: number;
 }
 
 interface ProjectUsage {
@@ -300,6 +327,7 @@ interface ProjectUsage {
 export interface SetupMetrics {
   readonly harnesses: readonly HarnessMetrics[];
   readonly repeatFailures: readonly RepeatFailure[];
+  readonly slowPrograms: readonly SlowProgram[];
   readonly failureKinds: readonly FailureKind[];
   readonly heaviestSessions: readonly SessionUsage[];
   readonly mcpServers: readonly McpServerMetrics[];

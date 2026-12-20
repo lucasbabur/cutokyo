@@ -16,6 +16,7 @@ use crate::redaction::{RedactionBoundary, Redactor};
 use super::{
     ContractError, ErrorCode, Harness, ReadStore, Result, Timestamp, open_read_connection,
     sqlite_error,
+    waits::{SlowProgram, TurnTime, Waits, read_waits},
 };
 
 /// Most repeat-failure programs returned.
@@ -98,7 +99,7 @@ const FAILURE_KINDS: [(&str, &[&str]); 11] = [
 const OTHER_FAILURE: &str = "other";
 
 /// Native names of shell-execution tools.
-const SHELL_TOOLS: [&str; 3] = ["Bash", "shell", "bash"];
+pub(super) const SHELL_TOOLS: [&str; 3] = ["Bash", "shell", "bash"];
 /// Failed-call outputs written when a rule, hook, the person or worktree isolation
 /// refused the call, so the agent made no mistake.
 const BLOCKED_PREFIXES: [&str; 7] = [
@@ -207,6 +208,8 @@ pub struct HarnessMetrics {
     pub cache_read_tokens: Option<u64>,
     /// Median seconds from a human message to the agent's last reply or tool call before the next one.
     pub median_autonomy_seconds: Option<u64>,
+    /// What finished turns spent their time on, when the harness records turn ends.
+    pub turn_time: Option<TurnTime>,
 }
 
 /// Agent failures (failed calls that were not blocked) split by
@@ -254,6 +257,31 @@ pub struct McpServerMetrics {
     pub calls: u64,
     /// Failed calls.
     pub failed: u64,
+    /// When the newest successful call started; null when none succeeded.
+    pub last_succeeded_at: Option<String>,
+    /// Failed calls after that one, refusals excluded: above zero, the server may be down.
+    pub failures_since: u64,
+}
+
+/// Calls of one MCP server, gathered in session order.
+#[derive(Default)]
+struct ServerTally {
+    calls: u64,
+    failed: u64,
+    last_success: Option<(i64, String)>,
+    failed_at: Vec<i64>,
+}
+
+impl ServerTally {
+    fn record(&mut self, state: &str, blocked: bool, at: (i64, String)) {
+        self.calls += 1;
+        self.failed += u64::from(state == "failed");
+        if state == "succeeded" {
+            self.last_success = self.last_success.take().max(Some(at));
+        } else if state == "failed" && !blocked {
+            self.failed_at.push(at.0);
+        }
+    }
 }
 
 /// Token use for one project.
@@ -319,6 +347,8 @@ pub struct SetupMetrics {
     pub harnesses: Vec<HarnessMetrics>,
     /// Programs failing at least three times, most failures first.
     pub repeat_failures: Vec<RepeatFailure>,
+    /// Shell programs agents waited for, most total time first.
+    pub slow_programs: Vec<SlowProgram>,
     /// Agent failures by cause, most failures first.
     pub failure_kinds: Vec<FailureKind>,
     /// Sessions with the most tokens, largest first.
@@ -401,6 +431,12 @@ fn is_correction(text: &str) -> bool {
 
 /// Steps skipped when another step follows them.
 const SETUP_STEPS: [&str; 6] = ["cd", "sleep", "export", "set", "pushd", "source"];
+/// Programs that finish at once, so a command that also runs another program spends
+/// its time on that one.
+const QUICK_PROGRAMS: [&str; 24] = [
+    ".", "[", "cat", "chmod", "cp", "date", "echo", "grep", "head", "ls", "mkdir", "mv", "printf",
+    "pwd", "read", "rg", "rm", "sed", "tail", "test", "touch", "true", "wc", "which",
+];
 /// Programs that run the next word as the real program.
 const WRAPPERS: [&str; 8] = [
     "timeout", "env", "nice", "nohup", "time", "sudo", "stdbuf", "exec",
@@ -431,6 +467,17 @@ fn is_duration(token: &str) -> bool {
 /// variable assignments, wrappers (`timeout`, `env`) and loop headers are skipped.
 #[must_use]
 pub fn command_program(command: &str) -> Option<String> {
+    first_program(command, &[])
+}
+
+/// Names the program a shell command spends its time on: the first that is not quick,
+/// or the first of all. Expects a command without heredoc bodies.
+pub(super) fn timed_program(command: &str) -> Option<String> {
+    first_program(command, &QUICK_PROGRAMS).or_else(|| command_program(command))
+}
+
+/// The first program of a command that is neither a setup step nor in `skipped`.
+fn first_program(command: &str, skipped: &[&str]) -> Option<String> {
     let steps = command.replace('\n', " ; ");
     let tokens = shlex::split(&steps)
         .unwrap_or_else(|| steps.split_whitespace().map(str::to_owned).collect());
@@ -438,7 +485,7 @@ pub fn command_program(command: &str) -> Option<String> {
     for raw in &tokens {
         let ends_step = raw.ends_with(';');
         let token = raw.trim_end_matches(';');
-        let separator = token.is_empty() || matches!(token, "&&" | "||" | ";");
+        let separator = token.is_empty() || matches!(token, "&&" | "||" | ";" | "|");
         match skipping {
             Skipping::SetupStep => {
                 if ends_step || separator {
@@ -463,7 +510,7 @@ pub fn command_program(command: &str) -> Option<String> {
             continue;
         }
         let program = token.rsplit('/').next().unwrap_or(token);
-        if SETUP_STEPS.contains(&program) {
+        if SETUP_STEPS.contains(&program) || skipped.contains(&program) {
             if !ends_step {
                 skipping = Skipping::SetupStep;
             }
@@ -571,7 +618,7 @@ pub(super) fn shell_tools_sql() -> String {
 }
 
 /// Whether a failed call was refused rather than attempted.
-fn blocked_sql() -> String {
+pub(super) fn blocked_sql() -> String {
     let prefixes = BLOCKED_PREFIXES
         .map(|prefix| {
             format!(
@@ -682,8 +729,13 @@ impl ReadStore {
             }
         }
         let projects = projects.into_iter().map(|(_, project)| project).collect();
+        let Waits {
+            mut turn_time,
+            slow_programs,
+        } = read_waits(&transaction, &bounds)?;
         let metrics = SetupMetrics {
             repeat_failures: repeat_failures(calls.failing_programs),
+            slow_programs,
             failure_kinds: failure_kinds(calls.failure_kinds),
             heaviest_sessions,
             mcp_servers: mcp_servers(calls.servers),
@@ -710,6 +762,7 @@ impl ReadStore {
                         cache_input_tokens: acc.cache.map(|cache| cache.0),
                         cache_read_tokens: acc.cache.map(|cache| cache.1),
                         median_autonomy_seconds: median(&mut acc.spans),
+                        turn_time: turn_time.remove(&name),
                     })
                 })
                 .collect::<Result<Vec<_>>>()?,
@@ -762,8 +815,8 @@ struct CallTally {
     projects: BTreeMap<Option<String>, WarmupCurve>,
     /// Agent failures per shell program, by native tool name.
     failing_programs: BTreeMap<String, BTreeMap<String, u64>>,
-    /// Calls and failures per MCP server.
-    servers: BTreeMap<String, (u64, u64)>,
+    /// Calls per MCP server.
+    servers: BTreeMap<String, ServerTally>,
     /// Calls per skill.
     skills: BTreeMap<String, u64>,
     /// Agent failures per kind, with the tool and output of the first one.
@@ -785,7 +838,8 @@ fn calls_sql() -> String {
                     CASE WHEN s.harness = 'opencode' AND t.tool_name = 'skill'
                          THEN json_extract(t.input_json, '$.name') END,
                     CASE WHEN s.harness <> 'claude_code' AND instr(t.input_json, 'SKILL.md') > 0
-                         THEN t.input_json END
+                         THEN t.input_json END,
+                    t.started_at_epoch, t.started_at
              FROM sessions s CROSS JOIN tool_calls t
              WHERE t.session_id = s.session_id AND t.started_at_epoch >= ?1 AND t.started_at_epoch < ?2
                AND (?3 IS NULL OR s.harness = ?3)
@@ -849,9 +903,9 @@ fn read_calls(
             _ => mcp_server(&tool).map(str::to_owned),
         };
         if let Some(server) = server {
+            let at = (row.get(15).map_err(field)?, row.get(16).map_err(field)?);
             let entry = tally.servers.entry(server).or_default();
-            entry.0 += 1;
-            entry.1 += u64::from(failed);
+            entry.record(&state, blocked, at);
         }
         if !failed && state != "succeeded" {
             continue;
@@ -1220,13 +1274,18 @@ fn repeat_failures(programs: BTreeMap<String, BTreeMap<String, u64>>) -> Vec<Rep
 }
 
 /// MCP servers with calls, most calls first.
-fn mcp_servers(servers: BTreeMap<String, (u64, u64)>) -> Vec<McpServerMetrics> {
+fn mcp_servers(servers: BTreeMap<String, ServerTally>) -> Vec<McpServerMetrics> {
     let mut servers = servers
         .into_iter()
-        .map(|(server, (calls, failed))| McpServerMetrics {
-            server,
-            calls,
-            failed,
+        .map(|(server, tally)| {
+            let last = tally.last_success.as_ref().map_or(i64::MIN, |last| last.0);
+            McpServerMetrics {
+                server,
+                calls: tally.calls,
+                failed: tally.failed,
+                failures_since: tally.failed_at.iter().filter(|at| **at > last).count() as u64,
+                last_succeeded_at: tally.last_success.map(|last| last.1),
+            }
         })
         .collect::<Vec<_>>();
     servers.sort_by(|a, b| b.calls.cmp(&a.calls).then_with(|| a.server.cmp(&b.server)));
