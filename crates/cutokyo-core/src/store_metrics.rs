@@ -504,9 +504,10 @@ fn is_correction(text: &str) -> bool {
 const SETUP_STEPS: [&str; 6] = ["cd", "sleep", "export", "set", "pushd", "source"];
 /// Programs that finish at once, so a command that also runs another program spends
 /// its time on that one.
-const QUICK_PROGRAMS: [&str; 24] = [
-    ".", "[", "cat", "chmod", "cp", "date", "echo", "grep", "head", "ls", "mkdir", "mv", "printf",
-    "pwd", "read", "rg", "rm", "sed", "tail", "test", "touch", "true", "wc", "which",
+const QUICK_PROGRAMS: [&str; 33] = [
+    ".", "[", "awk", "basename", "cat", "chmod", "cp", "cut", "date", "dirname", "echo", "grep",
+    "head", "ln", "ls", "mkdir", "mv", "printf", "pwd", "read", "rg", "rm", "sed", "sort", "tail",
+    "tee", "test", "touch", "tr", "true", "uniq", "wc", "which",
 ];
 /// Programs that run the next word as the real program.
 const WRAPPERS: [&str; 8] = [

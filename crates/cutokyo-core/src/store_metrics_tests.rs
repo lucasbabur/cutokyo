@@ -698,12 +698,15 @@ fn repeated_reads_exclude_files_edited_since() -> TestResult {
         LockOwner::current("metrics", None)?,
     )?;
     let part = json!({"file_path": "/a.rs", "offset": 1, "limit": 9});
+    let shot = json!({"file_path": "/tmp/shot.png"});
     let other_part = json!({"file_path": "/a.rs", "offset": 10, "limit": 9});
     let edit = json!({"bytes": 9000, "preview": "{\"file_path\":\"/a.rs\",\"new_string\":\"x"});
     for (index, (name, state, input)) in [
         ("Read", "succeeded", &part),
         ("Read", "succeeded", &other_part),
         ("Read", "failed", &part),
+        ("Read", "succeeded", &shot),
+        ("Read", "succeeded", &shot), // a new screenshot under the old name
         ("Read", "succeeded", &part), // repeated
         ("Edit", "succeeded", &edit),
         ("Read", "succeeded", &part),

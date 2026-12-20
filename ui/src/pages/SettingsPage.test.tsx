@@ -214,17 +214,19 @@ describe("settings appearance preference", () => {
 
   it("restores the previously saved override rather than System after a failed save", async () => {
     const client = createBrowserFixtureClient("appearance-dark");
+    let failSave = (_: Error) => {};
     renderSettings({
       ...client,
       patchDesktopPreferences: () =>
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error("Disk is read-only")), 18),
-        ),
+        new Promise((_, reject) => {
+          failSave = reject;
+        }),
     });
     const user = userEvent.setup();
     await waitFor(() => expect(option("Dark")).toBeTruthy());
     await user.click(screen.getByRole("button", { name: "Light" }));
     expect(document.documentElement.dataset.theme).toBe("light");
+    failSave(new Error("Disk is read-only"));
     await screen.findByText(/Disk is read-only/);
     expect(option("Dark")).toBeTruthy();
     expect(document.documentElement.dataset.theme).toBe("dark");

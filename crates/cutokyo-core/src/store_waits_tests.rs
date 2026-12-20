@@ -183,6 +183,11 @@ fn time_goes_to_the_program_that_did_the_work() {
     );
     assert_eq!(program("cat notes.md").as_deref(), Some("cat"));
     assert_eq!(
+        program("sort -u urls | cut -f1 | xargs curl").as_deref(),
+        Some("xargs"),
+        "text helpers finish at once"
+    );
+    assert_eq!(
         program("echo $((1 << 3))\ncargo test").as_deref(),
         Some("cargo"),
         "a shift is not a heredoc"

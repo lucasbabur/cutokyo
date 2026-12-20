@@ -48,7 +48,8 @@ message in that session, after the agent worked for at least a minute. Waits ove
 hour are counted apart, because you were likely away. Agents waiting side by side
 each count. **Repeated reads** is the share of file reads that return a file part the
 session already read and did not edit since; an edit made through a shell command is
-not seen. Codex has no file-reading tool, so it shows none.
+not seen. Images are left out: agents save new screenshots over old ones. Codex has no
+file-reading tool, so it shows none.
 
 **Projects** prices tokens at public API list prices, whatever you pay for a
 subscription. "≥" marks a project where some usage has no known price. Cache writes
