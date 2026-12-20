@@ -153,7 +153,7 @@ impl HistoryRoots {
             claude: selected("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home.join(".claude")),
             codex: selected("CODEX_HOME").unwrap_or_else(|| home.join(".codex")),
             opencode: data.join("opencode"),
-            antigravity: home.join(".gemini/antigravity-cli"),
+            antigravity: home.join(".gemini").join("antigravity-cli"),
         })
     }
 }
