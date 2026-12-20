@@ -139,7 +139,6 @@ export function AppShell({
                         : "primary-nav__item"
                     }
                     aria-current={active ? "page" : undefined}
-                    title={item.label}
                   >
                     <Icon aria-hidden="true" />
                     <span className="primary-nav__label">
