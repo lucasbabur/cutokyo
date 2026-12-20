@@ -3,6 +3,7 @@ import { calcPrice } from "@pydantic/genai-prices";
 import {
   HARNESS_ORDER,
   type Harness,
+  type ModelTokens,
   type QuotaFact,
   type SessionRecord,
   type UsageRecord,
@@ -114,42 +115,65 @@ export function usageByHarness(
   });
 }
 
-function apiCostMicros(record: UsageRecord): number | null {
-  if (record.model === null) return null;
+/** Antigravity names the thinking effort after the model. */
+const EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh)$/;
+
+/**
+ * List price of a group of similar requests. Long requests cost more per token, so
+ * the average request is priced and multiplied, never the sum as one huge request.
+ */
+function apiCostMicros(tokens: ModelTokens): number | null {
+  if (tokens.model === null || tokens.requests === 0) return null;
+  const average = (value: number | null) => (value ?? 0) / tokens.requests;
+  const usage = {
+    input_tokens: average(tokens.inputTokens),
+    output_tokens: average(tokens.outputTokens),
+    cache_read_tokens: average(tokens.cacheReadTokens),
+    cache_write_tokens: average(tokens.cacheWriteTokens),
+  };
   try {
-    const price = calcPrice(
-      {
-        input_tokens: record.inputTokens ?? 0,
-        output_tokens: record.outputTokens ?? 0,
-        cache_read_tokens: record.cacheReadTokens ?? 0,
-        cache_write_tokens: record.cacheWriteTokens ?? 0,
-      },
-      record.model,
-    );
-    return price === null ? null : price.total_price * 1_000_000;
+    const price =
+      calcPrice(usage, tokens.model) ??
+      calcPrice(usage, tokens.model.replace(EFFORT_SUFFIX, ""));
+    return price === null
+      ? null
+      : price.total_price * tokens.requests * 1_000_000;
   } catch {
     return null;
   }
 }
 
+/** A cost at list prices; `complete` is false when some usage has no known price. */
+interface ListPrice {
+  readonly micros: number;
+  readonly complete: boolean;
+}
+
 /**
- * Approximates what the view would cost at public API list prices. Records whose
- * model has no list price fall back to the harness-reported cost, if any. Usage
- * with no price at all is unknown, never $0.
+ * Approximates what usage would cost at public API list prices. Models without a list
+ * price fall back to the harness-reported cost, if any. Usage with no price at all is
+ * unknown, never $0.
  */
+export function listPrice(models: readonly ModelTokens[]): ListPrice | null {
+  const used = models.filter(
+    (model) => model.inputTokens !== 0 || model.outputTokens !== 0,
+  );
+  const costs = used.map(
+    (model) => apiCostMicros(model) ?? model.providerCostMicros,
+  );
+  const known = costs.filter((cost) => cost !== null);
+  if (known.length === 0 && used.length > 0) return null;
+  return {
+    micros: Math.round(known.reduce((total, cost) => total + cost, 0)),
+    complete: known.length === costs.length,
+  };
+}
+
+/** Approximates what the view would cost at public API list prices. */
 export function estimateCost(
   sessions: readonly SessionRecord[],
 ): number | null {
-  const { records } = reconcileUsage(sessions);
-  let micros = 0;
-  let priced = records.length === 0;
-  for (const record of records) {
-    const cost = apiCostMicros(record) ?? record.providerCostMicros;
-    if (cost === null) continue;
-    micros += cost;
-    priced = true;
-  }
-  return priced ? Math.round(micros) : null;
+  return listPrice(reconcileUsage(sessions).records)?.micros ?? null;
 }
 
 export function quotaPercent(quota: QuotaFact): number | null {

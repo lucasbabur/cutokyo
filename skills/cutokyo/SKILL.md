@@ -32,6 +32,9 @@ Pick the branch:
   the person): `turnTime` and `slowPrograms` in `cutokyo_agent_metrics`. Divide each
   kind by `turnSeconds`; `turnSeconds - waitingSeconds` is the model. Kinds overlap
   when subagents run in parallel, so compare them instead of adding them up.
+- **How long agents sat waiting for the person, or re-read files:** `personWait` and
+  `fileReads` per harness, `busySeconds` and `personWaitSeconds` per project, in
+  `cutokyo_agent_metrics`. `longWaits` (over an hour) likely means the person was away.
 - **Scripts agents keep rewriting** (python/node heredocs, `-c`/`-e` one-offs):
   `cutokyo_inline_programs`. Start with its `libraries` grouping, then read the
   bodies of the leads before proposing a reusable tool.

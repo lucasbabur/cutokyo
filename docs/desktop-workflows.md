@@ -43,6 +43,19 @@ Waits are wall-clock, so an approval prompt counts in the command it held up, an
 kinds overlap when subagents work in parallel. Antigravity does not record when
 turns end. **Slowest programs** ranks shell programs by the time agents waited for them.
 
+**Waiting for you** measures the time from an agent's last activity to your next
+message in that session, after the agent worked for at least a minute. Waits over an
+hour are counted apart, because you were likely away. Agents waiting side by side
+each count. **Repeated reads** is the share of file reads that return a file part the
+session already read and did not edit since; an edit made through a shell command is
+not seen. Codex has no file-reading tool, so it shows none.
+
+**Projects** prices tokens at public API list prices, whatever you pay for a
+subscription. "≥" marks a project where some usage has no known price. Cache writes
+are priced at the five-minute rate, because Cutokyo does not store how long they were
+kept; Claude Code's one-hour writes cost more. The prices ship with the app, so no
+request is made to look them up.
+
 **Agent tools** is the place to manage installed MCP servers, skills, hooks,
 plugins, and instruction files. Search by name or source, filter by harness or
 kind, and choose **Manage** to read the actual source. Editable installations

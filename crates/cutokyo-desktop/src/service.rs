@@ -1999,16 +1999,17 @@ impl DesktopService {
         );
         let usage_values = usage
             .iter()
-            .map(|model_usage| {
+            .enumerate()
+            .map(|(index, model_usage)| {
                 let totals = &model_usage.totals;
                 json!({
                     "nativeUsageKey": format!(
-                        "aggregate:{}:{}",
+                        "aggregate:{}:{index}",
                         result.session_id,
-                        model_usage.model.as_deref().unwrap_or("")
                     ),
                     "harness": harness_key(result.harness),
                     "model": model_usage.model,
+                    "requests": model_usage.requests,
                     "inputTokens": totals.input_tokens,
                     "outputTokens": totals.output_tokens,
                     "cacheReadTokens": totals.cache_read_tokens,

@@ -15,6 +15,7 @@ use crate::redaction::{RedactionBoundary, Redactor};
 
 use super::{
     ContractError, ErrorCode, Harness, ReadStore, Result, Timestamp, open_read_connection,
+    reads::{FileReads, read_file_reads},
     sqlite_error,
     waits::{SlowProgram, TurnTime, Waits, read_waits},
 };
@@ -31,6 +32,14 @@ const MESSAGE_PREFIX_CHARS: u32 = 120;
 const COMMAND_PREFIX_CHARS: u32 = 1_000;
 /// Finished calls at the start of each session that count as its warm-up.
 const WARMUP_CALLS: usize = 10;
+/// Shortest stretch of agent work whose reply counts as waiting for the person; a
+/// quicker one is a conversation, where nothing was left idle.
+const WAITED_AFTER_SECONDS: i64 = 60;
+/// Longest wait counted as time lost. After an hour the person was likely away.
+const PERSON_WAIT_LIMIT_SECONDS: u64 = 3_600;
+/// Request sizes above which providers charge another list price, so requests are
+/// grouped by them and never priced as one large request.
+const PRICE_TIERS: [u64; 3] = [100_000, 200_000, 272_000];
 /// Most sessions returned by token use.
 const MAX_HEAVIEST_SESSIONS: usize = 5;
 /// Characters of a failure's output kept as its kind's example.
@@ -210,6 +219,39 @@ pub struct HarnessMetrics {
     pub median_autonomy_seconds: Option<u64>,
     /// What finished turns spent their time on, when the harness records turn ends.
     pub turn_time: Option<TurnTime>,
+    /// How long agents waited for the person's next message.
+    pub person_wait: PersonWait,
+    /// File reads through the harness's own read tool; null when it has none.
+    pub file_reads: Option<FileReads>,
+}
+
+/// Waits from an agent's last activity to the person's next message in that session,
+/// after the agent worked for at least a minute.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PersonWait {
+    /// Waits of at most an hour.
+    pub waits: u64,
+    /// Their median length in seconds.
+    pub median_seconds: Option<u64>,
+    /// Their total length in seconds; agents waiting side by side each count.
+    pub seconds: u64,
+    /// Waits over an hour, when the person was likely away. Not in the other fields.
+    pub long_waits: u64,
+}
+
+impl PersonWait {
+    fn from_waits(waits: Vec<u64>) -> Self {
+        let (mut short, long) = waits
+            .into_iter()
+            .partition::<Vec<_>, _>(|wait| *wait <= PERSON_WAIT_LIMIT_SECONDS);
+        Self {
+            waits: short.len() as u64,
+            seconds: short.iter().sum(),
+            median_seconds: median(&mut short),
+            long_waits: long.len() as u64,
+        }
+    }
 }
 
 /// Agent failures (failed calls that were not blocked) split by
@@ -298,8 +340,36 @@ pub struct ProjectUsage {
     pub output_tokens: u64,
     /// Provider-reported cost, when any request reported one.
     pub provider_cost_micros: Option<u64>,
+    /// Token use by model and request size, to price at public list prices. Left out
+    /// when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub models: Vec<ModelTokens>,
+    /// Length of finished turns in seconds; null when no turn end is recorded.
+    pub busy_seconds: Option<u64>,
+    /// Seconds agents waited for the person, as in [`PersonWait::seconds`].
+    pub person_wait_seconds: u64,
     /// Agent failures early in sessions and on first use of a program.
     pub warmup: WarmupCurve,
+}
+
+/// Tokens one model used in requests of similar size.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelTokens {
+    /// Model name as the harness reported it; null when unreported.
+    pub model: Option<String>,
+    /// Requests summed here, all in the same list-price tier.
+    pub requests: u64,
+    /// Total input tokens, cache reads and writes included.
+    pub input_tokens: u64,
+    /// Cache reads within that input.
+    pub cache_read_tokens: u64,
+    /// Cache writes within that input.
+    pub cache_write_tokens: u64,
+    /// Output tokens.
+    pub output_tokens: u64,
+    /// Provider-reported cost, when any request reported one.
+    pub provider_cost_micros: Option<u64>,
 }
 
 /// Agent failures sharing one cause.
@@ -402,6 +472,7 @@ struct HarnessAccumulator {
     compactions: u64,
     cache: Option<(u64, u64)>,
     spans: Vec<u64>,
+    person_waits: Vec<u64>,
 }
 
 pub(super) fn decode_harness(value: &str) -> Result<Harness> {
@@ -711,7 +782,7 @@ impl ReadStore {
             &window.opencode_servers,
             &mut harnesses,
         )?;
-        read_messages(&transaction, &bounds, &mut harnesses)?;
+        let project_waits = read_messages(&transaction, &bounds, &mut harnesses)?;
         let UsageRanking {
             mut projects,
             sessions: mut heaviest_sessions,
@@ -723,16 +794,20 @@ impl ReadStore {
                 .copied()
                 .unwrap_or(0);
         }
+        let Waits {
+            mut turn_time,
+            mut project_seconds,
+            slow_programs,
+        } = read_waits(&transaction, &bounds)?;
         for (id, project) in &mut projects {
             if let Some(curve) = calls.projects.get(id) {
                 project.warmup = curve.clone();
             }
+            project.busy_seconds = project_seconds.remove(id);
+            project.person_wait_seconds = project_waits.get(id).copied().unwrap_or(0);
         }
         let projects = projects.into_iter().map(|(_, project)| project).collect();
-        let Waits {
-            mut turn_time,
-            slow_programs,
-        } = read_waits(&transaction, &bounds)?;
+        let mut file_reads = read_file_reads(&transaction, &bounds)?;
         let metrics = SetupMetrics {
             repeat_failures: repeat_failures(calls.failing_programs),
             slow_programs,
@@ -763,6 +838,8 @@ impl ReadStore {
                         cache_read_tokens: acc.cache.map(|cache| cache.1),
                         median_autonomy_seconds: median(&mut acc.spans),
                         turn_time: turn_time.remove(&name),
+                        person_wait: PersonWait::from_waits(acc.person_waits),
+                        file_reads: file_reads.remove(&name),
                     })
                 })
                 .collect::<Result<Vec<_>>>()?,
@@ -954,25 +1031,54 @@ fn read_calls(
     Ok(tally)
 }
 
-/// Classifies user messages and measures how long the agent keeps replying or calling
-/// tools after each human one.
+/// The agent's work after one human message.
+struct OpenSpan {
+    session: String,
+    harness: String,
+    project: Option<String>,
+    /// When the person wrote.
+    asked: i64,
+    /// Last reply or tool call since then.
+    replied: Option<i64>,
+}
+
+impl OpenSpan {
+    /// Records how long the agent worked and, when the person wrote again at `next`,
+    /// how long it then waited. Returns the wait if it counts as time lost.
+    fn close(
+        self,
+        next: Option<i64>,
+        harnesses: &mut BTreeMap<String, HarnessAccumulator>,
+    ) -> Option<(Option<String>, u64)> {
+        let replied = self.replied?;
+        let entry = harnesses.entry(self.harness).or_default();
+        entry.spans.push(count(replied - self.asked));
+        let next = next.filter(|_| replied - self.asked >= WAITED_AFTER_SECONDS)?;
+        let wait = count(next - replied);
+        entry.person_waits.push(wait);
+        (wait <= PERSON_WAIT_LIMIT_SECONDS).then_some((self.project, wait))
+    }
+}
+
+/// Classifies user messages, and measures how long the agent keeps replying or calling
+/// tools after each human one and then waits for the next. Returns the waits by project.
 fn read_messages(
     transaction: &Tx<'_>,
     bounds: &Bounds,
     harnesses: &mut BTreeMap<String, HarnessAccumulator>,
-) -> Result<()> {
+) -> Result<BTreeMap<Option<String>, u64>> {
     let mut statement = transaction
         .prepare(&format!(
             "SELECT s.session_id, s.harness, m.role, m.created_at_epoch,
                     CASE WHEN m.role = 'user' THEN substr(m.text, 1, {MESSAGE_PREFIX_CHARS}) END,
-                    'message ' || m.native_message_id, s.started_at_epoch, m.author
+                    'message ' || m.native_message_id, s.started_at_epoch, m.author, s.project_id
              FROM sessions s CROSS JOIN messages m
              WHERE m.session_id = s.session_id AND m.role IN ('user', 'assistant')
                AND m.created_at_epoch >= ?1 AND m.created_at_epoch < ?2
                AND (?3 IS NULL OR s.harness = ?3)
              UNION ALL
              SELECT s.session_id, s.harness, 'tool', coalesce(t.ended_at_epoch, t.started_at_epoch), NULL,
-                    'tool ' || t.native_tool_call_id, s.started_at_epoch, NULL
+                    'tool ' || t.native_tool_call_id, s.started_at_epoch, NULL, s.project_id
              FROM sessions s CROSS JOIN tool_calls t
              WHERE t.session_id = s.session_id
                AND t.started_at_epoch >= ?1 AND t.started_at_epoch < ?2
@@ -990,35 +1096,26 @@ fn read_messages(
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, Option<String>>(7)?,
+                row.get::<_, Option<String>>(8)?,
             ))
         })
         .map_err(|error| sqlite_error("query metrics messages", &error))?;
     let mut forks = Forks::default();
-    // The open span: session, harness, human message time, last assistant reply time.
-    let mut open: Option<(String, String, i64, Option<i64>)> = None;
-    let close = |open: Option<(String, String, i64, Option<i64>)>,
-                 harnesses: &mut BTreeMap<String, HarnessAccumulator>| {
-        if let Some((_, harness, asked, Some(replied))) = open {
-            harnesses
-                .entry(harness)
-                .or_default()
-                .spans
-                .push(count(replied - asked));
-        }
-    };
+    let mut waits = BTreeMap::<Option<String>, u64>::new();
+    let mut open: Option<OpenSpan> = None;
     for row in rows {
-        let (session, harness, role, at, text, native, author) =
+        let (session, harness, role, at, text, native, author, project) =
             row.map_err(|error| sqlite_error("read metrics messages", &error))?;
         if !forks.keeps(&harness, &session, native) {
             continue;
         }
-        if open.as_ref().is_some_and(|span| span.0 != session) {
-            close(open.take(), harnesses);
+        if let Some(span) = open.take_if(|span| span.session != session) {
+            span.close(None, harnesses);
         }
         // Codex stores no assistant messages, so tool activity also counts as the agent working.
         if role != "user" {
             if let Some(span) = open.as_mut() {
-                span.3 = Some(span.3.map_or(at, |last| last.max(at)));
+                span.replied = Some(span.replied.map_or(at, |last| last.max(at)));
             }
             continue;
         }
@@ -1037,17 +1134,96 @@ fn read_messages(
         if is_correction(&text) {
             entry.corrections += 1;
         }
-        close(open.take(), harnesses);
-        open = Some((session, harness, at, None));
+        if let Some((project, wait)) = open.take().and_then(|span| span.close(Some(at), harnesses))
+        {
+            *waits.entry(project).or_default() += wait;
+        }
+        open = Some(OpenSpan {
+            session,
+            harness,
+            project,
+            asked: at,
+            replied: None,
+        });
     }
-    close(open, harnesses);
-    Ok(())
+    if let Some(span) = open {
+        span.close(None, harnesses);
+    }
+    Ok(waits)
 }
 
-/// Requests of one session: total input and cache reads, by native usage key.
-type SessionRequests = BTreeMap<String, (Option<u64>, Option<u64>)>;
-/// Token use per project, with each project's sessions.
-type ProjectTally = BTreeMap<Option<String>, (ProjectUsage, BTreeSet<String>)>;
+/// What one request reported.
+#[derive(Default)]
+struct Request {
+    model: Option<String>,
+    input: Option<u64>,
+    output: Option<u64>,
+    cache_read: Option<u64>,
+    cache_write: Option<u64>,
+    cost: Option<u64>,
+}
+
+/// Requests of one session by native usage key.
+type SessionRequests = BTreeMap<String, Request>;
+
+/// The list-price tier of a request with this much input.
+pub(super) fn price_tier_sql(input: &str) -> String {
+    PRICE_TIERS
+        .map(|start| format!("(coalesce({input}, 0) > {start})"))
+        .join(" + ")
+}
+
+/// Token use of one project while it is being read.
+#[derive(Default)]
+struct ProjectTokens {
+    name: Option<String>,
+    sessions: BTreeSet<String>,
+    /// By model and list-price tier.
+    models: BTreeMap<(Option<String>, usize), ModelTokens>,
+}
+
+impl ProjectTokens {
+    fn add(&mut self, request: Request) {
+        let input = request.input.unwrap_or(0);
+        let tier = PRICE_TIERS.iter().filter(|start| input > **start).count();
+        let tokens = self
+            .models
+            .entry((request.model.clone(), tier))
+            .or_insert_with(|| ModelTokens {
+                model: request.model,
+                ..ModelTokens::default()
+            });
+        tokens.requests += 1;
+        tokens.input_tokens += input;
+        tokens.output_tokens += request.output.unwrap_or(0);
+        tokens.cache_read_tokens += request.cache_read.unwrap_or(0);
+        tokens.cache_write_tokens += request.cache_write.unwrap_or(0);
+        if let Some(cost) = request.cost {
+            *tokens.provider_cost_micros.get_or_insert(0) += cost;
+        }
+    }
+
+    fn usage(self) -> ProjectUsage {
+        let models = self.models.into_values().collect::<Vec<_>>();
+        ProjectUsage {
+            project: self.name,
+            sessions: self.sessions.len() as u64,
+            input_tokens: models.iter().map(|model| model.input_tokens).sum(),
+            output_tokens: models.iter().map(|model| model.output_tokens).sum(),
+            provider_cost_micros: models
+                .iter()
+                .filter_map(|model| model.provider_cost_micros)
+                .reduce(|total, cost| total + cost),
+            models,
+            busy_seconds: None,
+            person_wait_seconds: 0,
+            warmup: WarmupCurve::default(),
+        }
+    }
+}
+
+/// Token use per project identity.
+type ProjectTally = BTreeMap<Option<String>, ProjectTokens>;
 
 /// The largest projects and sessions by tokens, from one pass over token use.
 struct UsageRanking {
@@ -1067,7 +1243,7 @@ fn read_usage(
     let mut statement = transaction
         .prepare(
             "SELECT s.harness, s.session_id, s.project_id, coalesce(p.name, p.path, s.project_id),
-                    v.native_usage_key, v.metric, v.value, s.title
+                    v.native_usage_key, v.metric, v.value, s.title, v.model
              FROM sessions s CROSS JOIN usage_values v
              LEFT JOIN projects p ON p.project_id = s.project_id
              WHERE v.session_id = s.session_id
@@ -1081,22 +1257,25 @@ fn read_usage(
         .map_err(|error| sqlite_error("query metrics usage", &error))?;
     let mut forks = Forks::default();
     let mut projects = ProjectTally::new();
-    let mut session = (String::new(), String::new());
+    let mut session = (String::new(), String::new(), None);
     let mut requests = SessionRequests::new();
     let mut session_usage = BTreeMap::<String, SessionUsage>::new();
     // `input_tokens` is total input; cache reads are its breakdown, so only requests
     // that reported both enter the ratio.
-    let mut flush = |harness: &str, requests: &mut SessionRequests| {
-        for (input, cached) in std::mem::take(requests).into_values() {
-            if let (Some(input), Some(cached)) = (input, cached) {
+    let mut flush = |(harness, _, project): &(String, String, Option<String>),
+                     requests: &mut SessionRequests,
+                     projects: &mut ProjectTally| {
+        for request in std::mem::take(requests).into_values() {
+            if let (Some(input), Some(cached)) = (request.input, request.cache_read) {
                 let cache = harnesses
-                    .entry(harness.to_owned())
+                    .entry(harness.clone())
                     .or_default()
                     .cache
                     .get_or_insert((0, 0));
                 cache.0 += input;
                 cache.1 += cached;
             }
+            projects.entry(project.clone()).or_default().add(request);
         }
     };
     while let Some(row) = rows
@@ -1111,54 +1290,40 @@ fn read_usage(
             continue;
         }
         if session.1 != session_id {
-            flush(&session.0, &mut requests);
-            session = (harness.clone(), session_id.clone());
+            flush(&session, &mut requests, &mut projects);
+            let id = row.get::<_, Option<String>>(2).map_err(field)?;
+            let project = projects.entry(id.clone()).or_default();
+            project.name = row.get(3).map_err(field)?;
+            project.sessions.insert(session_id.clone());
+            session = (harness.clone(), session_id.clone(), id);
         }
         let metric = row.get::<_, String>(5).map_err(field)?;
         let value = count(row.get(6).map_err(field)?);
-        let (project, sessions) = projects
-            .entry(row.get(2).map_err(field)?)
-            .or_insert_with(|| {
-                (
-                    ProjectUsage {
-                        project: None,
-                        sessions: 0,
-                        input_tokens: 0,
-                        output_tokens: 0,
-                        provider_cost_micros: None,
-                        warmup: WarmupCurve::default(),
-                    },
-                    BTreeSet::new(),
-                )
-            });
-        project.project = row.get(3).map_err(field)?;
-        sessions.insert(session_id.clone());
         let usage = session_entry(
             &mut session_usage,
             session_id,
             &harness,
             row.get(7).map_err(field)?,
-            project.project.clone(),
+            row.get(3).map_err(field)?,
         )?;
         let request = requests.entry(key).or_default();
+        request.model = row.get(8).map_err(field)?;
         match metric.as_str() {
             "input_tokens" => {
-                project.input_tokens += value;
                 usage.input_tokens += value;
-                request.0 = Some(value);
+                request.input = Some(value);
             }
-            "cache_read_tokens" => request.1 = Some(value),
             "output_tokens" => {
-                project.output_tokens += value;
                 usage.output_tokens += value;
+                request.output = Some(value);
             }
-            "provider_cost_micros" => {
-                *project.provider_cost_micros.get_or_insert(0) += value;
-            }
+            "cache_read_tokens" => request.cache_read = Some(value),
+            "cache_write_tokens" => request.cache_write = Some(value),
+            "provider_cost_micros" => request.cost = Some(value),
             _ => {}
         }
     }
-    flush(&session.0, &mut requests);
+    flush(&session, &mut requests, &mut projects);
     Ok(UsageRanking {
         projects: largest_projects(projects),
         sessions: heaviest_sessions(session_usage),
@@ -1191,10 +1356,7 @@ fn session_entry<'a>(
 fn largest_projects(projects: ProjectTally) -> Vec<(Option<String>, ProjectUsage)> {
     let mut projects = projects
         .into_iter()
-        .map(|(id, (mut project, sessions))| {
-            project.sessions = u64::try_from(sessions.len()).unwrap_or(u64::MAX);
-            (id, project)
-        })
+        .map(|(id, tokens)| (id, tokens.usage()))
         .collect::<Vec<_>>();
     projects.sort_by(|(_, a), (_, b)| {
         (b.input_tokens + b.output_tokens)
