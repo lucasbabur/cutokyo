@@ -328,6 +328,11 @@ def enter_linux_network_boundary(args: argparse.Namespace) -> int | None:
     if npm is None:
         fail("environment-gap: npm runtime is missing")
     npm_root = Path(npm).resolve().parents[1]
+    if not (npm_root / "bin/npm-cli.js").is_file():
+        # Version managers such as mise put a wrapper script on PATH, not a link into npm's package.
+        npm_root = Path(subprocess.check_output([npm, "root", "--global"], text=True).strip()) / "npm"
+        if not (npm_root / "bin/npm-cli.js").is_file():
+            fail("environment-gap: could not locate npm's own package directory")
     command = [bubblewrap, "--die-with-parent", "--unshare-all", "--new-session",
                "--clearenv", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
                "--dir", "/home", "--dir", "/run", "--dir", "/inputs",
