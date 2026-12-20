@@ -56,6 +56,8 @@ pub struct Settings {
     pub search_mcp_enabled: bool,
     /// Optional retention duration; absence means keep until explicit deletion.
     pub retention_days: Option<u32>,
+    /// File given to Claude Code with `--mcp-config`, whose servers it does not list.
+    pub claude_mcp_config: Option<String>,
 }
 
 impl Default for Settings {
@@ -64,6 +66,7 @@ impl Default for Settings {
             proxy_enabled: false,
             search_mcp_enabled: true,
             retention_days: None,
+            claude_mcp_config: None,
         }
     }
 }
@@ -81,6 +84,9 @@ pub struct SettingsPatch {
     /// Replacement retention with explicit unchanged and keep-until-deleted states.
     #[serde(default, skip_serializing_if = "RetentionPatch::is_unchanged")]
     pub retention_days: RetentionPatch,
+    /// Replacement Claude MCP file, when present; an empty path clears it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claude_mcp_config: Option<String>,
 }
 
 impl SettingsPatch {
@@ -88,7 +94,8 @@ impl SettingsPatch {
     ///
     /// # Errors
     ///
-    /// Returns invalid input when retention is zero or exceeds 36,500 days.
+    /// Returns invalid input when retention is zero or exceeds 36,500 days, or the
+    /// Claude MCP file is not an absolute path.
     pub fn validate(&self) -> Result<()> {
         if let RetentionPatch::Days(days) = &self.retention_days
             && !(1..=36_500).contains(days)
@@ -98,6 +105,21 @@ impl SettingsPatch {
                 "retention days are outside the supported range",
             )
             .at_field("retention_days", "1 to 36500 or null", days.to_string()));
+        }
+        if let Some(path) = &self.claude_mcp_config
+            && !path.is_empty()
+            && !path.starts_with("~/")
+            && !std::path::Path::new(path).is_absolute()
+        {
+            return Err(ContractError::new(
+                ErrorCode::InvalidInput,
+                "the Claude MCP file must be an absolute path",
+            )
+            .at_field(
+                "claude_mcp_config",
+                "absolute path or empty",
+                "relative path",
+            ));
         }
         Ok(())
     }
@@ -116,6 +138,9 @@ impl Settings {
             RetentionPatch::Unchanged => {}
             RetentionPatch::KeepUntilDeleted => self.retention_days = None,
             RetentionPatch::Days(days) => self.retention_days = Some(*days),
+        }
+        if let Some(path) = &patch.claude_mcp_config {
+            self.claude_mcp_config = Some(path.clone()).filter(|path| !path.is_empty());
         }
     }
 }
@@ -144,6 +169,23 @@ mod tests {
             ..SettingsPatch::default()
         });
         assert_eq!(settings.retention_days, None);
+    }
+
+    #[test]
+    fn an_empty_mcp_file_clears_the_setting_and_a_relative_one_is_refused() {
+        let patch = |path: &str| SettingsPatch {
+            claude_mcp_config: Some(path.to_owned()),
+            ..SettingsPatch::default()
+        };
+        let mut settings = Settings::default();
+        settings.apply_patch(&patch("~/mcp.json"));
+        settings.apply_patch(&SettingsPatch::default());
+        assert_eq!(settings.claude_mcp_config.as_deref(), Some("~/mcp.json"));
+        settings.apply_patch(&patch(""));
+        assert_eq!(settings.claude_mcp_config, None);
+        assert!(patch("~/mcp.json").validate().is_ok());
+        assert!(patch("").validate().is_ok());
+        assert!(patch("mcp.json").validate().is_err());
     }
 
     #[test]

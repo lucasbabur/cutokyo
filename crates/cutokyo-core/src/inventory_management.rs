@@ -17,8 +17,11 @@ use std::{
 use toml_edit::{DocumentMut, Item};
 
 mod describe;
+mod mcp_check;
 mod mcp_convert;
 mod sync;
+pub(crate) use mcp_check::check;
+pub use mcp_check::{McpCheck, McpCheckTarget, McpStatus};
 pub use sync::{SyncAction, SyncConflict, SyncPlan, SyncRequest, SyncSkip};
 pub(crate) use sync::{apply as sync_apply, preview as sync_preview};
 
@@ -49,8 +52,19 @@ pub struct InventoryRoots {
     pub opencode_global: Option<PathBuf>,
     /// Known project roots selected by the application, never by an item mutation.
     pub projects: Vec<PathBuf>,
+    /// Extra file of Claude MCP servers, from the `claude_mcp_config` setting.
+    pub claude_mcp_config: Option<PathBuf>,
 }
 impl InventoryRoots {
+    /// Adds the Claude MCP file a setting names; `~/` is the home directory.
+    #[must_use]
+    pub fn with_claude_mcp_config(mut self, path: Option<&str>) -> Self {
+        self.claude_mcp_config = path.map(|path| {
+            path.strip_prefix("~/")
+                .map_or_else(|| PathBuf::from(path), |rest| self.home.join(rest))
+        });
+        self
+    }
     /// Resolves documented native environment overrides and default locations.
     ///
     /// # Errors
@@ -74,6 +88,7 @@ impl InventoryRoots {
                 .map(|_| config.join("opencode")),
             home,
             projects,
+            claude_mcp_config: None,
         })
     }
     /// MCP servers installed in `OpenCode`, or none when its configuration cannot be read.
@@ -1026,6 +1041,16 @@ fn discover_entries(roots: &InventoryRoots) -> InventoryResult<(Vec<Entry>, Vec<
             );
         }
         scan_auxiliary(&mut entries, &mut notices, Harness::OpenCode, None, global)?;
+    }
+    if let Some(path) = &roots.claude_mcp_config {
+        if path.exists() {
+            scan_config(&mut entries, &mut notices, Harness::ClaudeCode, None, path);
+        } else {
+            notices.push(format!(
+                "{}: the Claude MCP file is missing",
+                path.display()
+            ));
+        }
     }
     let mut scopes = vec![None];
     for project in &roots.projects {

@@ -3723,15 +3723,18 @@
   .tools-header h1 {
     margin: 0 auto 0 0;
     font-size: var(--font-size-2xl);
+    white-space: nowrap;
   }
 
   .tools-header__search {
     width: min(340px, 40vw);
+    min-width: 120px;
     height: 34px;
   }
 
   .tools-header .button {
     min-height: 34px;
+    flex: none;
   }
 
   .tools-header .button[aria-label] {
@@ -3980,10 +3983,52 @@
   }
 
   .tool-row__title .quiet-badge {
-    min-width: 0;
-    overflow: hidden;
+    flex: none;
+    white-space: nowrap;
     background: var(--warning-bg);
     color: var(--warning-text);
+  }
+
+  .quiet-badge.mcp-status--up {
+    background: var(--success-bg);
+    color: var(--success-text);
+  }
+
+  .quiet-badge.mcp-status--down {
+    background: var(--danger-bg);
+    color: var(--danger-text);
+  }
+
+  .quiet-badge.mcp-status--unknown {
+    background: var(--surface-code);
+    color: var(--text-secondary);
+  }
+
+  .settings-path {
+    display: flex;
+    gap: 8px;
+  }
+
+  .settings-path input {
+    width: min(320px, 100%);
+    min-width: 0;
+  }
+
+  .tool-panel__check {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 12px 20px 0;
+  }
+
+  .tool-panel__check .button {
+    flex: none;
+  }
+
+  .tool-panel__check p {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: var(--font-size-sm);
   }
 
   .tool-row__description {
@@ -3999,6 +4044,8 @@
     overflow: hidden;
     color: var(--text-muted);
     font-size: var(--font-size-xs);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .tool-row__cell {

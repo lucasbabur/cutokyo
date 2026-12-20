@@ -63,6 +63,9 @@ struct Cli {
     /// Override retention for this invocation (`keep` or days).
     #[arg(long, global = true, value_name = "KEEP_OR_DAYS")]
     retention_days: Option<String>,
+    /// Override the extra Claude MCP file for this invocation (empty for none).
+    #[arg(long, global = true, value_name = "PATH")]
+    claude_mcp_config: Option<String>,
     #[command(subcommand)]
     command: Option<CliCommand>,
 }
@@ -613,7 +616,9 @@ fn run(
         Some(CliCommand::History { command }) => history(app, paths, command),
         Some(CliCommand::Sync(arguments)) => sync::run(app, paths, arguments),
         Some(CliCommand::Inventory { project, command }) => {
-            inventory::run(app, paths, project.as_ref(), command)
+            let settings = app.resolve_settings(paths, overrides)?.settings;
+            let extra = settings.claude_mcp_config.as_deref();
+            inventory::run(app, paths, extra, project.as_ref(), command)
         }
         Some(CliCommand::Retention { command }) => retention(app, paths, command),
         Some(CliCommand::Config { command }) => config(app, paths, overrides, command),
@@ -1584,6 +1589,7 @@ fn parse_overrides(cli: &Cli) -> Result<SettingsOverrides, ContractError> {
         proxy_enabled: cli.proxy_enabled,
         search_mcp_enabled: cli.search_mcp_enabled,
         retention_days,
+        claude_mcp_config: cli.claude_mcp_config.clone(),
     })
 }
 
@@ -1592,6 +1598,7 @@ fn setting_patch(key: &str, value: &str) -> Result<SettingsPatch, ContractError>
     match key {
         "proxy_enabled" => patch.proxy_enabled = Some(parse_bool(value)?),
         "search_mcp_enabled" => patch.search_mcp_enabled = Some(parse_bool(value)?),
+        "claude_mcp_config" => patch.claude_mcp_config = Some(value.to_owned()),
         "retention_days" => {
             patch.retention_days = parse_retention_value(value)?
                 .map_or(RetentionPatch::KeepUntilDeleted, RetentionPatch::Days);

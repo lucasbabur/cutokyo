@@ -13,6 +13,7 @@ fn roots(root: &Path) -> InventoryRoots {
         opencode_config: None,
         opencode_global: None,
         projects: vec![],
+        claude_mcp_config: None,
     }
 }
 fn from(source: Option<Harness>) -> SyncRequest {

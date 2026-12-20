@@ -339,6 +339,113 @@ fn parse(h: Harness, obj: &Map<String, Value>) -> Neutral {
     n
 }
 
+/// How a harness would reach one MCP server, with its own placeholders resolved.
+#[derive(Clone, Eq, PartialEq)]
+pub(super) enum Connection {
+    Command {
+        command: String,
+        args: Vec<String>,
+        env: Vec<(String, String)>,
+        cwd: Option<String>,
+    },
+    Http {
+        url: String,
+        headers: Vec<(String, String)>,
+    },
+}
+
+/// Replaces `${VAR}` and `${VAR:-default}` where the harness does. Names the first
+/// variable that has no value.
+fn expand(h: Harness, s: &str, var: &dyn Fn(&str) -> Option<String>) -> Result<String, String> {
+    if matches!(h, Harness::Codex | Harness::Antigravity) {
+        return Ok(s.to_owned());
+    }
+    if s.contains("{file:") {
+        return Err("It reads a value from a file, which is not checked here".into());
+    }
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else {
+            out.push_str("${");
+            rest = after;
+            continue;
+        };
+        let (name, default) = after[..end]
+            .split_once(":-")
+            .map_or((&after[..end], None), |(name, default)| {
+                (name, Some(default))
+            });
+        if !is_name(name) {
+            out.push_str("${");
+            rest = after;
+            continue;
+        }
+        match var(name).or_else(|| default.map(str::to_owned)) {
+            Some(value) => out.push_str(&value),
+            None => return Err(missing(name)),
+        }
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+fn missing(name: &str) -> String {
+    format!("{name} is not set for Cutokyo")
+}
+
+/// Reads how to reach a server, or why Cutokyo cannot reach it as the harness does.
+pub(super) fn connection(
+    h: Harness,
+    node: &Value,
+    var: &dyn Fn(&str) -> Option<String>,
+) -> Result<Connection, String> {
+    let n = parse(
+        h,
+        node.as_object().ok_or("Its configuration is not a table")?,
+    );
+    let pairs = |map: &Map<String, Value>| -> Result<Vec<(String, String)>, String> {
+        map.iter()
+            .filter_map(|(key, value)| Some((key, value.as_str()?)))
+            .map(|(key, value)| Ok((key.clone(), expand(h, value, var)?)))
+            .collect()
+    };
+    if let Some((command, args)) = &n.command {
+        return Ok(Connection::Command {
+            command: expand(h, command, var)?,
+            args: args
+                .iter()
+                .map(|arg| expand(h, arg, var))
+                .collect::<Result<_, _>>()?,
+            env: pairs(&n.env)?,
+            cwd: n.cwd,
+        });
+    }
+    let url = n.url.as_deref().ok_or("It names no command and no URL")?;
+    if n.sse {
+        return Err("It uses the older SSE transport, which is not checked here".into());
+    }
+    if n.headers_helper.is_some() {
+        return Err("A helper command makes its headers, which is not run here".into());
+    }
+    let mut headers = pairs(&n.headers)?;
+    for (key, name) in &n.header_envs {
+        let name = name.as_str().unwrap_or_default();
+        headers.push((key.clone(), var(name).ok_or_else(|| missing(name))?));
+    }
+    if let Some(name) = &n.bearer_env {
+        let token = var(name).ok_or_else(|| missing(name))?;
+        headers.push(("Authorization".into(), format!("Bearer {token}")));
+    }
+    Ok(Connection::Http {
+        url: expand(h, url, var)?,
+        headers,
+    })
+}
+
 fn number(v: f64) -> Value {
     if v.fract() == 0.0
         && v >= 0.0

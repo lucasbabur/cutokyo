@@ -14,6 +14,7 @@ import type {
   ProxyPreview,
   UpdateStatus,
 } from "../contracts.js";
+import { LITERAL_TEXT } from "../domain/literalText.js";
 import type { SettingsPatch } from "../generated/settings.js";
 import { useAnnounce } from "../components/Announcer.js";
 import { routeHref } from "../router.js";
@@ -375,6 +376,32 @@ export function SettingsPage({
                 aria-label="Agent search"
               />
             </label>
+          </SettingsRow>
+          <SettingsRow
+            title="Claude MCP file"
+            description="The file you pass to Claude with --mcp-config."
+          >
+            <form
+              className="settings-path"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const path = new FormData(event.currentTarget).get("path");
+                void patch("Claude MCP file", {
+                  claude_mcp_config: String(path ?? "").trim(),
+                });
+              }}
+            >
+              <input
+                {...LITERAL_TEXT}
+                name="path"
+                aria-label="Claude MCP file"
+                placeholder="None"
+                defaultValue={data.claude_mcp_config ?? ""}
+              />
+              <Button size="small" type="submit" disabled={busy !== null}>
+                Save
+              </Button>
+            </form>
           </SettingsRow>
           {proxyUnavailable &&
           !proxy?.proxyEnabled &&

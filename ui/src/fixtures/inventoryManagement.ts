@@ -18,6 +18,7 @@ const ROOTS: Record<Harness, string> = {
 
 type ManagementCommands = Pick<
   CommandClient,
+  | "checkMcpServers"
   | "getInventoryDocument"
   | "saveInventoryDocument"
   | "removeInventoryItem"
@@ -171,6 +172,28 @@ export function createInventoryFixtureManagement(
         skipped: [],
         inSync: source.filter((item) => !copied.has(item.name)).length,
       };
+    },
+    async checkMcpServers(itemId) {
+      return state.inventory.items
+        .filter((item) =>
+          itemId === null
+            ? item.kind === "mcp" &&
+              item.state !== "disabled" &&
+              item.scope !== "project"
+            : item.id === itemId,
+        )
+        .map((item) => ({
+          itemId: item.id,
+          name: item.name,
+          harnesses: item.harnesses,
+          ...(item.managedByCutokyo
+            ? { status: "up" as const, detail: null, tools: 9 }
+            : {
+                status: "down" as const,
+                detail: "Cutokyo cannot find the command npx",
+                tools: null,
+              }),
+        }));
     },
     async getInventoryDocument(itemId) {
       return structuredClone(document(itemId));

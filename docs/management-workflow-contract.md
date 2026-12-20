@@ -94,6 +94,10 @@ The receipt is the existing `{ ok: boolean; message: string; status: "success" |
 
 The native Tauri command names are `inventory_document`, `save_inventory_document`, `remove_inventory_item`, and `install_inventory_item`. Arguments use `itemId`, `revision`, `content`, and `harness`.
 
+`checkMcpServers(itemId | null)` (`check_mcp_servers`, `cutokyo inventory check [ITEM_ID]`) connects to MCP servers and returns one result per installation: `up`, `login_required`, `down` or `unknown`, with a cause and the tool count. It runs only when asked, because it starts the configured command or contacts the configured address with the configured headers. Without an ID it checks enabled servers in the user's own configuration; a server a project defines is checked only by its ID, because its command came with the repository. Agents' saved OAuth logins are never read, so `login_required` means the server answered and wants a login, not that the agent is logged out. Servers Cutokyo cannot reach as the agent does (SSE transport, a headers helper command, a variable Cutokyo's environment lacks) are `unknown`. Details never repeat credentials, headers or server messages.
+
+The `claude_mcp_config` setting names a file given to Claude Code with `--mcp-config`. Its servers join the inventory and the check; `sync` does not copy them.
+
 ## UI behavior
 
 The inventory page has a name/content search, kind filters, harness filter, and refresh. Every row has a Manage action. Its dialog loads the document, displays actual source content and scope, offers Save changes only if editable, installation with exact target and reason, and removal only if removable. A separate confirmation names the exact item and source. Error messages live inside the active dialog. Failed saves preserve input. In-progress writes cannot be dismissed or submitted twice. Successful mutations close the dialog, announce their receipt, and reload the real inventory.

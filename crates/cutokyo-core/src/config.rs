@@ -21,7 +21,12 @@ pub const SETUP_STATE_VERSION: u32 = 1;
 
 const CONFIG_FILE_ENV: &str = "CUTOKYO_CONFIG_FILE";
 const DATA_DIR_ENV: &str = "CUTOKYO_DATA_DIR";
-const SETTING_KEYS: [&str; 3] = ["proxy_enabled", "search_mcp_enabled", "retention_days"];
+const SETTING_KEYS: [&str; 4] = [
+    "proxy_enabled",
+    "search_mcp_enabled",
+    "retention_days",
+    "claude_mcp_config",
+];
 
 /// All platform-native paths used by a local Cutokyo installation.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -182,6 +187,8 @@ pub struct SettingsOverrides {
     pub search_mcp_enabled: Option<bool>,
     /// Retention override; omission means this precedence layer has no candidate.
     pub retention_days: Option<RetentionOverride>,
+    /// Claude MCP file override; an empty path means none.
+    pub claude_mcp_config: Option<String>,
 }
 
 /// One candidate considered while resolving a setting.
@@ -297,6 +304,7 @@ struct ConfigFile {
     proxy_enabled: bool,
     search_mcp_enabled: bool,
     retention_days: Option<u32>,
+    claude_mcp_config: Option<String>,
 }
 
 impl Default for ConfigFile {
@@ -312,6 +320,7 @@ impl From<Settings> for ConfigFile {
             proxy_enabled: settings.proxy_enabled,
             search_mcp_enabled: settings.search_mcp_enabled,
             retention_days: settings.retention_days,
+            claude_mcp_config: settings.claude_mcp_config,
         }
     }
 }
@@ -322,6 +331,7 @@ impl From<ConfigFile> for Settings {
             proxy_enabled: config.proxy_enabled,
             search_mcp_enabled: config.search_mcp_enabled,
             retention_days: config.retention_days,
+            claude_mcp_config: config.claude_mcp_config,
         }
     }
 }
@@ -388,7 +398,16 @@ pub fn resolve(paths: &RuntimePaths, overrides: &SettingsOverrides) -> Result<Re
         overrides.retention_days,
         &mut effective,
     );
+    settings.claude_mcp_config = choose_path(
+        "claude_mcp_config",
+        file.as_ref()
+            .and_then(|value| value.claude_mcp_config.clone()),
+        optional_env_path("CUTOKYO_CLAUDE_MCP_CONFIG")?,
+        overrides.claude_mcp_config.clone(),
+        &mut effective,
+    );
     SettingsPatch {
+        claude_mcp_config: settings.claude_mcp_config.clone(),
         retention_days: settings
             .retention_days
             .map_or(RetentionPatch::KeepUntilDeleted, RetentionPatch::Days),
@@ -1023,6 +1042,60 @@ fn choose_retention(
     value
 }
 
+/// Chooses an optional path; an empty candidate means none and hides earlier ones.
+fn choose_path(
+    key: &str,
+    file: Option<String>,
+    environment: Option<String>,
+    cli: Option<String>,
+    output: &mut BTreeMap<String, EffectiveValue>,
+) -> Option<String> {
+    let mut candidates = [
+        ("default", Some(String::new())),
+        ("file", file),
+        ("environment", environment),
+        ("cli", cli),
+    ]
+    .into_iter()
+    .filter_map(|(origin, path)| {
+        let path = path?;
+        Some(OriginCandidate {
+            origin: origin.to_owned(),
+            value: if path.is_empty() {
+                Value::Null
+            } else {
+                Value::String(path)
+            },
+            selected: false,
+        })
+    })
+    .collect::<Vec<_>>();
+    let selected = candidates.last_mut()?;
+    selected.selected = true;
+    let (value, origin) = (selected.value.clone(), selected.origin.clone());
+    let path = value.as_str().map(str::to_owned);
+    output.insert(
+        key.to_owned(),
+        EffectiveValue {
+            value,
+            origin,
+            candidates,
+        },
+    );
+    path
+}
+
+fn optional_env_path(name: &str) -> Result<Option<String>> {
+    match env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(env::VarError::NotPresent) => Ok(None),
+        Err(env::VarError::NotUnicode(_)) => Err(ContractError::new(
+            ErrorCode::InvalidInput,
+            format!("{name} is not valid Unicode"),
+        )),
+    }
+}
+
 fn optional_env_bool(name: &str) -> Result<Option<bool>> {
     match env::var(name) {
         Ok(value) => parse_bool(name, &value).map(Some),
@@ -1268,19 +1341,27 @@ mod tests {
             &SettingsPatch {
                 search_mcp_enabled: Some(false),
                 retention_days: RetentionPatch::Days(30),
+                claude_mcp_config: Some("~/servers.json".to_owned()),
                 ..SettingsPatch::default()
             },
         )?;
+        let saved = resolve(&paths, &SettingsOverrides::default())?;
+        assert_eq!(
+            saved.settings.claude_mcp_config.as_deref(),
+            Some("~/servers.json")
+        );
         let resolved = resolve(
             &paths,
             &SettingsOverrides {
                 retention_days: Some(RetentionOverride::KeepUntilDeleted),
+                claude_mcp_config: Some(String::new()),
                 ..SettingsOverrides::default()
             },
         )?;
         assert!(!resolved.settings.search_mcp_enabled);
         assert_eq!(resolved.settings.retention_days, None);
-        assert_eq!(resolved.effective.len(), 3);
+        assert_eq!(resolved.settings.claude_mcp_config, None);
+        assert_eq!(resolved.effective.len(), 4);
         assert_eq!(resolved.effective["search_mcp_enabled"].origin, "file");
         assert_eq!(resolved.effective["retention_days"].origin, "cli");
         assert!(resolved.effective.values().all(|value| {

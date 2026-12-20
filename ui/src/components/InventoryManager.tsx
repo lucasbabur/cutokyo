@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertTriangle,
   Maximize2,
   Copy,
@@ -18,11 +19,13 @@ import {
   type ActionReceipt,
   type Harness,
   type InventoryItem,
+  type McpCheck,
 } from "../contracts.js";
 import { LITERAL_TEXT } from "../domain/literalText.js";
 import { holdPage, routeHref } from "../router.js";
 import { HARNESS_NAMES, HarnessMark } from "./HarnessMark.js";
 import { KIND_LABEL, KindIcon } from "./KindIcon.js";
+import { McpStatusBadge } from "./McpStatus.js";
 import {
   Button,
   DefinitionList,
@@ -58,6 +61,9 @@ export function InventoryManager({
   onSelect,
   toggleBusy,
   onToggle,
+  check,
+  checking,
+  onCheck,
   onClose,
   onComplete,
 }: {
@@ -69,6 +75,10 @@ export function InventoryManager({
   readonly toggleBusy: boolean;
   /** Turns one MCP installation on or off. */
   readonly onToggle: (item: InventoryItem, on: boolean) => void;
+  /** Latest check of this MCP server. */
+  readonly check: McpCheck | undefined;
+  readonly checking: boolean;
+  readonly onCheck: () => void;
   readonly onClose: () => void;
   readonly onComplete: (message: string) => void;
 }) {
@@ -321,6 +331,22 @@ export function InventoryManager({
           );
         })}
       </ul>
+
+      {item.kind !== "mcp" ? null : (
+        <div className="tool-panel__check">
+          <Button size="small" disabled={busy || checking} onClick={onCheck}>
+            <Activity aria-hidden="true" />
+            {checking ? "Checking…" : "Check now"}
+          </Button>
+          {check === undefined ? null : (
+            <p role="status">
+              <McpStatusBadge check={check} />{" "}
+              {check.detail ??
+                (check.tools === 1 ? "1 tool" : `${check.tools ?? 0} tools`)}
+            </p>
+          )}
+        </div>
+      )}
 
       {error === null ? null : (
         <p className="form-error tool-panel__error" role="alert">

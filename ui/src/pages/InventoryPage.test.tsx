@@ -40,6 +40,41 @@ async function manageSkill() {
 }
 
 describe("agent tool management", () => {
+  it("checks every server on request and one server from its panel", async () => {
+    const user = userEvent.setup();
+    const client = createBrowserFixtureClient("mcp-plugin-inventory");
+    const checkMcpServers = vi.fn(client.checkMcpServers);
+    show({ ...client, checkMcpServers });
+    const all = await screen.findByRole("button", {
+      name: "Check MCP servers",
+    });
+    expect(screen.queryByText("Up")).toBeNull();
+    await user.click(all);
+    expect(checkMcpServers).toHaveBeenLastCalledWith(null);
+    expect((await screen.findAllByText("Up")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Down").length).toBeGreaterThan(0);
+
+    const panel = await select("docs-73A9");
+    expect(
+      within(panel).getByText(/Cutokyo cannot find the command npx/),
+    ).toBeTruthy();
+    checkMcpServers.mockResolvedValueOnce([
+      {
+        itemId: "mcp-docs-73A9",
+        name: "docs-73A9",
+        harnesses: ["claude_code"],
+        status: "login_required",
+        detail: "It wants a login",
+        tools: null,
+      },
+    ]);
+    await user.click(within(panel).getByRole("button", { name: "Check now" }));
+    expect(checkMcpServers).toHaveBeenLastCalledWith("mcp-docs-73A9");
+    expect(await within(panel).findByText("Login needed")).toBeTruthy();
+    // The other servers keep their earlier results.
+    expect(screen.getAllByText("Up").length).toBeGreaterThan(0);
+  });
+
   it("copies every skill of one agent into the chosen ones after a preview", async () => {
     const user = userEvent.setup();
     const client = createBrowserFixtureClient("mcp-plugin-inventory");

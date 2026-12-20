@@ -806,6 +806,9 @@ export function createBrowserFixtureClient(
         ...(patch.retention_days === undefined
           ? {}
           : { retention_days: patch.retention_days }),
+        ...(patch.claude_mcp_config === undefined
+          ? {}
+          : { claude_mcp_config: patch.claude_mcp_config || null }),
       };
       state.proxy = {
         ...state.proxy,

@@ -18,6 +18,10 @@ no automatic MCP context injection, and no provider-bound analysis. Data and
 configuration use platform-native user directories. Cutokyo is not a cloud
 account and does not require a hosted service to search local history.
 
+Checking MCP servers is the person's own action. It starts each configured command
+or contacts each configured address, with the headers already in that agent's
+configuration, and sends no history. Nothing checks servers in the background.
+
 Native capture is preferred. A proxy is an explicit fallback for facts that a
 native source cannot establish. Proxy capture requires its own content preview
 and consent. Controls live in Settings.

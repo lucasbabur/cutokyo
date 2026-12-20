@@ -7,4 +7,5 @@ export interface SettingsPatch {
   readonly proxy_enabled?: boolean;
   readonly search_mcp_enabled?: boolean;
   readonly retention_days?: number | null;
+  readonly claude_mcp_config?: string;
 }
