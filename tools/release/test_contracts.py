@@ -115,12 +115,32 @@ class SnapshotTests(unittest.TestCase):
         self.assertIn("packed-refs", json.loads(result.stderr)["state_changes"])
 
     def test_transiently_unresolvable_head_is_recorded_not_fatal(self):
+        # The command holds HEAD unresolvable until the guard has looked at it, so a slow
+        # machine cannot miss the moment.
         self.git("pack-refs", "--all", "--prune")
-        result = self.invoke("--", sys.executable, "-c",
-                             "from pathlib import Path; import time; p=Path('.git/packed-refs'); "
-                             "b=p.read_bytes(); p.write_bytes(b''); time.sleep(0.5); p.write_bytes(b)")
-        self.assertEqual(result.returncode, 86, result.stderr)
-        receipt = json.loads(result.stderr)
+        seen = Path(self.temporary.name) / "seen"
+        observe = snapshot.observed_head_oid
+
+        def observed(root):
+            head = observe(root)
+            if head is None:
+                seen.touch()
+            return head
+
+        code = (
+            "import sys,time; from pathlib import Path; p=Path('.git/packed-refs'); "
+            "seen=Path(sys.argv[1]); b=p.read_bytes(); p.write_bytes(b''); "
+            "end=time.monotonic()+60\n"
+            "while not seen.exists() and time.monotonic()<end: time.sleep(0.01)\n"
+            "p.write_bytes(b)"
+        )
+        evidence = self.external()
+        root = snapshot.repository_root(self.root)
+        with patch.object(snapshot, "observed_head_oid", observed):
+            status = snapshot.run_guarded_command(
+                root, root, [sys.executable, "-c", code, str(seen)], evidence)
+        self.assertEqual(status, 86)
+        receipt = json.loads(evidence.read_text())
         self.assertEqual(receipt["command_exit_code"], 0)
         self.assertIn("HEAD", receipt["state_changes"])
 

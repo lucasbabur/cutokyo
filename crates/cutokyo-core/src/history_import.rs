@@ -391,10 +391,20 @@ const OPENCODE_PART_COST: u64 = 512;
 
 struct Budget {
     bytes: u64,
+    time: Option<Duration>,
     deadline: Option<Instant>,
 }
 
 impl Budget {
+    /// Starts the clock at the first source read. Listing thousands of files can take
+    /// longer than a short slice, and a clock already running then would end every
+    /// slice before its first file.
+    fn start(&mut self) {
+        if self.deadline.is_none() {
+            self.deadline = self.time.map(|time| Instant::now() + time);
+        }
+    }
+
     fn exhausted(&self) -> bool {
         self.bytes == 0
             || self
@@ -449,9 +459,8 @@ impl LocalCore {
         for harness in harnesses {
             let mut budget = Budget {
                 bytes: options.max_bytes,
-                deadline: options
-                    .max_duration
-                    .map(|limit| Instant::now() + limit / count),
+                time: options.max_duration.map(|limit| limit / count),
+                deadline: None,
             };
             let mut run = FileRun {
                 harness,
@@ -555,6 +564,7 @@ impl LocalCore {
                 report.pending += 1;
                 continue;
             }
+            run.budget.start();
             report.scanned += 1;
             let ctx = ScanContext {
                 captured_at: run.captured_at.clone(),
@@ -739,6 +749,7 @@ impl LocalCore {
                 report.pending += 1;
                 continue;
             }
+            budget.start();
             report.scanned += 1;
             let ctx = ScanContext {
                 captured_at: captured_at.clone(),

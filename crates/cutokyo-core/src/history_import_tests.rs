@@ -1677,6 +1677,39 @@ fn bounded_runs_resume_where_they_stopped_and_report_pending() -> TestResult {
     Ok(())
 }
 
+/// Listing a large history can outlast a whole slice. The app then used to stay on
+/// "pending" forever, because no slice ever reached its first file.
+#[test]
+fn every_run_makes_progress_however_little_time_it_gets() -> TestResult {
+    let world = world()?;
+    write_claude(&world, &claude_lines(&world))?;
+    write_codex(&world, &codex_lines(&world, "0.153.4"))?;
+    let db = opencode_db(&world, "1.18.28", false)?;
+    opencode_add(
+        &db,
+        "msg_1",
+        "prt_1",
+        "user",
+        "Draft a synthetic opencode plan",
+        1_790_000_001_000,
+    )?;
+    let no_time = HistoryImportOptions {
+        max_duration: Some(std::time::Duration::ZERO),
+        ..HistoryImportOptions::default()
+    };
+    let mut runs = 0;
+    while !world
+        .core
+        .import_native_history(&world.roots, &no_time)?
+        .complete
+    {
+        runs += 1;
+        assert!(runs < 50, "the import never finishes");
+    }
+    assert_eq!(all(&world)?.len(), 3);
+    Ok(())
+}
+
 #[test]
 fn missing_history_locations_are_unavailable_not_errors() -> TestResult {
     let world = world()?;

@@ -7,6 +7,7 @@
 use std::{
     collections::BTreeMap,
     fmt::Display,
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, OnceLock},
 };
 
@@ -159,9 +160,10 @@ impl Redactor {
         text: &str,
     ) -> Result<Redacted<String>, RedactionError> {
         check_bound(channel, "input", MAX_REDACTION_INPUT_BYTES, text.len())?;
-        let matches = self
-            .scanner
-            .scan(&Chunk::from(text))
+        // The text is arbitrary and the scanner is third-party: a panic on one value
+        // must withhold that value, not end an import of thousands of sessions.
+        let matches = catch_unwind(AssertUnwindSafe(|| self.scanner.scan(&Chunk::from(text))))
+            .map_err(|_| scanner_error(channel))?
             .map_err(|_| scanner_error(channel))?;
         check_bound(
             channel,
