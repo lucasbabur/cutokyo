@@ -218,10 +218,12 @@ describe("session search", () => {
     expect(
       screen.queryByText("Relevance ranking applies when you search"),
     ).toBeNull();
-    expect(search.mock.lastCall?.[0]).toMatchObject({
-      text: "needle",
-      sort: "relevance",
-    });
+    await waitFor(() =>
+      expect(search.mock.lastCall?.[0]).toMatchObject({
+        text: "needle",
+        sort: "relevance",
+      }),
+    );
 
     fireEvent.change(sort, { target: { value: "newest" } });
     fireEvent.change(field, { target: { value: "" } });
@@ -238,10 +240,12 @@ describe("session search", () => {
     fireEvent.change(field, { target: { value: "migration" } });
     await waitFor(() => expect(sort.disabled).toBe(false));
     expect(sort.value).toBe("relevance");
-    expect(search.mock.lastCall?.[0]).toMatchObject({
-      text: "migration",
-      sort: "relevance",
-    });
+    await waitFor(() =>
+      expect(search.mock.lastCall?.[0]).toMatchObject({
+        text: "migration",
+        sort: "relevance",
+      }),
+    );
   });
 
   it("restores query, filters, sort and page after the exact detail/back link", async () => {
