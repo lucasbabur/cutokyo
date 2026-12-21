@@ -101,3 +101,37 @@ fn redaction_bound_messages_before_scanning() -> TestResult {
     }
     Ok(())
 }
+
+/// Encoded words inside one quoted value decode on their own and as a whole, so
+/// the scanner used to splice overlapping spans and end the process.
+#[test]
+fn redaction_survives_encoded_runs_nested_in_one_quoted_value() -> TestResult {
+    let guard = Redactor::new()?;
+    let hex = "68656c6c6f20776f726c642068656c6c6f20776f726c6421";
+    let base64 = "aGVsbG8gd29ybGQgaGVsbG8gd29ybGQh";
+    for word in [hex, base64] {
+        for text in [
+            format!("\"{word} {word}\""),
+            format!("\"{word} {word} {word}\""),
+            format!("\"{word}\" \"{word} {word}\""),
+            format!("'{word}\r\n{word}\r\n{word}'"),
+            format!("echo \"{word}\" 'C:\\Users\\a' \"{word}  {word}\" \"{word}\""),
+        ] {
+            let guarded = guard.redact_text(RedactionBoundary::Spool, &text)?;
+            assert_eq!(guarded.value, text);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn redaction_finds_an_encoded_secret_among_nested_runs() -> TestResult {
+    let guard = Redactor::new()?;
+    let secret = "R0hfVE9LRU49Z2hwX1I3bUsycFE5eEI0bkw2dlQ4d1kxc0gzakQ1Z0YwYzNjMnFQSw==";
+    let plain = "aGVsbG8gd29ybGQgaGVsbG8gd29ybGQh";
+    let alone = guard.redact_text(RedactionBoundary::Spool, &format!("\"{secret}\""))?;
+    assert_redacted(&alone.value, secret);
+    let nested = guard.redact_text(RedactionBoundary::Spool, &format!("\"{plain} {secret}\""))?;
+    assert_redacted(&nested.value, secret);
+    Ok(())
+}

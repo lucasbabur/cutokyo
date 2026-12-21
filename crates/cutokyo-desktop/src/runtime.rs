@@ -1,3 +1,4 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
@@ -69,18 +70,22 @@ fn spawn_history_import(app: &tauri::AppHandle) {
     std::thread::spawn(move || {
         let service = app.state::<DesktopService>();
         let mut inserted = 0_u64;
-        let outcome = loop {
-            match service.import_history_slice() {
-                Ok((complete, added)) => {
-                    inserted += added;
-                    if complete {
-                        break Ok(());
+        // The slot must come back even after a panic, or the page says "pending" until a restart.
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            loop {
+                match service.import_history_slice() {
+                    Ok((complete, added)) => {
+                        inserted += added;
+                        if complete {
+                            break Ok(());
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(150));
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    Err(error) => break Err(error),
                 }
-                Err(error) => break Err(error),
             }
-        };
+        }))
+        .unwrap_or_else(|_| Err("Cutokyo hit an internal error".to_owned()));
         service.finish_history_import(outcome);
         // Open pages refresh only when the import actually brought something new.
         if inserted > 0 {

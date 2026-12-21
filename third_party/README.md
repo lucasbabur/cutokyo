@@ -42,6 +42,9 @@ Edits after export:
   `crates/core/rules` (were `../../../rules/<name>`). The
   `crates/core/detectors` symlink is removed; keyhog-core's build script falls
   back to the workspace `detectors/` directory it pointed at.
+- `keyhog/crates/scanner/src/decode/pipeline/splice.rs`: overlapping decoded
+  spans go into separate batches. Upstream spliced them into one, which ended the
+  process on a quoted value holding several encoded runs.
 - Every `tests/`, `benches/`, `examples/` and `fuzz/` directory is removed.
   Cargo does not need them to build a dependency, and keyhog's test contracts
   are mostly fake credentials. Secret scanning skips this tree

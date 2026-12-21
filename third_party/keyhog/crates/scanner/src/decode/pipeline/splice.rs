@@ -38,7 +38,10 @@ impl<'a> DecodedReplacementBatcher<'a> {
         let exceeds_output_bound = !self.replacements.is_empty()
             && self.batch_decoded_bytes.saturating_add(decoded.len())
                 > DECODE_REPLACEMENT_BATCH_OUTPUT_BYTES;
-        if exceeds_source_bound || exceeds_output_bound {
+        // The extractor also emits runs nested inside a longer value. Two views of the
+        // same bytes cannot be spliced into one span, so each gets its own batch.
+        let overlaps = self.batch_start != usize::MAX && start < self.batch_end;
+        if exceeds_source_bound || exceeds_output_bound || overlaps {
             if !self.flush() {
                 return false;
             }
@@ -116,7 +119,8 @@ where
         let exceeds_output_bound = !batch_replacements.is_empty()
             && batch_decoded_bytes.saturating_add(decoded.len())
                 > DECODE_REPLACEMENT_BATCH_OUTPUT_BYTES;
-        if exceeds_source_bound || exceeds_output_bound {
+        let overlaps = batch_start != usize::MAX && start < batch_end;
+        if exceeds_source_bound || exceeds_output_bound || overlaps {
             if !push_decoded_replacements_spliced(
                 sink,
                 chunk,
