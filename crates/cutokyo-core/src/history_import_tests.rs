@@ -577,6 +577,76 @@ fn reimport_is_idempotent_and_skips_unchanged_sources() -> TestResult {
 }
 
 #[test]
+fn a_thread_renamed_after_its_import_takes_the_new_name() -> TestResult {
+    let world = world()?;
+    write_codex(&world, &codex_lines(&world, "0.153.4"))?;
+    agy_transcript(&world, AGY_ID, &agy_lines())?;
+    agy_index(&world)?;
+    run(&world, &[])?;
+    let titles = |world: &World| -> Result<Vec<String>, Box<dyn Error>> {
+        let mut titles = all(world)?
+            .into_iter()
+            .filter_map(|session| session.title)
+            .collect::<Vec<_>>();
+        titles.sort();
+        Ok(titles)
+    };
+    assert_eq!(
+        titles(&world)?,
+        ["Explain the synthetic build", "List the agyfixture files"]
+    );
+    let messages = world.core.diagnostic_row_counts()?.messages;
+
+    // Both agents keep names outside the transcript, which stays untouched.
+    fs::write(
+        world.roots.codex.join("session_index.jsonl"),
+        jsonl(&[json!({"id":CODEX_ID,"thread_name":"Build tour"})]),
+    )?;
+    rusqlite::Connection::open(world.roots.antigravity.join("conversation_summaries.db"))?
+        .execute(
+            "UPDATE conversation_summaries SET title='Fixture tour' WHERE conversation_id=?1",
+            [AGY_ID],
+        )?;
+    // Facts of one session are ordered by whole seconds.
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    run(&world, &[])?;
+    assert_eq!(titles(&world)?, ["Build tour", "Fixture tour"]);
+    assert_eq!(world.core.diagnostic_row_counts()?.messages, messages);
+
+    let again = run(&world, &[])?;
+    assert_eq!(totals(&again), (0, 0));
+    assert_eq!(again.harnesses.iter().map(|h| h.scanned).sum::<u64>(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_session_opened_with_a_command_is_named_by_what_was_typed() -> TestResult {
+    for (text, title) in [
+        (
+            "<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>src please</command-args>",
+            "/review src please",
+        ),
+        (
+            "<command-name>/init</command-name>\n<command-message>init</command-message>\n<command-args></command-args>",
+            "/init",
+        ),
+        ("<command-line> is my topic", "<command-line> is my topic"),
+    ] {
+        let world = world()?;
+        write_claude(
+            &world,
+            &[
+                claude_user(&world.project, "u1", "2026-10-01T10:00:00Z", text),
+                claude_assistant(&world.project, "a1", "2026-10-01T10:00:05Z", "Done.", None),
+            ],
+        )?;
+        run(&world, &[Harness::ClaudeCode])?;
+        assert_eq!(all(&world)?[0].title.as_deref(), Some(title));
+    }
+    Ok(())
+}
+
+#[test]
 fn growing_transcript_imports_only_appended_lines() -> TestResult {
     let world = world()?;
     let path = write_claude(&world, &claude_lines(&world))?;

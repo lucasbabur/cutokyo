@@ -546,7 +546,7 @@ impl LocalCore {
         let mut exhausted = false;
         for source in &sources {
             let state = states.get(&source.key);
-            match decide(source, state, run.policy, harness) {
+            match decide(source, state, run.policy, harness, &run.titles) {
                 Some(Action::Unchanged) => {
                     report.unchanged += 1;
                     tally(&mut report, state);
@@ -913,6 +913,7 @@ fn decide(
     state: Option<&HistorySourceState>,
     policy: &HistoryImportPolicy,
     harness: Harness,
+    titles: &BTreeMap<String, String>,
 ) -> Option<Action> {
     if policy.is_tombstoned(harness, &source.native_session_key) {
         return Some(Action::Deleted);
@@ -939,7 +940,15 @@ fn decide(
         .get("usage_pending")
         .and_then(Value::as_object)
         .is_some_and(|pending| !pending.is_empty());
-    if terminal && same && !holding {
+    // Codex and Antigravity keep names outside the transcript, so a rename leaves the
+    // file untouched. Sources that never named a session have nothing to rename.
+    let renamed = state
+        .meta
+        .get("emitted_title")
+        .and_then(Value::as_str)
+        .zip(titles.get(&source.native_session_key))
+        .is_some_and(|(known, title)| known != title && !crate::store::is_placeholder_title(title));
+    if terminal && same && !holding && !renamed {
         return Some(Action::Unchanged);
     }
     None
