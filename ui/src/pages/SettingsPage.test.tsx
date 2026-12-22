@@ -75,7 +75,9 @@ describe("settings appearance preference", () => {
     expect(option("Dark")).toBeTruthy();
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(patch).toHaveBeenCalledWith({ appearance: "dark" });
-    await screen.findByText("Appearance set to dark.");
+    await screen.findByText("Appearance set to dark.", {
+      selector: ".success-message p",
+    });
     expect((await client.getSettings()).appearance).toBe("dark");
     view.unmount();
     renderSettings(client);
@@ -107,7 +109,9 @@ describe("settings appearance preference", () => {
     await user.click(search);
     await waitFor(() => expect(reads).toBe(2));
     await user.click(screen.getByRole("button", { name: "Dark" }));
-    await screen.findByText("Appearance set to dark.");
+    await screen.findByText("Appearance set to dark.", {
+      selector: ".success-message p",
+    });
     await waitFor(() => expect(reads).toBe(3));
     expect((await client.getSettings()).appearance).toBe("dark");
 
@@ -172,7 +176,9 @@ describe("settings appearance preference", () => {
     const user = userEvent.setup();
     await waitFor(() => expect(option("Dark")).toBeTruthy());
     await user.click(screen.getByRole("button", { name: "Light" }));
-    await screen.findByText(/temporary preview, not a saved choice/i);
+    await screen.findByText(/temporary preview, not a saved choice/i, {
+      selector: ".form-error span",
+    });
     expect(
       screen
         .getByRole("button", { name: "Light" })
@@ -206,7 +212,9 @@ describe("settings appearance preference", () => {
     await user.click(screen.getByRole("button", { name: "Dark" }));
     expect(document.documentElement.dataset.theme).toBe("dark");
     failSave();
-    await screen.findByText(/Could not save appearance/);
+    await screen.findByText(/Could not save appearance/, {
+      selector: ".form-error span",
+    });
     expect(option("System")).toBeTruthy();
     expect(document.documentElement.dataset.theme).toBe("light");
     expect((await client.getSettings()).appearance).toBe("system");
@@ -227,7 +235,9 @@ describe("settings appearance preference", () => {
     await user.click(screen.getByRole("button", { name: "Light" }));
     expect(document.documentElement.dataset.theme).toBe("light");
     failSave(new Error("Disk is read-only"));
-    await screen.findByText(/Disk is read-only/);
+    await screen.findByText(/Disk is read-only/, {
+      selector: ".form-error span",
+    });
     expect(option("Dark")).toBeTruthy();
     expect(document.documentElement.dataset.theme).toBe("dark");
   });
@@ -322,6 +332,7 @@ describe("proxy capture without guardrails", () => {
     expect(activate).toHaveBeenCalledWith(false, null);
     await screen.findByText(
       "Proxy capture request cleared; no listener was running.",
+      { selector: ".success-message p" },
     );
     expect((await client.getProxyStatus()).proxyStatus).toBe("unavailable");
     expect((await client.getSettings()).proxy_enabled).toBe(false);
