@@ -29,6 +29,10 @@ All specified v0.x features are Apache-2.0 community features. There is no accou
 organization, tenant, hosted storage, remote control plane, proprietary extension,
 license server, or default telemetry path.
 
+Everything in Cutokyo is free and open source, and will stay that way. Companies
+that need shared servers and team features can use Cutokyo Enterprise, a separate
+paid product.
+
 The product is pre-1.0. Private implementation APIs may change without compatibility
 shims. The explicit persisted and public version contracts below are exceptions.
 

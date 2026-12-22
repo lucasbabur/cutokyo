@@ -326,8 +326,11 @@ protocol and structured CLI output each carry their own version. New binaries
 migrate older data forward; older binaries refuse a newer database.
 
 Cutokyo is **not** a coding harness, model provider, hosted memory service,
-telemetry collector or invisible man-in-the-middle. Every feature is community
-software under Apache-2.0, and no paid tier is held back.
+telemetry collector or invisible man-in-the-middle.
+
+Everything in Cutokyo is free and open source, and will stay that way. Companies
+that need shared servers and team features can use Cutokyo Enterprise, a separate
+paid product.
 
 ## Documentation
 
