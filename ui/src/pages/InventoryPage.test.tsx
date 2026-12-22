@@ -374,6 +374,53 @@ describe("agent tool management", () => {
     expect(screen.queryByDisplayValue("# Unsaved content")).toBeNull();
   });
 
+  it.each([
+    ["another tool", "docs-73A9"],
+    ["the copy dialog of another tool", /^Install docs-73A9 in/],
+  ])(
+    "asks before opening %s drops unsaved content",
+    async (_label, trigger) => {
+      show();
+      const panel = await manageSkill();
+      const editor = within(panel).getByRole("textbox", {
+        name: "Source content",
+      });
+      fireEvent.change(editor, { target: { value: "# Unsaved content" } });
+      const [open] = screen.getAllByRole("button", { name: trigger });
+      await userEvent.click(open!);
+      await userEvent.click(
+        within(
+          screen.getByRole("dialog", { name: "Discard unsaved changes?" }),
+        ).getByRole("button", { name: "Keep editing" }),
+      );
+      expect(
+        screen.getByRole("complementary", { name: "protocol-check" }),
+      ).toBeTruthy();
+      expect(screen.getByDisplayValue("# Unsaved content")).toBeTruthy();
+
+      await userEvent.click(open!);
+      await userEvent.click(
+        screen.getByRole("button", { name: "Discard changes" }),
+      );
+      expect(
+        await screen.findByRole("complementary", { name: "docs-73A9" }),
+      ).toBeTruthy();
+      expect(screen.queryByDisplayValue("# Unsaved content")).toBeNull();
+    },
+  );
+
+  it("keeps unsaved content without asking when its own row is clicked", async () => {
+    show();
+    const panel = await manageSkill();
+    fireEvent.change(
+      within(panel).getByRole("textbox", { name: "Source content" }),
+      { target: { value: "# Unsaved content" } },
+    );
+    await select("protocol-check");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByDisplayValue("# Unsaved content")).toBeTruthy();
+  });
+
   it("asks before the window closes over unsaved content, and only then", async () => {
     const client = createBrowserFixtureClient("mcp-plugin-inventory");
     const close = vi.fn();

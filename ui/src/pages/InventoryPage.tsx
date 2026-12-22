@@ -23,6 +23,7 @@ import { HARNESS_NAMES, HarnessMark } from "../components/HarnessMark.js";
 import {
   InventoryManager,
   type InstallRequest,
+  type LeaveGuard,
 } from "../components/InventoryManager.js";
 import { KIND_LABEL, KindIcon } from "../components/KindIcon.js";
 import { McpStatusBadge, worstCheck } from "../components/McpStatus.js";
@@ -139,6 +140,7 @@ export function InventoryPage() {
   const [checking, setChecking] = useState<string | null>(null);
   const announce = useAnnounce();
   const rowButtons = useRef(new Map<string, HTMLButtonElement>());
+  const leaveGuard = useRef<LeaveGuard>(null);
 
   if (resource.state === "loading" && resource.data === null) {
     return <LoadingState label="Discovering installed agent infrastructure" />;
@@ -177,6 +179,18 @@ export function InventoryPage() {
     setInstallRequest(null);
     setSelectedKey(tool.key);
     setSelectedId((item ?? tool.items[0]!).id);
+  };
+  /** Opens a tool from the list; the open panel first asks about unsaved edits. */
+  const open = (tool: Tool, harness?: Harness) => {
+    const show = () => {
+      select(tool);
+      if (harness !== undefined) {
+        setInstallRequest({ harness, nonce: Date.now() });
+      }
+    };
+    if (leaveGuard.current === null || tool.items[0]?.id === selectedItem?.id) {
+      show();
+    } else leaveGuard.current(show);
   };
   const complete = (message: string) => {
     setInstallRequest(null);
@@ -451,11 +465,8 @@ export function InventoryPage() {
                         }}
                         toggleBusy={toggling.has(tool.key)}
                         onToggle={(on) => void toggle(tool.key, tool.items, on)}
-                        onSelect={() => select(tool)}
-                        onInstall={(harness) => {
-                          select(tool);
-                          setInstallRequest({ harness, nonce: Date.now() });
-                        }}
+                        onSelect={() => open(tool)}
+                        onInstall={(harness) => open(tool, harness)}
                       />
                     ))}
                   </tbody>
@@ -471,6 +482,7 @@ export function InventoryPage() {
             item={selectedItem}
             installations={selected.items}
             installRequest={installRequest}
+            leaveGuard={leaveGuard}
             onSelect={(item) => select(selected, item)}
             toggleBusy={toggling.has(selected.key)}
             onToggle={(item, on) => void toggle(selected.key, [item], on)}
