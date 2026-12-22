@@ -4,11 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import { useCommands, useCommandResource } from "../commands/context.js";
 import {
   HARNESS_ORDER,
+  type CommandClient,
   type ToolCallDateRange,
   type ToolCallFilters,
   type ToolCallOutcome,
   type ToolCallSample,
-  type ToolCallSamplesResponse,
+  type ToolCallSampleRequest,
   type ToolCallStat,
 } from "../contracts.js";
 import {
@@ -29,6 +30,8 @@ import { formatInteger } from "../domain/reconcile.js";
 import { routeHref } from "../router.js";
 
 const SAMPLE_PAGE = 25;
+/** The most calls one `getToolCallSamples` request may ask for. */
+const MAX_SAMPLE_READ = 50;
 const FILTERS_KEY = "cutokyo.metrics-filters";
 const DEFAULT_FILTERS: ToolCallFilters = {
   harness: "all",
@@ -438,6 +441,36 @@ export function ToolCallDetail({
   );
 }
 
+/**
+ * Reads the newest `wanted` calls. It always starts from the first one, because
+ * an import puts new calls on top and moves every position below them.
+ */
+async function readNewestCalls(
+  commands: CommandClient,
+  request: Pick<ToolCallSampleRequest, "toolName" | "outcome" | "filters">,
+  wanted: number,
+) {
+  // Keyed by ID: an import between two reads can bring a call back once more.
+  const samples = new Map<string, ToolCallSample>();
+  let offset = 0;
+  for (;;) {
+    const page = await commands.getToolCallSamples({
+      ...request,
+      offset,
+      limit: Math.min(MAX_SAMPLE_READ, wanted - samples.size),
+    });
+    for (const sample of page.samples) samples.set(sample.id, sample);
+    offset += page.samples.length;
+    if (!page.hasMore || page.samples.length === 0 || samples.size >= wanted)
+      return {
+        wanted,
+        samples: [...samples.values()],
+        total: page.total,
+        hasMore: page.hasMore,
+      };
+  }
+}
+
 function SampleList({
   toolName,
   outcome,
@@ -448,61 +481,33 @@ function SampleList({
   readonly filters: ToolCallFilters;
 }) {
   const commands = useCommands();
-  const [pages, setPages] = useState<readonly ToolCallSamplesResponse[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<Error | null>(null);
-  const [attempt, setAttempt] = useState(0);
-  // The next page starts where the loaded ones end; retries reuse the offset.
-  const [requestOffset, setRequestOffset] = useState(0);
+  const [wanted, setWanted] = useState(SAMPLE_PAGE);
+  const { data, state, error, reload } = useCommandResource(
+    () => readNewestCalls(commands, { toolName, outcome, filters }, wanted),
+    String(wanted),
+  );
+  useEffect(() => commands.onHistoryImported(reload), [commands, reload]);
 
-  useEffect(() => {
-    let current = true;
-    setLoading(true);
-    setError(null);
-    commands
-      .getToolCallSamples({
-        toolName,
-        outcome,
-        filters,
-        offset: requestOffset,
-        limit: SAMPLE_PAGE,
-      })
-      .then((page) => {
-        if (current) setPages((previous) => [...previous, page]);
-      })
-      .catch((reason: unknown) => {
-        if (current)
-          setError(
-            reason instanceof Error ? reason : new Error(String(reason)),
-          );
-      })
-      .finally(() => {
-        if (current) setLoading(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [attempt, commands, filters, outcome, requestOffset, toolName]);
-
-  const samples = pages.flatMap((page) => page.samples);
-  const last = pages.at(-1);
+  const samples = data?.samples ?? [];
+  // A refresh of what is already listed stays quiet; only a new page is waited for.
+  const complete = data?.wanted === wanted;
   return (
     <section className="panel" aria-labelledby="samples-heading">
       <div className="panel__header">
         <h2 id="samples-heading">
-          {last === undefined
+          {data === null
             ? "Calls"
-            : `${formatInteger(last.total)} ${outcome === "all" ? "" : `${outcome} `}calls, newest first`}
+            : `${formatInteger(data.total)} ${outcome === "all" ? "" : `${outcome} `}calls, newest first`}
         </h2>
       </div>
       {error === null ? null : (
         <ErrorState
           title="Calls could not be read"
           error={error}
-          onRetry={() => setAttempt((value) => value + 1)}
+          onRetry={reload}
         />
       )}
-      {samples.length === 0 && !loading && error === null ? (
+      {samples.length === 0 && complete && error === null ? (
         <EmptyState
           compact
           title="No calls"
@@ -517,12 +522,14 @@ function SampleList({
           ))}
         </ol>
       )}
-      {loading ? (
-        <LoadingState label="Reading calls" />
-      ) : last?.hasMore === true ? (
+      {!complete ? (
+        state === "loading" ? (
+          <LoadingState label="Reading calls" />
+        ) : null
+      ) : data.hasMore ? (
         <div className="tool-samples__more">
-          <Button onClick={() => setRequestOffset(samples.length)}>
-            Load {Math.min(SAMPLE_PAGE, last.total - samples.length)} more
+          <Button onClick={() => setWanted(wanted + SAMPLE_PAGE)}>
+            Load {Math.min(SAMPLE_PAGE, data.total - samples.length)} more
           </Button>
         </div>
       ) : null}
