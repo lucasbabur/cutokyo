@@ -113,7 +113,6 @@ export function SessionsPage({
 
 function SessionHistory() {
   const commands = useCommands();
-  const searchRef = useRef<HTMLInputElement>(null);
   const sortHintId = useId();
   const [filters, setFilters] = useState<SessionFilters>(retainedFilters);
   const [debouncedText, setDebouncedText] = useState(filters.text);
@@ -149,22 +148,6 @@ function SessionHistory() {
   // Without words to rank, results are newest first whatever sort is chosen.
   // The chosen sort is kept and applies again once the query has words.
   const sortable = rankableQuery(debouncedText);
-
-  useEffect(() => {
-    const focusSearch = (event: KeyboardEvent) => {
-      if (
-        event.key.toLowerCase() === "k" &&
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey
-      ) {
-        event.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
-      }
-    };
-    globalThis.addEventListener("keydown", focusSearch);
-    return () => globalThis.removeEventListener("keydown", focusSearch);
-  }, []);
 
   const patch = <Key extends keyof SessionFilters>(
     keyName: Key,
@@ -204,7 +187,7 @@ function SessionHistory() {
           <Search aria-hidden="true" />
           <input
             {...LITERAL_TEXT}
-            ref={searchRef}
+            data-session-search
             type="search"
             aria-label="Search session content"
             aria-keyshortcuts="Control+K Meta+K"

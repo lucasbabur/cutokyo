@@ -151,9 +151,12 @@ describe("desktop route components", () => {
 
   it("moves focus to content search with the advertised keyboard shortcut", async () => {
     const user = userEvent.setup();
+    const client = createBrowserFixtureClient("search-resume");
     renderWithClient(
-      createBrowserFixtureClient("search-resume"),
-      <SessionsPage sessionId={null} />,
+      client,
+      <AppShell bootstrap={await client.getBootstrap()} currentPath="/sessions">
+        <SessionsPage sessionId={null} />
+      </AppShell>,
     );
     const search = await screen.findByRole("searchbox", {
       name: "Search session content",

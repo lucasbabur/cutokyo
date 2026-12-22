@@ -7,16 +7,22 @@ import {
   Settings,
   Stethoscope,
 } from "lucide-react";
-import { type PropsWithChildren, useEffect, useRef } from "react";
+import {
+  type PropsWithChildren,
+  type RefObject,
+  useEffect,
+  useRef,
+} from "react";
 
 import type { BootstrapResponse, RoutePath } from "../contracts.js";
-import { routeHref } from "../router.js";
+import { navigate, routeHref } from "../router.js";
 import { BrandMark } from "./BrandMark.js";
 import {
   NoticesProvider,
   type ShellWarning,
   WarningsPanel,
 } from "./Notices.js";
+import { useHistoryLocked } from "./VaultGate.js";
 
 const NAV_ITEMS: readonly {
   readonly path: RoutePath;
@@ -63,6 +69,68 @@ const NAV_ITEMS: readonly {
   },
 ];
 
+function focusSessionSearch(): boolean {
+  const field = document.querySelector<HTMLInputElement>(
+    "[data-session-search]",
+  );
+  field?.focus();
+  field?.select();
+  return field !== null;
+}
+
+/** On a Mac, Ctrl+K in a text field deletes to the end of the line. */
+function deletesLine(event: KeyboardEvent): boolean {
+  return (
+    !event.metaKey &&
+    navigator.platform.startsWith("Mac") &&
+    event.target instanceof HTMLElement &&
+    event.target.closest("input, textarea, [contenteditable]") !== null
+  );
+}
+
+/**
+ * Ctrl/Cmd+K focuses the session search, opening Sessions first if needed.
+ * The returned ref is true while Sessions opens for it.
+ */
+function useSearchShortcut(enabled: boolean): RefObject<boolean> {
+  const requested = useRef(false);
+  useEffect(() => {
+    if (!enabled) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.key.toLowerCase() !== "k" ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.altKey ||
+        deletesLine(event) ||
+        document.querySelector('[aria-modal="true"]') !== null
+      )
+        return;
+      event.preventDefault();
+      if (focusSessionSearch()) return;
+      requested.current = true;
+      navigate("/sessions");
+    };
+    // A page with unsaved edits can refuse to leave. The request ends with this
+    // change either way, so it never takes the focus of a later visit.
+    const onHashChange = () => {
+      if (!requested.current) return;
+      // Wait for the other listeners of this change to put Sessions on screen.
+      globalThis.setTimeout(() => {
+        requested.current = false;
+        focusSessionSearch();
+      });
+    };
+    globalThis.addEventListener("keydown", onKeyDown);
+    globalThis.addEventListener("hashchange", onHashChange);
+    return () => {
+      globalThis.removeEventListener("keydown", onKeyDown);
+      globalThis.removeEventListener("hashchange", onHashChange);
+    };
+  }, [enabled]);
+  return requested;
+}
+
 export function AppShell({
   bootstrap,
   currentPath,
@@ -75,11 +143,16 @@ export function AppShell({
   readonly onRecheckStatus?: () => void;
   readonly recheckingStatus?: boolean;
 }>) {
+  const locked = useHistoryLocked();
+  const searchRequested = useSearchShortcut(
+    bootstrap.onboardingComplete && !locked,
+  );
   const renderedPath = useRef(currentPath);
   useEffect(() => {
     // The first load keeps natural tab order; only route changes move focus.
     if (renderedPath.current === currentPath) return;
     renderedPath.current = currentPath;
+    if (searchRequested.current) return;
     // Pages render a loading state before their heading, so wait for it.
     const focusHeading = () => {
       const heading = document.querySelector<HTMLElement>(
@@ -99,7 +172,7 @@ export function AppShell({
       globalThis.cancelAnimationFrame(frame);
       observer.disconnect();
     };
-  }, [currentPath]);
+  }, [currentPath, searchRequested]);
 
   return (
     <NoticesProvider>

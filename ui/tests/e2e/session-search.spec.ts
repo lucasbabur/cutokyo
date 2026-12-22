@@ -231,3 +231,44 @@ test("exact detail and back navigation retain query, filters, sort and the secon
     page.getByRole("link", { name: "Archive needle", exact: true }),
   ).toBeVisible();
 });
+
+test("Ctrl+K opens the search from another page and stays quiet over a dialog", async ({
+  page,
+}) => {
+  await page.goto("/?jev_case=search-detail-resume#/settings");
+  await expect(
+    page.getByRole("heading", { name: "Settings", level: 1 }),
+  ).toBeVisible();
+  // A stop at the page heading would lose letters typed right after the keys.
+  await page.evaluate(() => {
+    document.addEventListener("focusin", (event) => {
+      const list = (document.documentElement.dataset.focused ??= "");
+      document.documentElement.dataset.focused = `${list}${(event.target as Element).tagName} `;
+    });
+  });
+  await page.keyboard.press("Control+k");
+  const query = page.getByRole("searchbox", { name: "Search session content" });
+  await expect(query).toBeFocused();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  await expect(page.locator("html")).toHaveAttribute("data-focused", "INPUT ");
+  await query.pressSequentially("needle");
+  await expect(query).toHaveValue("needle");
+
+  await page.goto(
+    "/?jev_case=search-detail-resume#/sessions/session-claude-73A9",
+  );
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await expect(dialog).toBeVisible();
+  await expect(page).toHaveURL(/#\/sessions\/session-claude-73A9$/);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.keyboard.press("Control+k");
+  await expect(query).toBeFocused();
+});
