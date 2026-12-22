@@ -481,6 +481,7 @@ export function InventoryPage() {
             key={selectedItem.id}
             item={selectedItem}
             installations={selected.items}
+            inventory={data}
             installRequest={installRequest}
             leaveGuard={leaveGuard}
             onSelect={(item) => select(selected, item)}

@@ -239,6 +239,130 @@ describe("agent tool management", () => {
     ).toBeTruthy();
   });
 
+  it("reads the open server again after its switch changed the file", async () => {
+    const user = userEvent.setup();
+    const client = createBrowserFixtureClient("mcp-plugin-inventory");
+    let release = () => {};
+    let reads = 0;
+    show({
+      ...client,
+      getInventoryDocument: async (id) => {
+        // Opening the panel and the switch each read once; hold the next one.
+        if (++reads === 3) await new Promise<void>((done) => (release = done));
+        return client.getInventoryDocument(id);
+      },
+    });
+    const panel = await select("docs-73A9");
+    const editor = await within(panel).findByDisplayValue(/npx/);
+    const toggle = within(panel).getByRole("switch", {
+      name: "docs-73A9 enabled in Claude Code",
+    });
+    await user.click(toggle);
+    await waitFor(() =>
+      expect((toggle as HTMLInputElement).checked).toBe(false),
+    );
+    // Typing waits for the new file, or it would build on the old one.
+    await waitFor(() => expect(reads).toBe(3));
+    expect((editor as HTMLTextAreaElement).readOnly).toBe(true);
+    act(() => release());
+    await waitFor(() =>
+      expect((editor as HTMLTextAreaElement).readOnly).toBe(false),
+    );
+    fireEvent.change(editor, { target: { value: '{"command":"bunx"}' } });
+    await user.click(
+      within(panel).getByRole("button", { name: "Save changes" }),
+    );
+    // The announcer repeats the visible message for screen readers.
+    expect(
+      (await screen.findAllByText(/^Saved docs-73A9/)).length,
+    ).toBeGreaterThan(0);
+    expect(
+      (await client.getInventoryDocument("mcp-docs-73A9")).content,
+    ).toContain("bunx");
+  });
+
+  it("keeps edits when the file changes elsewhere and reads it on revert", async () => {
+    const user = userEvent.setup();
+    const client = show();
+    const panel = await select("docs-73A9");
+    const editor = await within(panel).findByDisplayValue(/npx/);
+    fireEvent.change(editor, { target: { value: '{"command":"mine"}' } });
+    await client.saveInventoryDocument(
+      "mcp-docs-73A9",
+      (await client.getInventoryDocument("mcp-docs-73A9")).revision,
+      '{"command":"theirs"}',
+    );
+    await user.click(
+      screen.getByRole("button", { name: "Rescan installations" }),
+    );
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("button", {
+            name: "Rescan installations",
+          }) as HTMLButtonElement
+        ).disabled,
+      ).toBe(false),
+    );
+    await user.click(
+      within(panel).getByRole("button", { name: "Save changes" }),
+    );
+    expect((await within(panel).findByRole("alert")).textContent).toContain(
+      "changed since you opened it",
+    );
+    expect(within(panel).getByDisplayValue(/mine/)).toBeTruthy();
+    await user.click(within(panel).getByRole("button", { name: "Revert" }));
+    expect(await within(panel).findByDisplayValue(/theirs/)).toBeTruthy();
+  });
+
+  it("opens every installation of one tool in the same harness", async () => {
+    const client = createBrowserFixtureClient("mcp-plugin-inventory");
+    const inventory = await client.getInventory();
+    const docs = inventory.items.find((item) => item.id === "mcp-docs-73A9")!;
+    const getInventoryDocument = vi.fn(client.getInventoryDocument);
+    const setInventoryItemEnabled = vi.fn(client.setInventoryItemEnabled);
+    show({
+      ...client,
+      getInventory: async () => ({
+        ...inventory,
+        items: [
+          ...inventory.items,
+          {
+            ...docs,
+            id: "second",
+            scope: "project",
+            origin: "/work/app/.mcp.json",
+          },
+        ],
+      }),
+      getInventoryDocument: (id) =>
+        getInventoryDocument(id === "second" ? docs.id : id),
+      setInventoryItemEnabled,
+    });
+    const panel = await select("docs-73A9");
+    await within(panel).findByDisplayValue(/npx/);
+    expect(
+      within(panel)
+        .getAllByRole("switch")
+        .map((entry) => entry.getAttribute("aria-label")),
+    ).toEqual([
+      `docs-73A9 enabled in Claude Code, ${docs.origin}`,
+      "docs-73A9 enabled in Claude Code, /work/app/.mcp.json",
+    ]);
+    await userEvent.click(
+      within(panel).getByRole("button", { name: /\/work\/app\/\.mcp\.json/ }),
+    );
+    const second = await screen.findByRole("complementary", {
+      name: "docs-73A9",
+    });
+    expect(
+      within(second).getByRole("button", { name: new RegExp(docs.origin) }),
+    ).toBeTruthy();
+    expect(
+      second.querySelector('[aria-current="true"]')?.textContent,
+    ).toContain("/work/app/.mcp.json");
+  });
+
   it("clears the draft once a re-formatted save reloads, so installing stays possible", async () => {
     const base = createBrowserFixtureClient("mcp-plugin-inventory");
     show({
