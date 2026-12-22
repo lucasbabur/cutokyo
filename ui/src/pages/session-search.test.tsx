@@ -128,6 +128,32 @@ describe("session search", () => {
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeTruthy();
   });
 
+  it("offers Clear filters for a filter, never for the page alone", async () => {
+    const { search } = setup();
+    const nextPage = () =>
+      screen.getByRole("button", { name: "Next page" }) as HTMLButtonElement;
+    const clearFilters = () =>
+      screen.queryByRole("button", { name: "Clear filters" });
+    await screen.findByText("1–1 of 101");
+    expect(clearFilters()).toBeNull();
+
+    fireEvent.click(nextPage());
+    await screen.findByText("51–51 of 101");
+    expect(clearFilters()).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+    await screen.findByText("1–1 of 101");
+    expect(clearFilters()).not.toBeNull();
+    await waitFor(() => expect(nextPage().disabled).toBe(false));
+    fireEvent.click(nextPage());
+    await screen.findByText("51–51 of 101");
+    expect(search.mock.lastCall?.[0]).toMatchObject({
+      harness: "claude_code",
+      offset: 50,
+    });
+    expect(clearFilters()).not.toBeNull();
+  });
+
   it("debounces typing and labels retained results while the query is pending", async () => {
     vi.useFakeTimers();
     const { search } = setup();
