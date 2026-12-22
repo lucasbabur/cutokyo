@@ -9,7 +9,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 
 import { MarkdownEditor } from "./MarkdownEditor.js";
 
@@ -50,6 +56,9 @@ export interface InstallRequest {
   readonly nonce: number;
 }
 
+/** Runs an action now, or after the user agrees to drop unsaved edits. */
+export type LeaveGuard = (action: () => void) => void;
+
 /**
  * Side panel for one tool: where it is installed, its source file, and the
  * install, save and remove actions. Confirmations open as dialogs above it.
@@ -58,6 +67,7 @@ export function InventoryManager({
   item,
   installations,
   installRequest,
+  leaveGuard,
   onSelect,
   toggleBusy,
   onToggle,
@@ -71,6 +81,8 @@ export function InventoryManager({
   /** Every installation of this tool; `item` is the one being shown. */
   readonly installations: readonly InventoryItem[];
   readonly installRequest: InstallRequest | null;
+  /** Lets the tool list ask before it replaces this panel. */
+  readonly leaveGuard: Ref<LeaveGuard>;
   readonly onSelect: (item: InventoryItem) => void;
   readonly toggleBusy: boolean;
   /** Turns one MCP installation on or off. */
@@ -132,14 +144,14 @@ export function InventoryManager({
     setTarget(harness);
     changeMode("install");
   };
-  /** Runs `action` now, or after the user agrees to drop unsaved edits. */
-  const guard = (action: () => void) => {
+  const guard: LeaveGuard = (action) => {
     if (inFlight.current) return;
     if (dirty) {
       setLeave(() => action);
       setMode("discard");
     } else action();
   };
+  useImperativeHandle(leaveGuard, () => guard);
   useEffect(() => {
     if (!dirty) return;
     // `guard` only needs to know that there are unsaved edits.
