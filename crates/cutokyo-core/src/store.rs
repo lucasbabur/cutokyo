@@ -5034,9 +5034,12 @@ fn search_clause(query: &SearchQuery) -> (String, Vec<SqlValue>) {
     }
     if let Some(project) = query.project.as_deref() {
         // Matches the facet, which names a message's project like the session's.
-        sql.push_str(" AND (s.project_id=? OR p.name=? OR p.path=? OR EXISTS (SELECT 1 FROM message_fts f LEFT JOIN projects fp ON fp.project_id=f.project WHERE f.session_id=s.session_id AND (f.project=? OR fp.name=? OR fp.path=?)))");
-        for _ in 0..6 {
-            values.push(SqlValue::Text(project.to_owned()));
+        sql.push_str(" AND (s.project_id=? OR p.name=? OR p.path IN (?,?) OR EXISTS (SELECT 1 FROM message_fts f LEFT JOIN projects fp ON fp.project_id=f.project WHERE f.session_id=s.session_id AND (f.project=? OR fp.name=? OR fp.path IN (?,?))))");
+        for _ in 0..2 {
+            for _ in 0..3 {
+                values.push(SqlValue::Text(project.to_owned()));
+            }
+            values.push(SqlValue::Text(project_path(project)));
         }
     }
     if let Some(branch) = query.branch.as_deref() {
