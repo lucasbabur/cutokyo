@@ -7,7 +7,7 @@ Fails when one hook writes more than one spool entry, or when the last hooks are
 much slower than the first: a hook's cost must not grow with the session."""
 import json, os, shutil, statistics, subprocess, sys, time, uuid
 from pathlib import Path
-binary, out = sys.argv[1], Path(sys.argv[2]); hooks = int(sys.argv[3]) if len(sys.argv) > 3 else 200
+binary, out = str(Path(sys.argv[1]).resolve()), Path(sys.argv[2]).resolve(); hooks = int(sys.argv[3]) if len(sys.argv) > 3 else 200
 per = int(sys.argv[4]) if len(sys.argv) > 4 else 4
 shutil.rmtree(out, ignore_errors=True)
 home = out / "home"; data = out / "data"; work = out / "work"
