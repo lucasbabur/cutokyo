@@ -11,12 +11,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import tomllib
 
@@ -199,8 +200,21 @@ def _read_text(path: Path) -> str:
         raise ValueError(f"cannot read {path}: {exc}") from exc
 
 
+def _exists_exactly(root: Path, relative: str) -> bool:
+    """Match names as Linux does: "/" separates and case matters, on any host."""
+    current = root
+    for part in PurePosixPath(relative).parts:
+        try:
+            if part not in os.listdir(current):
+                return False
+        except OSError:
+            return False
+        current /= part
+    return current.exists()
+
+
 def gate_layout(root: Path) -> GateResult:
-    errors = [f"missing required path: {relative}" for relative in REQUIRED_PATHS if not (root / relative).exists()]
+    errors = [f"missing required path: {relative}" for relative in REQUIRED_PATHS if not _exists_exactly(root, relative)]
 
     cargo_path = root / "Cargo.toml"
     if cargo_path.is_file():
@@ -270,7 +284,7 @@ def gate_architecture(root: Path) -> GateResult:
                 continue
             for token, capability in FORBIDDEN_DOMAIN_SOURCE.items():
                 if token in text:
-                    relative = path.relative_to(root)
+                    relative = path.relative_to(root).as_posix()
                     errors.append(f"{relative} imports {capability} through forbidden token {token!r}")
 
     return GateResult("architecture", tuple(errors))
@@ -358,12 +372,12 @@ def gate_contracts(root: Path) -> GateResult:
                         errors.append(f"{label} must register at least one {kind} fixture")
                         continue
                     for fixture in fixtures:
-                        relative = Path(fixture)
+                        relative = PurePosixPath(fixture)
                         if relative.is_absolute() or ".." in relative.parts:
                             errors.append(f"{label} has unsafe fixture path: {fixture}")
                             continue
                         fixture_path = root / relative
-                        if not fixture_path.is_file():
+                        if not _exists_exactly(root, fixture) or not fixture_path.is_file():
                             errors.append(f"missing {kind} fixture: {fixture}")
                             continue
                         try:
@@ -386,7 +400,7 @@ def gate_contracts(root: Path) -> GateResult:
         errors.append(f"fixture registry missing schemas: {', '.join(missing_registry_schemas)}")
 
     disk_schemas = {
-        str(path.relative_to(root))
+        path.relative_to(root).as_posix()
         for path in (root / "schemas").rglob("*.json")
     } if (root / "schemas").is_dir() else set()
     unregistered_disk_schemas = sorted(disk_schemas - set(SCHEMA_CONTRACTS))
@@ -568,6 +582,13 @@ path = "architecture.rs"
         _write(root / relative, "\n".join(tokens))
 
 
+def _register_good_fixture(root: Path, fixture: str) -> None:
+    path = root / "fixtures/registry.json"
+    registry = json.loads(_read_text(path))
+    registry["contracts"][0]["good"] = [fixture]
+    _write(path, json.dumps(registry, indent=2))
+
+
 def selftest() -> tuple[bool, list[str]]:
     failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="cutokyo-gates-") as directory:
@@ -581,6 +602,7 @@ def selftest() -> tuple[bool, list[str]]:
 
         mutations: list[tuple[str, Callable[[Path], None]]] = [
             ("layout", lambda fixture: shutil.rmtree(fixture / "crates/cutokyo-cli")),
+            ("layout", lambda fixture: (fixture / "LICENSE").rename(fixture / "license")),
             (
                 "architecture",
                 lambda fixture: _write(
@@ -602,6 +624,24 @@ def selftest() -> tuple[bool, list[str]]:
             (
                 "contracts",
                 lambda fixture: _write(fixture / "fixtures/registry.json", "not json\n"),
+            ),
+            (
+                "contracts",
+                lambda fixture: _write(fixture / "schemas/settings/unregistered.v1.json", "{}\n"),
+            ),
+            (
+                "contracts",
+                lambda fixture: _register_good_fixture(fixture, r"fixtures\contracts\spool-line.v1\good.jsonl"),
+            ),
+            (
+                "contracts",
+                lambda fixture: _register_good_fixture(fixture, "fixtures/contracts/spool-line.v1/GOOD.jsonl"),
+            ),
+            (
+                "contracts",
+                lambda fixture: _register_good_fixture(
+                    fixture, "/" + (fixture / "fixtures/contracts/spool-line.v1/good.jsonl").as_posix().split("/", 1)[1]
+                ),
             ),
             ("legal", lambda fixture: _write(fixture / "LICENSE", "all rights reserved\n")),
             (
