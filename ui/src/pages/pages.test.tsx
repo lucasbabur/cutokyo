@@ -29,6 +29,35 @@ function renderWithClient(client: CommandClient, node: ReactNode) {
   );
 }
 
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<void>((onResolve, onReject) => {
+    resolve = onResolve;
+    reject = onReject;
+  });
+  return { promise, resolve, reject };
+}
+
+/** Holds each preview until the test answers it. */
+function heldPreviews(
+  base: CommandClient,
+  command: "previewResume" | "previewSessionDeletion",
+) {
+  const answers: ReturnType<typeof deferred>[] = [];
+  const client: CommandClient = {
+    ...base,
+    [command]: async (id: string) => {
+      const preview = await base[command](id);
+      const answer = deferred();
+      answers.push(answer);
+      await answer.promise;
+      return preview;
+    },
+  };
+  return { answers, client };
+}
+
 describe("desktop route components", () => {
   it("discloses the exact bounded scope of overview totals", async () => {
     const base = createBrowserFixtureClient("populated-dashboard");
@@ -449,6 +478,148 @@ describe("desktop route components", () => {
     });
     expect((everywhere as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Close it there.")).toBeTruthy();
+  });
+
+  it.each([
+    ["Resume", "previewResume", "Cancel"],
+    ["Resume", "previewResume", "Close dialog"],
+    ["Resume", "previewResume", "Escape"],
+    ["Delete session", "previewSessionDeletion", "Cancel"],
+    ["Delete session", "previewSessionDeletion", "Close dialog"],
+    ["Delete session", "previewSessionDeletion", "Escape"],
+  ] as const)(
+    "keeps the %s dialog closed when %s answers after %s",
+    async (action, command, close) => {
+      const { answers, client } = heldPreviews(
+        createBrowserFixtureClient("search-resume"),
+        command,
+      );
+      const user = userEvent.setup();
+      renderWithClient(
+        client,
+        <SessionsPage sessionId="session-claude-73A9" />,
+      );
+      const trigger = await screen.findByRole("button", { name: action });
+      const openAndClose = async (requests: number) => {
+        await user.click(trigger);
+        const dialog = await screen.findByRole("dialog");
+        await waitFor(() => expect(answers).toHaveLength(requests));
+        expect(within(dialog).getByText("Checking")).toBeTruthy();
+        if (close === "Escape") await user.keyboard("{Escape}");
+        else
+          await user.click(within(dialog).getByRole("button", { name: close }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+      };
+
+      await openAndClose(1);
+      await act(async () => answers[0]!.resolve());
+      expect(screen.queryByRole("dialog")).toBeNull();
+
+      await openAndClose(2);
+      await act(async () => answers[1]!.reject(new Error("Too late.")));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    },
+  );
+
+  it.each([
+    ["Resume", "previewResume"],
+    ["Delete session", "previewSessionDeletion"],
+  ] as const)(
+    "shows only the latest answer when %s is reopened while checking",
+    async (action, command) => {
+      const { answers, client } = heldPreviews(
+        createBrowserFixtureClient("search-resume"),
+        command,
+      );
+      const user = userEvent.setup();
+      renderWithClient(
+        client,
+        <SessionsPage sessionId="session-claude-73A9" />,
+      );
+      const trigger = await screen.findByRole("button", { name: action });
+      await user.click(trigger);
+      await waitFor(() => expect(answers).toHaveLength(1));
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+      await user.click(trigger);
+      await waitFor(() => expect(answers).toHaveLength(2));
+
+      await act(async () => answers[0]!.reject(new Error("Too late.")));
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByText("Checking")).toBeTruthy();
+      expect(screen.queryByRole("alert")).toBeNull();
+
+      await act(async () => answers[1]!.resolve());
+      expect(screen.getByRole("dialog")).toBe(dialog);
+      expect(within(dialog).queryByText("Checking")).toBeNull();
+    },
+  );
+
+  it.each(["Delete from Cutokyo", "Delete everywhere"])(
+    "keeps the dialog open until %s finishes",
+    async (action) => {
+      const base = createBrowserFixtureClient("search-resume");
+      const deletion = deferred();
+      const user = userEvent.setup();
+      renderWithClient(
+        {
+          ...base,
+          deleteSession: async (...request) => {
+            await deletion.promise;
+            return base.deleteSession(...request);
+          },
+        },
+        <SessionsPage sessionId="session-claude-73A9" />,
+      );
+      await user.click(
+        await screen.findByRole("button", { name: "Delete session" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      await user.click(
+        await within(dialog).findByRole("button", { name: action }),
+      );
+      expect(
+        within(dialog).getByRole("button", { name: "Deleting…" }),
+      ).toBeTruthy();
+      await user.keyboard("{Escape}");
+      expect(screen.queryByRole("dialog")).toBe(dialog);
+      for (const name of ["Cancel", "Close dialog"]) {
+        expect(
+          (within(dialog).getByRole("button", { name }) as HTMLButtonElement)
+            .disabled,
+        ).toBe(true);
+      }
+      await act(async () => deletion.resolve());
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    },
+  );
+
+  it("can be cancelled after a failed deletion, which leaves no error behind", async () => {
+    const base = createBrowserFixtureClient("search-resume");
+    const user = userEvent.setup();
+    renderWithClient(
+      {
+        ...base,
+        deleteSession: async () => {
+          throw new Error("Close the session first.");
+        },
+      },
+      <SessionsPage sessionId="session-claude-73A9" />,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "Delete session" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      await within(dialog).findByRole("button", {
+        name: "Delete from Cutokyo",
+      }),
+    );
+    await within(dialog).findByRole("alert");
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("previews and cancels capture without applying native changes", async () => {
