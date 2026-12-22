@@ -215,6 +215,12 @@ jobs:
   npm-release:
     name: Test CLI installer and publish reviewed bytes
     needs: [release-contract, cli-artifacts, global-installers]
+    # GitHub's macOS arm64 runners are often out of capacity. When only npm is published, the
+    # Apple Silicon bytes are already on the release and were checked by the publish-assets run,
+    # so a missing arm64 leg is filled from the release below instead of blocking npm.
+    if: >-
+      ${{ !cancelled() && needs.release-contract.result == 'success' && needs.global-installers.result == 'success'
+      && (needs.cli-artifacts.result == 'success' || inputs.mode == 'publish-npm') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -239,6 +245,22 @@ jobs:
         with:
           name: release-contract
           path: release-artifacts/release-contract
+      - name: Take Apple Silicon bytes from the release when its runner never came
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_MODE: ${{ inputs.mode }}
+          RELEASE_TAG: ${{ needs.release-contract.outputs.tag }}
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+            test -d "release-artifacts/cli-$target" && continue
+            if [[ "$RELEASE_MODE" != publish-npm || "$target" != aarch64-apple-darwin ]]; then
+              echo "::error::cli-$target is missing; only the Apple Silicon leg may be skipped, and only in publish-npm"
+              exit 1
+            fi
+            echo "::warning::Apple Silicon leg did not finish; using the published $target bytes"
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "*$target*" --dir "release-artifacts/cli-$target"
+            (cd "release-artifacts/cli-$target" && sha256sum -c "cutokyo-cli-$target.tar.xz.sha256")
+          done
       - name: Install the Linux network-namespace boundary
         run: |
           sudo apt-get update
