@@ -143,6 +143,15 @@ impl HistoryImportPolicy {
         self.tombstones
             .contains(&(harness.as_str().to_owned(), key.to_owned()))
     }
+
+    /// Whether a source without a cursor belongs to the history a delete-all removed. It
+    /// removes every cursor, so sources not modified since then stay deleted until an
+    /// explicit restore.
+    #[must_use]
+    pub fn predates_delete_all(&self, modified_epoch: i64) -> bool {
+        self.floor_epoch
+            .is_some_and(|floor| modified_epoch <= floor)
+    }
 }
 
 fn coverage_name(state: CoverageState) -> String {

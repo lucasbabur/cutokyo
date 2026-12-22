@@ -577,6 +577,12 @@ impl Spool {
         Ok(entries)
     }
 
+    /// Whether an enumerated entry is still in the spool.
+    #[must_use]
+    pub fn is_waiting(&self, entry: &PendingEntry) -> bool {
+        !matches!(entry.path.try_exists(), Ok(false))
+    }
+
     /// Deletes a finalized event only after the store has committed its ingest cursor.
     ///
     /// # Errors
