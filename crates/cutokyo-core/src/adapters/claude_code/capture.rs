@@ -2,6 +2,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs,
+    io::BufRead as _,
     path::{Path, PathBuf},
 };
 
@@ -945,6 +946,62 @@ impl ClaudeTranscriptReader {
     }
 }
 
+impl ClaudeTranscriptReader {
+    /// The session a hook's transcript belongs to, without parsing the whole file:
+    /// a main transcript qualifies once one line is valid JSON. Hooks fire on every
+    /// action, so their cost must not grow with the length of the session.
+    ///
+    /// # Errors
+    ///
+    /// Refuses symlinks, non-regular files, oversized files or lines, unsafe target
+    /// IDs, and filesystem failures.
+    pub fn resume_target(
+        &self,
+        path: impl AsRef<Path>,
+        project_directory: Option<PathBuf>,
+    ) -> Result<Option<ClaudeResumeTarget>> {
+        let path = path.as_ref();
+        let kind = transcript_kind(path);
+        if !self.persistence_enabled || !transcript_file_is_safe(path)? {
+            return Ok(None);
+        }
+        let native_resume_id = main_resume_id(path, kind)?;
+        let file = fs::File::open(path).map_err(|_| {
+            ContractError::new(ErrorCode::Internal, "Claude transcript could not be read")
+        })?;
+        let mut reader = std::io::BufReader::new(file);
+        let mut line = Vec::new();
+        let limit = u64::try_from(TRANSCRIPT_LINE_MAX_BYTES).unwrap_or(u64::MAX);
+        loop {
+            line.clear();
+            let read = std::io::Read::take(&mut reader, limit.saturating_add(1))
+                .read_until(b'\n', &mut line)
+                .map_err(|_| {
+                    ContractError::new(ErrorCode::Internal, "Claude transcript could not be read")
+                })?;
+            if read == 0 {
+                return Ok(None);
+            }
+            let text = line.strip_suffix(b"\n").unwrap_or(&line);
+            let text = text.strip_suffix(b"\r").unwrap_or(text);
+            if text.len() > TRANSCRIPT_LINE_MAX_BYTES {
+                return Err(ContractError::new(
+                    ErrorCode::CapacityReached,
+                    "Claude transcript line exceeds the 8388608-byte reader bound",
+                ));
+            }
+            if !text.is_empty() && serde_json::from_slice::<serde::de::IgnoredAny>(text).is_ok() {
+                return Ok(verified_resume_target(
+                    kind,
+                    true,
+                    native_resume_id,
+                    project_directory,
+                ));
+            }
+        }
+    }
+}
+
 struct TranscriptLineContext<'a> {
     kind: ClaudeTranscriptKind,
     session_key: &'a str,
@@ -971,10 +1028,11 @@ fn unavailable_state_read(
     }
 }
 
-fn read_transcript_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
+/// Whether `path` is a regular transcript within the size bound; `false` when missing.
+fn transcript_file_is_safe(path: &Path) -> Result<bool> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(_) => {
             return Err(ContractError::new(
                 ErrorCode::Internal,
@@ -993,6 +1051,13 @@ fn read_transcript_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
             ErrorCode::CapacityReached,
             "Claude transcript exceeds the 134217728-byte reader bound",
         ));
+    }
+    Ok(true)
+}
+
+fn read_transcript_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
+    if !transcript_file_is_safe(path)? {
+        return Ok(None);
     }
     fs::read(path)
         .map(Some)
@@ -1514,6 +1579,39 @@ mod tests {
             .err()
             .ok_or("undocumented transcript filename was accepted")?;
         assert_eq!(error.code, cutokyo_domain::ErrorCode::CapabilityUnavailable);
+        Ok(())
+    }
+
+    /// Hooks fire on every action; their cost must not grow with the session.
+    #[test]
+    fn hook_resume_target_reads_only_up_to_the_first_valid_line()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temporary = tempdir()?;
+        let main_id = "11111111-1111-4111-8111-111111111111";
+        let main = temporary.path().join(format!("{main_id}.jsonl"));
+        // A line past the full reader's bound shows the hook never reaches it.
+        let mut bytes = b"not json\n{\"type\":\"user\"}\n".to_vec();
+        bytes.extend(std::iter::repeat_n(
+            b'x',
+            super::TRANSCRIPT_LINE_MAX_BYTES + 1,
+        ));
+        fs::write(&main, &bytes)?;
+        let reader = ClaudeTranscriptReader::new(Some("2.1.278".to_owned()), true);
+        assert!(reader.read(&main, None, &timestamp()?).is_err());
+        let target = reader
+            .resume_target(&main, None)?
+            .ok_or("no resume target")?;
+        assert_eq!(target.native_session_id().as_str(), main_id);
+
+        fs::write(&main, b"not json\n\n")?;
+        assert!(reader.resume_target(&main, None)?.is_none());
+        let subagent = temporary.path().join(main_id).join("subagents");
+        fs::create_dir_all(&subagent)?;
+        let subagent = subagent.join("agent-synthetic.jsonl");
+        fs::write(&subagent, b"{\"type\":\"user\"}\n")?;
+        assert!(reader.resume_target(&subagent, None)?.is_none());
+        let disabled = ClaudeTranscriptReader::new(Some("2.1.278".to_owned()), false);
+        assert!(disabled.resume_target(&main, None)?.is_none());
         Ok(())
     }
 
