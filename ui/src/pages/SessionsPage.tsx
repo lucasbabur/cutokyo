@@ -174,6 +174,7 @@ function SessionHistory() {
   };
   const filtersActive = Object.entries(filters).some(
     ([keyName, value]) =>
+      keyName !== "offset" &&
       value !== DEFAULT_FILTERS[keyName as keyof SessionFilters],
   );
 

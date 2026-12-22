@@ -45,6 +45,8 @@ approval. Review status must be updated only from an actual review.
 
 | DL-034 | The synthetic Codex App Server harness binds only the expected initialize client version to the workspace package version. Exact method/parameter matching remains enforced, including rejection of wrong client versions/names; recorded fixture bytes and the simulated Codex version remain unchanged. | Version 0.1.1 CI exposed fixed 0.1.0 client expectations in the synthetic harness; independently authored test support correction. | `tools/fake-harness/src/lib.rs` | Existing Codex scenario tests and `codex_handshake_rejects_wrong_client_metadata`; integration `codex_setup_roundtrip`. | Pending independent review |
 
+| DL-035 | On Sessions, the page offset is a position and not a filter: changing page alone never offers "Clear filters", and an active filter still offers it on every page. | Issue #47; independently authored, no predecessor access and no new dependency. | `ui/src/pages/SessionsPage.tsx` | `offers Clear filters for a filter, never for the page alone` in `ui/src/pages/session-search.test.tsx`. | Pending independent review |
+
 ## Update rule
 
 Every behavior addition records a new row or extends an existing row in the same
