@@ -35,6 +35,56 @@ afterEach(() => {
   setAppearancePreference("system");
 });
 
+describe("settings feedback", () => {
+  it("drops the last confirmation when the next change fails", async () => {
+    const user = userEvent.setup();
+    const client = createBrowserFixtureClient("search-resume");
+    renderSettings(client);
+    const search = await screen.findByRole("switch", { name: "Agent search" });
+    const crashes = screen.getByRole("switch", {
+      name: "Toggle bounded local crash records",
+    });
+    // The screen-reader region keeps its last sentence; the toast must not.
+    const toast = () => document.querySelector(".toast")?.textContent ?? null;
+
+    await user.click(search);
+    await waitFor(() => expect(toast()).toBe("Agent search updated."));
+    vi.spyOn(client, "patchDesktopPreferences").mockRejectedValue(
+      new Error("Settings could not be written"),
+    );
+    await user.click(crashes);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Settings could not be written",
+    );
+    expect(toast()).toBeNull();
+
+    await user.click(search);
+    await waitFor(() => expect(toast()).toBe("Agent search updated."));
+    vi.spyOn(client, "patchSettings").mockRejectedValue(
+      new Error("Settings could not be written"),
+    );
+    await user.click(search);
+    await screen.findByRole("alert");
+    expect(toast()).toBeNull();
+  });
+
+  it("clears an earlier error when an update check answers", async () => {
+    const user = userEvent.setup();
+    const client = createBrowserFixtureClient("search-resume");
+    const check = vi
+      .spyOn(client, "checkForUpdates")
+      .mockRejectedValueOnce(new Error("The update server did not answer"));
+    renderSettings(client);
+    const button = await screen.findByRole("button", { name: "Check now" });
+    await user.click(button);
+    await screen.findByRole("alert");
+    await user.click(button);
+    await waitFor(() => expect(check).toHaveBeenCalledTimes(2));
+    await screen.findByText(/^Current \d/);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("Claude MCP file", () => {
   it("saves the path and clears it when emptied", async () => {
     const client = createBrowserFixtureClient(null);

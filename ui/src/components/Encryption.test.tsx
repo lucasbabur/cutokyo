@@ -56,6 +56,24 @@ describe("encryption", () => {
     expect(isHidden(await screen.findByText(/It locks on/))).toBe(false);
   });
 
+  it("forgets a failed attempt once it is cancelled", async () => {
+    const client = createBrowserFixtureClient("search-resume");
+    const { user } = setup(client);
+    vi.spyOn(client, "turnOnEncryption").mockRejectedValue(
+      new Error("another program is reading history"),
+    );
+    await user.click(await screen.findByRole("button", { name: "Turn on…" }));
+    await user.type(screen.getByLabelText("Passkey"), FIXTURE_PASSKEY);
+    await user.type(
+      screen.getByLabelText("Repeat the passkey"),
+      FIXTURE_PASSKEY,
+    );
+    await user.click(screen.getByRole("button", { name: "Encrypt history" }));
+    await screen.findByRole("alert");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("covers the app while locked and gives an unsaved edit back", async () => {
     const client = createBrowserFixtureClient("search-resume");
     await client.turnOnEncryption(FIXTURE_PASSKEY);

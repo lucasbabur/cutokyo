@@ -40,6 +40,7 @@ export function EncryptionControls({
     setModal(next);
   };
   const close = () => {
+    setError(null);
     setModal(null);
     setReceipt(null);
     setSaved(false);
