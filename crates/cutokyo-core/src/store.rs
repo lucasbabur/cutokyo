@@ -1432,11 +1432,13 @@ impl WriterStore {
         let manifest = self.create_online_backup(&temporary)?;
         let temporary_manifest = backup_manifest_path(&temporary);
         write_atomic_json(&temporary_manifest, &manifest)?;
-        // Hard-link publication is create-new: neither file can silently replace
-        // a destination. On a second-file or flush failure, remove only our link.
-        fs::hard_link(&temporary, destination)
+        // Publication is create-new: neither file can silently replace a destination.
+        // On a second-file or flush failure, remove only our own file.
+        publish_new_file(&temporary, destination, |from, to| fs::hard_link(from, to))
             .map_err(|error| io_error("publish online backup without overwriting", &error))?;
-        if let Err(error) = fs::hard_link(&temporary_manifest, &manifest_path) {
+        if let Err(error) = publish_new_file(&temporary_manifest, &manifest_path, |from, to| {
+            fs::hard_link(from, to)
+        }) {
             let cleanup = fs::remove_file(destination);
             return Err(publication_error(
                 "publish backup manifest",
@@ -5838,6 +5840,32 @@ fn integrity_check_connection(connection: &Connection) -> Result<String> {
     connection
         .query_row("PRAGMA integrity_check", [], |row| row.get(0))
         .map_err(|error| sqlite_error("run SQLite integrity check", &error))
+}
+
+/// Publishes a finished file under a name that must be free, by linking it there. A
+/// file system without hard links, such as the exFAT of most USB drives, gets a copy.
+fn publish_new_file<Link>(source: &Path, destination: &Path, link: Link) -> std::io::Result<()>
+where
+    Link: FnOnce(&Path, &Path) -> std::io::Result<()>,
+{
+    match link(source, destination) {
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {}
+        linked => return linked,
+    }
+    let mut published = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)?;
+    let copied = set_private_file(destination)
+        .map_err(std::io::Error::other)
+        .and_then(|()| std::io::copy(&mut File::open(source)?, &mut published))
+        .and_then(|_| published.sync_all());
+    drop(published);
+    if copied.is_err() {
+        // The name was free a moment ago, so this partial file is ours.
+        let _cleanup = fs::remove_file(destination);
+    }
+    copied
 }
 
 fn publish_directory_noreplace(source: &Path, destination: &Path) -> Result<()> {

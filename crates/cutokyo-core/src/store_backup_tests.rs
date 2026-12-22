@@ -167,6 +167,39 @@ fn backup_raw_destination_and_manifest_collisions_never_overwrite() -> TestResul
 }
 
 #[test]
+fn backup_files_are_copied_where_hard_links_do_not_exist() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("staged.db");
+    let destination = directory.path().join("published.db");
+    fs::write(&source, "complete backup")?;
+    // What a USB drive formatted as exFAT or FAT32 answers.
+    let no_links = |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
+    publish_new_file(&source, &destination, no_links)?;
+    assert_eq!(fs::read_to_string(&destination)?, "complete backup");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            fs::metadata(&destination)?.permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    fs::write(&destination, "someone else's file")?;
+    let refused = publish_new_file(&source, &destination, no_links);
+    assert_eq!(
+        refused.err().map(|error| error.kind()),
+        Some(std::io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(fs::read_to_string(&destination)?, "someone else's file");
+
+    let free = directory.path().join("free.db");
+    assert!(publish_new_file(&directory.path().join("missing"), &free, no_links).is_err());
+    assert!(!free.exists(), "a failed copy leaves nothing behind");
+    Ok(())
+}
+
+#[test]
 fn backup_metadata_failure_cleans_published_database_and_manifest() -> TestResult {
     let root = tempfile::tempdir()?;
     let store = open_store(root.path())?;
