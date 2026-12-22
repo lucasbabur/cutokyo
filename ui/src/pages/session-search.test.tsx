@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -111,6 +112,16 @@ describe("session search", () => {
     await waitFor(() =>
       expect(screen.queryByLabelText("Active additional filters")).toBeNull(),
     );
+  });
+
+  it("offers every app a session can be opened in", async () => {
+    setup();
+    const filter = await screen.findByRole("combobox", { name: "Opened in" });
+    expect(
+      within(filter)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Any app", "Terminal", "T3 Code", "Claude desktop app"]);
   });
 
   it("names the app a session was opened in and filters by it", async () => {

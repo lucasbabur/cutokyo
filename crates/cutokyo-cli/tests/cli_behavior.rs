@@ -448,6 +448,28 @@ fn mcp_serve_reads_existing_history_on_a_machine_that_never_ran_cutokyo()
 }
 
 #[test]
+fn sessions_can_be_listed_by_every_app_they_are_opened_in() -> Result<(), Box<dyn std::error::Error>>
+{
+    let root = tempfile::tempdir()?;
+    assert!(invoke(root.path(), &["setup"])?.status.success());
+    assert!(
+        invoke(root.path(), &["history", "import"])?
+            .status
+            .success()
+    );
+    for (app, accepted) in [
+        ("terminal", true),
+        ("t3_code", true),
+        ("claude_desktop", true),
+        ("elsewhere", false),
+    ] {
+        let output = invoke(root.path(), &["sessions", "list", "--opened-in", app])?;
+        assert_eq!(output.status.success(), accepted, "{app}: {output:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_reader_that_closes_the_pipe_is_not_a_crash() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
     assert!(invoke(root.path(), &["setup"])?.status.success());

@@ -96,7 +96,7 @@ pub struct SessionSearchInput {
     pub branch: Option<String>,
     /// Optional exact harness (`claude_code`, `codex`, or `opencode`).
     pub harness: Option<String>,
-    /// Optional app the session was started in (`terminal` or `t3_code`).
+    /// Optional app the session was started in (`terminal`, `t3_code` or `claude_desktop`).
     pub opened_in: Option<String>,
     /// Optional inclusive RFC 3339 start.
     pub from: Option<String>,
@@ -231,7 +231,8 @@ pub struct McpSession {
     pub project_name: Option<String>,
     /// Branch.
     pub branch: Option<String>,
-    /// App the session was started in (`terminal` or `t3_code`), when the agent says.
+    /// App the session was started in (`terminal`, `t3_code` or `claude_desktop`), when the
+    /// agent says.
     pub opened_in: Option<String>,
     /// Session title.
     pub title: Option<String>,
@@ -940,7 +941,7 @@ where
 impl CutokyoMcpServer {
     #[tool(
         name = "cutokyo_session_search",
-        description = "Find past coding-agent sessions by what was said, or list recent ones. Use it for \"where did we decide\", \"have we tried this before\", \"what did Codex say about\" and \"what did I work on\". `text` takes literal words from the conversation, and all of them must appear, so start with one or two distinctive words. Search without a project first: the conversation may have happened in another folder. Filters: harness, opened_in (terminal or t3_code), project, branch, tool, skill, dates. Returns titles, excerpts and session IDs; cutokyo_sql_query reads the full messages of one.",
+        description = "Find past coding-agent sessions by what was said, or list recent ones. Use it for \"where did we decide\", \"have we tried this before\", \"what did Codex say about\" and \"what did I work on\". `text` takes literal words from the conversation, and all of them must appear, so start with one or two distinctive words. Search without a project first: the conversation may have happened in another folder. Filters: harness, opened_in (terminal, t3_code or claude_desktop), project, branch, tool, skill, dates. Returns titles, excerpts and session IDs; cutokyo_sql_query reads the full messages of one.",
         annotations(
             title = "Search Cutokyo sessions",
             read_only_hint = true,
@@ -1054,7 +1055,7 @@ impl CutokyoMcpServer {
 
     #[tool(
         name = "cutokyo_sql_query",
-        description = "Count, time or quote anything in the local coding-agent history with one read-only SQLite SELECT: prompts per hour or day, reply times, work per project, failures per tool, the full text of a session. Main tables: sessions (harness: claude_code/codex/opencode/antigravity, title, project_id, branch, opened_in: terminal/t3_code, the app it was started in, null when the agent does not say), projects (name, path), messages (role, text, author, turn_id), turns (started_at_epoch, ended_at_epoch), tool_calls (tool_name, state: succeeded/failed/running/cancelled/unknown, input_json, output_json, started_at_epoch). Also readable: agent_runs, usage_values, summaries, summary_sessions, price_snapshots, quota_windows, context_breakdowns; pragma_table_info('messages') lists columns. role='user' is not the same as typed: messages.author says who wrote a prompt: person (typed), program (a script or app sent it), harness (automatic, such as a finished background task), or null when the agent does not say. For what the person typed, filter author='person'. An agent's turn ends at turns.ended_at_epoch, null when unknown. Automatic messages start turns too, usually short ones, so to time the work the person asked for, join messages on turn_id and keep author='person'. The person's reply time, for each author='person' message p, is p.created_at_epoch minus the largest turns.ended_at_epoch in the same session that is not after p. Times are UTC, *_epoch in seconds. Rows are capped at 500, text cells at 4000 characters, and queries at 10 seconds.",
+        description = "Count, time or quote anything in the local coding-agent history with one read-only SQLite SELECT: prompts per hour or day, reply times, work per project, failures per tool, the full text of a session. Main tables: sessions (harness: claude_code/codex/opencode/antigravity, title, project_id, branch, opened_in: terminal/t3_code/claude_desktop, the app it was started in, null when the agent does not say), projects (name, path), messages (role, text, author, turn_id), turns (started_at_epoch, ended_at_epoch), tool_calls (tool_name, state: succeeded/failed/running/cancelled/unknown, input_json, output_json, started_at_epoch). Also readable: agent_runs, usage_values, summaries, summary_sessions, price_snapshots, quota_windows, context_breakdowns; pragma_table_info('messages') lists columns. role='user' is not the same as typed: messages.author says who wrote a prompt: person (typed), program (a script or app sent it), harness (automatic, such as a finished background task), or null when the agent does not say. For what the person typed, filter author='person'. An agent's turn ends at turns.ended_at_epoch, null when unknown. Automatic messages start turns too, usually short ones, so to time the work the person asked for, join messages on turn_id and keep author='person'. The person's reply time, for each author='person' message p, is p.created_at_epoch minus the largest turns.ended_at_epoch in the same session that is not after p. Times are UTC, *_epoch in seconds. Rows are capped at 500, text cells at 4000 characters, and queries at 10 seconds.",
         annotations(
             title = "Query Cutokyo history with SQL",
             read_only_hint = true,

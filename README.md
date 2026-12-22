@@ -129,7 +129,8 @@ action.
 | **Antigravity** | Hooks, transcript files                | `1.5.27`          |
 
 Sessions you open in **[T3 Code](docs/harnesses/t3-code.md)** are included: Claude Code,
-Codex, OpenCode and Antigravity, with an "Opened in" filter.
+Codex, OpenCode and Antigravity, with an "Opened in" filter. So are Claude Code sessions
+from the Claude desktop app.
 
 > [!TIP]
 > Native hooks, documented local APIs and OTel always come first. A local proxy

@@ -143,7 +143,7 @@ interface TimelineEntry {
 }
 
 /** The app a session was started in. */
-export type OpenedIn = "terminal" | "t3_code";
+export type OpenedIn = "terminal" | "t3_code" | "claude_desktop";
 
 export interface SessionRecord {
   readonly id: string;
