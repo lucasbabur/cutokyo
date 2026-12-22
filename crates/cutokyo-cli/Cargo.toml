@@ -20,6 +20,7 @@ cutokyo-domain.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 clap.workspace = true
+dunce = "=1.0.5"
 rpassword.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -31,7 +32,6 @@ sha2.workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true
-dunce = "=1.0.5"
 
 [package.metadata.dist]
 dist = true

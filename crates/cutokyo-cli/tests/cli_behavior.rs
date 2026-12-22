@@ -1622,6 +1622,40 @@ fn mcp_toggle_and_uninstall_manage_the_agent_registrations()
     Ok(())
 }
 
+#[test]
+fn sync_and_inventory_read_the_named_project() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let project = root.join("project");
+    fs::create_dir_all(root.join("home"))?;
+    fs::create_dir_all(&project)?;
+    fs::write(project.join("AGENTS.md"), "Project rules")?;
+    let project_path = project.to_str().ok_or("project path")?;
+
+    let inventory = invoke_native_inventory(root, &["--project", project_path, "list"])?;
+    assert!(
+        inventory["data"]["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["scope"] == "project")),
+        "{inventory}"
+    );
+
+    let sync = decode(&invoke(
+        root,
+        &["--json", "sync", "--project", project_path],
+    )?)?;
+    let written = Path::new(
+        sync["data"]["actions"][0]["destination"]
+            .as_str()
+            .ok_or_else(|| format!("nothing to copy: {sync}"))?,
+    );
+    assert_eq!(
+        written.parent(),
+        Some(dunce::canonicalize(&project)?.as_path())
+    );
+    Ok(())
+}
+
 /// macOS places temporary directories under `/var`, a symlink to `/private/var`.
 /// Roots the user or OS selected may sit behind symlinks; a root Cutokyo owns may not.
 #[cfg(unix)]

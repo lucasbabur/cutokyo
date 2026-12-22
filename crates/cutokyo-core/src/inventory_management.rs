@@ -717,7 +717,7 @@ fn walk_skills(
         return;
     };
     let real = if meta.file_type().is_symlink() {
-        let Ok(real) = fs::canonicalize(dir) else {
+        let Ok(real) = dunce::canonicalize(dir) else {
             note(
                 notices,
                 format!("Skills link points nowhere: {}", dir.display()),
@@ -779,7 +779,7 @@ fn walk_dir(
                 if in_bundle {
                     continue;
                 }
-                match fs::canonicalize(&child_real) {
+                match dunce::canonicalize(&child_real) {
                     Err(_) => note(
                         notices,
                         format!("Dangling skill link skipped: {}", child_display.display()),

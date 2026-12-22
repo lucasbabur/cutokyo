@@ -65,7 +65,7 @@ fn roots(
 ) -> Result<InventoryRoots, ContractError> {
     let mut projects = std::env::current_dir().ok().into_iter().collect::<Vec<_>>();
     if let Some(project) = project {
-        let project = fs::canonicalize(project)
+        let project = dunce::canonicalize(project)
             .map_err(|_| error("Inventory project directory is unavailable".into()))?;
         projects.push(project);
     }
