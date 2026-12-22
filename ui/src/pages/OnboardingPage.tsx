@@ -143,6 +143,10 @@ export function OnboardingPage({
   );
   const setVerified = (harness: Harness, ready: boolean) =>
     setChecked((current) => new Map(current).set(harness, ready));
+  // What the person still has to do after a finished change, per agent.
+  const [issues, setIssues] = useState<ReadonlyMap<Harness, readonly string[]>>(
+    () => new Map(),
+  );
   const announce = useAnnounce();
 
   const selectedList = useMemo(() => [...selected], [selected]);
@@ -181,6 +185,7 @@ export function OnboardingPage({
     setPreview(null);
     setInspecting(harness);
     setSubmitError(null);
+    setIssues((current) => new Map(current).set(harness, []));
     announce(`Checking ${HARNESS_NAMES[harness]}`);
     try {
       const plan = await commands.previewCaptureSetup(harness, operation);
@@ -216,6 +221,11 @@ export function OnboardingPage({
     try {
       const result = await commands.applyCaptureSetup(preview.previewToken);
       setVerified(result.harness, result.verified);
+      // The preview already showed the problems this change set out to solve.
+      const left = result.issues.filter(
+        (issue) => !preview.issues.includes(issue),
+      );
+      setIssues((current) => new Map(current).set(result.harness, left));
       announce(result.message);
       setPreview(null);
       const remaining = queue.filter((entry) => entry !== result.harness);
@@ -325,6 +335,15 @@ export function OnboardingPage({
         ))}
       </ul>
 
+      {[...issues].flatMap(([harness, left]) =>
+        left.map((issue) => (
+          <p key={`${harness}:${issue}`} className="form-error" role="alert">
+            {issue.includes(HARNESS_NAMES[harness])
+              ? issue
+              : `${HARNESS_NAMES[harness]}: ${issue}`}
+          </p>
+        )),
+      )}
       {submitError === null ? null : (
         <p className="form-error" role="alert">
           {submitError}
@@ -406,13 +425,18 @@ export function OnboardingPage({
             </>
           }
         >
-          <ul className="note-list" aria-label="Files that change">
-            {preview.targets.map((target) => (
-              <li key={target}>
-                <code>{target}</code>
-              </li>
-            ))}
-          </ul>
+          {preview.targets.length > 0 ? (
+            <ul className="note-list" aria-label="Files that change">
+              {preview.targets.map((target) => (
+                <li key={target}>
+                  <code>{target}</code>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            // No file changes, so the plan's own words say why.
+            preview.actions.map((action) => <p key={action}>{action}</p>)
+          )}
           {preview.issues.map((issue) => (
             <p key={issue} className="form-error">
               {issue}
