@@ -31,7 +31,7 @@ for i in range(hooks):
         for j in range(per): f.write(line("user" if j % 2 == 0 else "assistant", f"turn {i} line {j} " + "lorem ipsum " * 40) + "\n")
     event = {"session_id": sid, "transcript_path": str(transcript), "cwd": str(work), "hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}, "tool_response": {"stdout": "x"}}
     t = time.perf_counter()
-    r = subprocess.run([binary, "--data-dir", str(data), "native-hook", "--harness", "claude_code", "--version", "2.1.354"], input=json.dumps(event).encode(), env=env, cwd=work, capture_output=True)
+    r = subprocess.run([binary, "--data-dir", str(data), "--config-file", str(out / "config.toml"), "native-hook", "--harness", "claude_code", "--version", "2.1.354"], input=json.dumps(event).encode(), env=env, cwd=work, capture_output=True)
     times.append((time.perf_counter() - t) * 1000)
     if r.returncode != 0 or r.stderr: print("hook said:", r.returncode, r.stderr.decode()[:200]); break
 files = [p for p in spool.iterdir() if p.suffix == ".jsonl"] if spool.exists() else []
