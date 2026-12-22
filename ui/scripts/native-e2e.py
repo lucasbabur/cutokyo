@@ -311,19 +311,25 @@ def prepare_native_hook_capture(root: Path, env: dict[str, str], evidence: Path)
                              capture_output=True, text=True, timeout=10, check=True)
     if capture.stdout or capture.stderr or sha256(database) != before:
         raise RuntimeError("Native hook must publish silently without accessing the database")
+    # A hook publishes only its own event; the transcript reaches history through import.
     entries = list((root / "data/spool").glob("*.jsonl"))
-    if len(entries) < 2:
-        raise RuntimeError("Installed hook did not publish hook and verified transcript evidence")
-    drained = subprocess.run([str(root / "bin/cutokyo"), "--config-file", str(root / "config/config.toml"),
-                              "--data-dir", str(root / "data"), "drain", "--json"],
+    if len(entries) != 1:
+        raise RuntimeError(f"Installed hook published {len(entries)} spool entries instead of one")
+    cli = [str(root / "bin/cutokyo"), "--config-file", str(root / "config/config.toml"), "--data-dir", str(root / "data")]
+    drained = subprocess.run([*cli, "drain", "--json"],
                              cwd=project, env=env, capture_output=True, text=True, timeout=15, check=True)
     receipt = json.loads(drained.stdout)
-    if receipt["data"]["inserted"] < 2 or receipt["data"]["quarantined"]:
-        raise RuntimeError("Actual native hook/transcript evidence did not drain cleanly")
+    if receipt["data"]["inserted"] != 1 or receipt["data"]["quarantined"]:
+        raise RuntimeError("Actual native hook evidence did not drain cleanly")
+    imported = subprocess.run([*cli, "history", "import", "--harness", "claude_code", "--json"],
+                              cwd=project, env=env, capture_output=True, text=True, timeout=30, check=True)
+    history = json.loads(imported.stdout)["data"]["harnesses"][0]
+    if history["observations_inserted"] < 1 or history["failed"]:
+        raise RuntimeError("Native transcript evidence did not import")
     with (evidence / "native-hook-capture-drain.json").open("x") as output:
         json.dump({"native_id": native_id, "installed_hook_executed": True,
                    "database_unchanged_by_hook": True, "published_entries": len(entries),
-                   "drain": receipt}, output, indent=2)
+                   "drain": receipt, "history_import": history}, output, indent=2)
 
 
 def sha256(path: Path) -> str:
