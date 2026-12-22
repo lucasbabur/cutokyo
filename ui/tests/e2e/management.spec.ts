@@ -135,7 +135,7 @@ test("mouse clicks leave no focus ring; the keyboard brings it back", async ({
   ).toBe("solid");
 });
 
-test("markdown files open a full-window editor that saves with Ctrl+S", async ({
+test("markdown files open a full-window editor that saves with Ctrl/Cmd+S", async ({
   page,
 }) => {
   await page.goto(inventoryUrl);
@@ -150,10 +150,10 @@ test("markdown files open a full-window editor that saves with Ctrl+S", async ({
   expect(box?.height).toBe(viewport?.height);
   const source = editor.getByRole("textbox", { name: "Markdown source" });
   await source.click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type("\n## Added from the editor\n");
   await expect(editor.getByRole("status")).toHaveText("Unsaved changes");
-  await page.keyboard.press("Control+s");
+  await page.keyboard.press("ControlOrMeta+s");
   await expect(editor.getByRole("status")).toHaveText("Saved");
   // Split is the default: source and rendered preview side by side.
   await expect(editor.getByRole("button", { name: "Split" })).toHaveAttribute(
@@ -163,7 +163,7 @@ test("markdown files open a full-window editor that saves with Ctrl+S", async ({
   await expect(editor.getByText(/^\d+ words$/)).toBeVisible();
   await expect(editor.getByText(/^≈ \d+ tokens$/)).toBeVisible();
   // Live rendering: away from the cursor the heading reads without its `##`.
-  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("ControlOrMeta+Home");
   await expect(
     source.locator(".cm-md-h2", { hasText: "Added from the editor" }),
   ).toHaveText("Added from the editor");

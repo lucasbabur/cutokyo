@@ -284,7 +284,7 @@ export function MarkdownEditor({
                 ? "Unsaved changes"
                 : "Saved"}
         </span>
-        {readOnly ? null : <kbd>Ctrl S</kbd>}
+        {readOnly ? null : <kbd>Ctrl/⌘ S</kbd>}
       </footer>
     </Modal>
   );

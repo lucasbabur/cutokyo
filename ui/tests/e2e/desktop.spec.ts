@@ -426,6 +426,20 @@ test("a concurrent appearance write reloads the saved winner instead of old Dark
   });
 });
 
+test("reduced motion changes the theme at once, without transitions", async ({
+  page,
+}) => {
+  await openCase(page, "populated-dashboard", "/dashboard", "Overview");
+  const running = await page.evaluate(() => {
+    const root = document.documentElement;
+    void getComputedStyle(document.body).color;
+    root.dataset.theme = "dark";
+    void getComputedStyle(document.body).color;
+    return document.getAnimations().length;
+  });
+  expect(running).toBe(0);
+});
+
 test("slow saved Dark prevents a wrong-theme app render past 500ms", async ({
   page,
 }) => {
