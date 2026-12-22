@@ -126,6 +126,50 @@ describe("tool calls", () => {
     expect(ids.size).toBe(40);
   });
 
+  it("shows each call once when newer ones arrive between pages", async () => {
+    const client = createBrowserFixtureClient(null);
+    const { total, samples } = await client.getToolCallSamples({
+      toolName: "Bash",
+      outcome: "all",
+      filters: { harness: "all", dateRange: "all", todayStart: null },
+      offset: 0,
+      limit: 50,
+    });
+    let arrived = 0;
+    show(
+      {
+        ...client,
+        getToolCallSamples: async ({ offset, limit }) => {
+          const all = [
+            ...samples.slice(0, arrived).map((sample) => ({
+              ...sample,
+              id: `new-${sample.id}`,
+            })),
+            ...samples,
+          ];
+          return {
+            total: total + arrived,
+            offset,
+            limit,
+            hasMore: offset + limit < all.length,
+            samples: all.slice(offset, offset + limit),
+          };
+        },
+      },
+      "Bash",
+    );
+    await screen.findByRole("group", { name: "Outcome" });
+    await userEvent.click(outcomes().getByRole("button", { name: /^All/ }));
+    const more = await screen.findByRole("button", { name: "Load 15 more" });
+    arrived = 3;
+    await userEvent.click(more);
+    // All 40 older calls once each, not 43 rows with three repeated.
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /more$/ })).toBeNull(),
+    );
+    expect(await screen.findAllByRole("listitem")).toHaveLength(40);
+  });
+
   it("opens on all calls for a tool that never failed", async () => {
     show(createBrowserFixtureClient(null), "mcp__cutokyo__cutokyo_sql_query");
     expect(

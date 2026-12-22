@@ -309,6 +309,7 @@ export function InventoryPage() {
         <CopySkills
           present={new Set(data.items.flatMap((item) => item.harnesses))}
           onClose={() => setCopying(false)}
+          onPartial={resource.reload}
           onComplete={(message) => {
             setCopying(false);
             complete(message);

@@ -45,11 +45,14 @@ function merge<T extends { readonly to: readonly Harness[] }>(
 export function CopySkills({
   present,
   onClose,
+  onPartial,
   onComplete,
 }: {
   /** Agents with something installed; they start selected as destinations. */
   readonly present: ReadonlySet<Harness>;
   readonly onClose: () => void;
+  /** Some copies failed; the others are already on disk. */
+  readonly onPartial: () => void;
   readonly onComplete: (message: string) => void;
 }) {
   const commands = useCommands();
@@ -80,8 +83,10 @@ export function CopySkills({
     setError(null);
     try {
       const applied = await commands.copySkills(from, to, true);
-      if (failures(applied).length > 0) setResult(applied);
-      else {
+      if (failures(applied).length > 0) {
+        setResult(applied);
+        onPartial();
+      } else {
         const perAgent = to
           .map((harness) => ({
             harness,

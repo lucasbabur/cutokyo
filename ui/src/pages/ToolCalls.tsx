@@ -484,7 +484,12 @@ function SampleList({
     };
   }, [attempt, commands, filters, outcome, requestOffset, toolName]);
 
-  const samples = pages.flatMap((page) => page.samples);
+  // Newer calls push the rest down, so the next page repeats some of this one.
+  // Offsets count what was read; the list shows each call once.
+  const read = pages.flatMap((page) => page.samples);
+  const samples = [
+    ...new Map(read.map((sample) => [sample.id, sample])).values(),
+  ];
   const last = pages.at(-1);
   return (
     <section className="panel" aria-labelledby="samples-heading">
@@ -521,8 +526,8 @@ function SampleList({
         <LoadingState label="Reading calls" />
       ) : last?.hasMore === true ? (
         <div className="tool-samples__more">
-          <Button onClick={() => setRequestOffset(samples.length)}>
-            Load {Math.min(SAMPLE_PAGE, last.total - samples.length)} more
+          <Button onClick={() => setRequestOffset(read.length)}>
+            Load {Math.min(SAMPLE_PAGE, last.total - read.length)} more
           </Button>
         </div>
       ) : null}

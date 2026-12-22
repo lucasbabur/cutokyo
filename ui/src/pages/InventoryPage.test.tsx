@@ -142,6 +142,54 @@ describe("agent tool management", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("lists the copies that were written when another one failed", async () => {
+    const user = userEvent.setup();
+    const client = createBrowserFixtureClient("mcp-plugin-inventory");
+    show({
+      ...client,
+      copySkills: async (from, to, apply) => {
+        const plan = await client.copySkills(from, to, apply);
+        return apply
+          ? {
+              ...plan,
+              actions: [
+                ...plan.actions,
+                {
+                  ...plan.actions[0]!,
+                  name: "read-only",
+                  destination: "~/read-only",
+                  status: "failed" as const,
+                  message: "Destination is read-only",
+                },
+              ],
+            }
+          : plan;
+      },
+    });
+    const row = (
+      await screen.findByRole("button", { name: "protocol-check" })
+    ).closest("tr")!;
+    expect(
+      within(row).queryByRole("img", { name: "Installed in Antigravity" }),
+    ).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Copy skills" }));
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "Copy from" }),
+      "opencode",
+    );
+    const antigravity = screen.getByRole("checkbox", { name: /Antigravity/ });
+    if (!(antigravity as HTMLInputElement).checked)
+      await user.click(antigravity);
+    await user.click(
+      await screen.findByRole("button", { name: /^Copy \d+ skills?$/ }),
+    );
+    expect((await screen.findByRole("alert")).textContent).toMatch(/failed/);
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(
+      await within(row).findByRole("img", { name: "Installed in Antigravity" }),
+    ).toBeTruthy();
+  });
+
   it("finds installations by name and harness, with clear empty recovery", async () => {
     const user = userEvent.setup();
     show();
