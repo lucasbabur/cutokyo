@@ -54,7 +54,9 @@ describe("data policy and restored history", () => {
       );
       await user.click(apply);
       const expected = `Deleted ${sessions} ${sessions === 1 ? "session" : "sessions"}, as previewed.`;
-      expect(await screen.findByText(expected)).toBeTruthy();
+      expect(
+        await screen.findByText(expected, { selector: ".success-message p" }),
+      ).toBeTruthy();
     },
   );
 
@@ -86,6 +88,7 @@ describe("data policy and restored history", () => {
       expect(
         await screen.findByText(
           `Deleted ${sessions} local ${sessions === 1 ? "session" : "sessions"}. Existing backups were not changed.`,
+          { selector: ".success-message p" },
         ),
       ).toBeTruthy();
       await waitFor(() =>
@@ -218,6 +221,7 @@ describe("data policy and restored history", () => {
     expect(
       await screen.findByText(
         /Retention policy saved: keep until explicitly deleted/,
+        { selector: ".success-message p" },
       ),
     ).toBeTruthy();
     expect(patch).toHaveBeenCalledExactlyOnceWith({ retention_days: null });
@@ -249,7 +253,11 @@ describe("data policy and restored history", () => {
       expect((confirm as HTMLButtonElement).disabled).toBe(false),
     );
     await user.click(confirm);
-    expect(await screen.findByText(/Deleted .* as previewed/)).toBeTruthy();
+    expect(
+      await screen.findByText(/Deleted .* as previewed/, {
+        selector: ".success-message p",
+      }),
+    ).toBeTruthy();
     expect(apply).toHaveBeenCalledTimes(1);
     expect(patch).not.toHaveBeenCalled();
   });
