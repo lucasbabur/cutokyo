@@ -407,16 +407,7 @@ impl Application {
                             projection.insert("text".into(), text.clone().into());
                         }
                     }
-                    if self
-                        .capture_claude_transcript(
-                            paths,
-                            &mut raw,
-                            &mut projection,
-                            version,
-                            &observed_at,
-                        )
-                        .is_err()
-                    {
+                    if capture_claude_transcript(&mut raw, &mut projection, version).is_err() {
                         raw.source.coverage.state = cutokyo_domain::CoverageState::Partial;
                         raw.source.coverage.gaps.push("Native transcript unavailable or unsafe; original hook retained without transcript-derived resume authority".into());
                     }
@@ -782,44 +773,6 @@ fn preview_antigravity(
     }
 }
 
-fn project_claude_transcript_line(
-    native: &serde_json::Value,
-    projection: &mut serde_json::Map<String, serde_json::Value>,
-) {
-    let Some(role) = native
-        .get("type")
-        .and_then(serde_json::Value::as_str)
-        .filter(|role| matches!(*role, "user" | "assistant"))
-    else {
-        return;
-    };
-    let Some(content) = native.pointer("/message/content") else {
-        return;
-    };
-    let text = content.as_str().map(str::to_owned).or_else(|| {
-        content.as_array().map(|blocks| {
-            blocks
-                .iter()
-                .filter(|block| {
-                    block.get("type").and_then(serde_json::Value::as_str) == Some("text")
-                })
-                .filter_map(|block| block.get("text").and_then(serde_json::Value::as_str))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-    });
-    if let Some(text) = text.filter(|text| !text.is_empty()) {
-        projection.insert("text".into(), text.into());
-        projection.insert("role".into(), role.into());
-        if let Some(id) = native.get("uuid").and_then(serde_json::Value::as_str) {
-            projection.insert("native_message_id".into(), id.into());
-        }
-        if let Some(timestamp) = native.get("timestamp").and_then(serde_json::Value::as_str) {
-            projection.insert("message_created_at".into(), timestamp.into());
-        }
-    }
-}
-
 /// Projects a Codex hook delivery into spool evidence. Codex sends no prompt id,
 /// so a prompt takes the identity history import gives it and the two merge.
 fn codex_hook_observation(
@@ -890,91 +843,62 @@ fn project_native_cwd(
     }
 }
 
-impl Application {
-    fn capture_claude_transcript(
-        &self,
-        paths: &RuntimePaths,
-        raw: &mut cutokyo_domain::RawObservation,
-        projection: &mut serde_json::Map<String, serde_json::Value>,
-        version: &str,
-        observed_at: &Timestamp,
-    ) -> Result<()> {
-        let Some(path) = raw
-            .payload
-            .get("transcript_path")
-            .and_then(serde_json::Value::as_str)
-            .map(PathBuf::from)
-        else {
-            return Ok(());
-        };
-        let roots = InventoryRoots::discover(Vec::new()).map_err(unavailable)?;
-        let projects = roots.claude.join("projects");
-        let outside = || {
-            unavailable("Claude transcript must be inside its documented native projects directory")
-        };
-        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
-            return Err(outside());
-        };
-        if !path.is_absolute() {
-            return Err(outside());
-        }
-        safe_ancestors(&projects)?;
-        // The harness reports the path through its own, unresolved HOME. Compare real
-        // locations so a symlinked ancestor of HOME matches, while a link that leads
-        // out of the projects directory still lands outside it and is refused.
-        let real = |directory: &Path| dunce::canonicalize(directory).map_err(|_| outside());
-        let parent = real(parent)?;
-        if !parent.starts_with(real(&projects)?) {
-            return Err(outside());
-        }
-        let path = parent.join(name);
-        let cwd = projection
-            .get("project_path")
-            .and_then(serde_json::Value::as_str)
-            .map(PathBuf::from);
-        let state = claude_code::ClaudeTranscriptReader::new(Some(version.to_owned()), true).read(
-            &path,
-            cwd,
-            observed_at,
-        )?;
-        let Some(target) = state.resume_target else {
-            return Ok(());
-        };
-        // The native hook explicitly links this verified transcript. Correlate its
-        // projected session without replacing the original raw/native hook identity
-        // or granting that hook resume authority. Only transcript provenance does that.
-        projection.insert(
-            "session_id".into(),
-            target.native_session_id().as_str().into(),
-        );
-        if raw.source.native.session_key != target.native_session_id().as_str() {
-            raw.source.coverage.state = cutokyo_domain::CoverageState::Partial;
-            raw.source.coverage.gaps.push("Hook session ID drift correlated through its explicitly linked verified native transcript".into());
-        }
-        let capture = self.open_capture(&paths.spool_dir)?;
-        for mut line in state.observations {
-            let mut payload = serde_json::Map::new();
-            payload.insert(
-                "session_id".into(),
-                line.source.native.session_key.clone().into(),
-            );
-            project_claude_transcript_line(&line.payload, &mut payload);
-            line.source
-                .parser_version
-                .push_str("+capture-projection-v1");
-            line.source.coverage.state = cutokyo_domain::CoverageState::Partial;
-            line.source.coverage.gaps.push("Only observed user/assistant text JSONL shapes are projected; unknown fields remain raw evidence".into());
-            if let Some(cwd) = projection.get("project_path") {
-                payload.insert("project_path".into(), cwd.clone());
-            }
-            payload.insert("native_payload".into(), line.payload);
-            line.payload = payload.into();
-            capture.capture(&line)?;
-        }
-        Ok(())
+/// Links a Claude hook to the verified transcript it names.
+fn capture_claude_transcript(
+    raw: &mut cutokyo_domain::RawObservation,
+    projection: &mut serde_json::Map<String, serde_json::Value>,
+    version: &str,
+) -> Result<()> {
+    let Some(path) = raw
+        .payload
+        .get("transcript_path")
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from)
+    else {
+        return Ok(());
+    };
+    let roots = InventoryRoots::discover(Vec::new()).map_err(unavailable)?;
+    let projects = roots.claude.join("projects");
+    let outside =
+        || unavailable("Claude transcript must be inside its documented native projects directory");
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(outside());
+    };
+    if !path.is_absolute() {
+        return Err(outside());
     }
+    safe_ancestors(&projects)?;
+    // The harness reports the path through its own, unresolved HOME. Compare real
+    // locations so a symlinked ancestor of HOME matches, while a link that leads
+    // out of the projects directory still lands outside it and is refused.
+    let real = |directory: &Path| dunce::canonicalize(directory).map_err(|_| outside());
+    let parent = real(parent)?;
+    if !parent.starts_with(real(&projects)?) {
+        return Err(outside());
+    }
+    let path = parent.join(name);
+    let cwd = projection
+        .get("project_path")
+        .and_then(serde_json::Value::as_str)
+        .map(PathBuf::from);
+    let Some(target) = claude_code::ClaudeTranscriptReader::new(Some(version.to_owned()), true)
+        .resume_target(&path, cwd)?
+    else {
+        return Ok(());
+    };
+    // The native hook explicitly links this verified transcript. Correlate its
+    // projected session without replacing the original raw/native hook identity
+    // or granting that hook resume authority. Only transcript provenance does that.
+    projection.insert(
+        "session_id".into(),
+        target.native_session_id().as_str().into(),
+    );
+    if raw.source.native.session_key != target.native_session_id().as_str() {
+        raw.source.coverage.state = cutokyo_domain::CoverageState::Partial;
+        raw.source.coverage.gaps.push("Hook session ID drift correlated through its explicitly linked verified native transcript".into());
+    }
+    Ok(())
 }
-
 pub(super) fn project_native_spool(
     mut raw: cutokyo_domain::RawObservation,
 ) -> Result<cutokyo_domain::RawObservation> {
