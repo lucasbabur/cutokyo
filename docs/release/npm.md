@@ -74,6 +74,15 @@ SBOMs, the build plan, smoke receipts and complete CLI inventory remain in the
 
 ## Later versions
 
+Before tagging, dry-run **both** release workflows on the release commit and wait for
+both to pass. The desktop workflow's dry run never runs this one, so an npm packaging
+failure would otherwise appear only after the tag exists:
+
+```bash
+gh workflow run release.yml --repo lucasbabur/cutokyo --ref main -f dry_run=true
+gh workflow run release-npm.yml --repo lucasbabur/cutokyo --ref main -f mode=dry-run
+```
+
 Create the reviewed version/tag and public GitHub release. Populate its CLI assets
 using `publish-assets` or the signed desktop release workflow, then dispatch
 `publish-npm` on that tag. This mode reuses the already-published bytes, avoiding
