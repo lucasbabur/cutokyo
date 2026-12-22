@@ -576,9 +576,9 @@ describe("desktop route components", () => {
         await screen.findByRole("button", { name: "Delete session" }),
       );
       const dialog = await screen.findByRole("dialog");
-      await user.click(
-        await within(dialog).findByRole("button", { name: action }),
-      );
+      // "Delete from Cutokyo" is there, disabled, before the check is over.
+      await within(dialog).findByText("Also kept by Claude Code");
+      await user.click(within(dialog).getByRole("button", { name: action }));
       expect(
         within(dialog).getByRole("button", { name: "Deleting…" }),
       ).toBeTruthy();
@@ -611,10 +611,9 @@ describe("desktop route components", () => {
       await screen.findByRole("button", { name: "Delete session" }),
     );
     const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText("Also kept by Claude Code");
     await user.click(
-      await within(dialog).findByRole("button", {
-        name: "Delete from Cutokyo",
-      }),
+      within(dialog).getByRole("button", { name: "Delete from Cutokyo" }),
     );
     await within(dialog).findByRole("alert");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
