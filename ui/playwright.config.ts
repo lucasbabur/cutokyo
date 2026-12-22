@@ -21,8 +21,8 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   webServer: {
-    command:
-      "VITE_CUTOKYO_BROWSER_FIXTURES=1 pnpm dev --host 127.0.0.1 --port 4173",
+    command: "pnpm dev --host 127.0.0.1 --port 4173",
+    env: { VITE_CUTOKYO_BROWSER_FIXTURES: "1" },
     url: "http://127.0.0.1:4173",
     reuseExistingServer: false,
     timeout: 30_000,
