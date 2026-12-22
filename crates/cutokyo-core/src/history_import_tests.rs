@@ -1573,6 +1573,40 @@ fn deleted_sessions_stay_deleted_until_explicitly_restored() -> TestResult {
 }
 
 #[test]
+fn retention_counts_from_the_last_use_of_a_session_not_its_first_import() -> TestResult {
+    let world = world()?;
+    // A hook saw the session first, so it outranks every later import of its record.
+    world.core.capture(&live_claude_message(&world.project)?)?;
+    world.core.drain()?;
+    write_claude(&world, &claude_lines(&world))?;
+    run(&world, &[Harness::ClaudeCode])?;
+    let expired = |now: &str| -> Result<usize, Box<dyn Error>> {
+        let plan = world
+            .core
+            .preview_retention(30, &cutokyo_domain::Timestamp::parse(now)?)?;
+        Ok(plan.session_ids.len())
+    };
+    assert_eq!(expired("2026-12-02T00:00:00Z")?, 1, "unused for 60 days");
+
+    let mut file = OpenOptions::new().append(true).open(claude_file(&world))?;
+    write!(
+        file,
+        "{}",
+        jsonl(&[claude_user(
+            &world.project,
+            "u9",
+            "2026-12-01T10:00:00Z",
+            "Back to the same session"
+        )])
+    )?;
+    drop(file);
+    run(&world, &[Harness::ClaudeCode])?;
+    assert_eq!(expired("2026-12-02T00:00:00Z")?, 0, "used yesterday");
+    assert_eq!(expired("2027-01-02T00:00:00Z")?, 1, "unused for 31 days");
+    Ok(())
+}
+
+#[test]
 fn delete_all_is_not_undone_by_the_next_startup_scan() -> TestResult {
     let world = world()?;
     write_claude(&world, &claude_lines(&world))?;

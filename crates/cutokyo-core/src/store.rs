@@ -1237,7 +1237,7 @@ impl WriterStore {
         Ok(())
     }
 
-    /// Previews sessions strictly older than the retention boundary.
+    /// Previews sessions last used strictly before the retention boundary.
     ///
     /// # Errors
     ///
@@ -2763,7 +2763,7 @@ impl ReadStore {
         Ok(counts)
     }
 
-    /// Builds a stable retention plan from sessions strictly older than cutoff.
+    /// Builds a stable retention plan from sessions last used strictly before the cutoff.
     ///
     /// # Errors
     ///
@@ -2778,9 +2778,16 @@ impl ReadStore {
             ContractError::new(ErrorCode::InvalidInput, "retention boundary overflow")
         })?;
         let connection = open_read_connection(&self.path)?;
+        // The recorded end can be missing or stale: a hook outranks imported history, so a
+        // session that was resumed keeps the end it had when it was first imported.
         let mut statement = connection
             .prepare(
-                "SELECT session_id FROM sessions WHERE COALESCE(ended_at_epoch, started_at_epoch) < ?1 ORDER BY session_id",
+                "SELECT session_id FROM sessions AS s
+                 WHERE COALESCE(s.ended_at_epoch, s.started_at_epoch) < ?1
+                   AND NOT EXISTS (SELECT 1 FROM messages WHERE session_id = s.session_id AND created_at_epoch >= ?1)
+                   AND NOT EXISTS (SELECT 1 FROM turns WHERE session_id = s.session_id AND started_at_epoch >= ?1)
+                   AND NOT EXISTS (SELECT 1 FROM tool_calls WHERE session_id = s.session_id AND started_at_epoch >= ?1)
+                 ORDER BY s.session_id",
             )
             .map_err(|error| sqlite_error("prepare retention preview", &error))?;
         let rows = statement
