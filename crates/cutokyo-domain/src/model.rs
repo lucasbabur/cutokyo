@@ -49,6 +49,8 @@ pub enum OpenedIn {
     /// T3 Code.
     #[serde(rename = "t3_code")]
     T3Code,
+    /// The Claude desktop app.
+    ClaudeDesktop,
 }
 
 impl OpenedIn {
@@ -58,6 +60,7 @@ impl OpenedIn {
         match self {
             Self::Terminal => "terminal",
             Self::T3Code => "t3_code",
+            Self::ClaudeDesktop => "claude_desktop",
         }
     }
 
@@ -70,9 +73,10 @@ impl OpenedIn {
         match value {
             "terminal" => Ok(Self::Terminal),
             "t3_code" => Ok(Self::T3Code),
+            "claude_desktop" => Ok(Self::ClaudeDesktop),
             _ => Err(ContractError::new(
                 ErrorCode::InvalidInput,
-                "opened_in must be terminal or t3_code",
+                "opened_in must be terminal, t3_code or claude_desktop",
             )),
         }
     }

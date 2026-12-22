@@ -2183,6 +2183,42 @@ fn an_opencode_session_that_t3_code_prompted_says_so_and_still_resumes() -> Test
     Ok(())
 }
 
+/// Removes the evidence of who wrote each prompt and of each session's facts, for a test
+/// that puts back what an earlier version stored.
+fn forget_authors_and_sessions(connection: &rusqlite::Connection) -> TestResult {
+    connection.execute_batch(
+        "PRAGMA foreign_keys=OFF;
+         DELETE FROM raw_observations WHERE kind LIKE '%.history.message_author'
+             OR kind LIKE '%.history.session';",
+    )?;
+    // No earlier version pointed at a record it did not have: drop what pointed at the deleted ones.
+    let pointing: Vec<String> = connection
+        .prepare(
+            "SELECT DISTINCT m.name FROM sqlite_master m, pragma_table_info(m.name) c
+             WHERE m.type = 'table' AND c.name = 'winning_observation_id'",
+        )?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for table in pointing
+        .iter()
+        .map(String::as_str)
+        .chain(["projection_sources"])
+    {
+        let column = if table == "projection_sources" {
+            "observation_id"
+        } else {
+            "winning_observation_id"
+        };
+        connection.execute(
+            &format!(
+                "DELETE FROM {table} WHERE {column} NOT IN (SELECT observation_id FROM raw_observations)"
+            ),
+            [],
+        )?;
+    }
+    Ok(())
+}
+
 /// One Claude transcript as T3 Code's SDK session writes it.
 fn t3_code_lines(world: &World) -> Vec<Value> {
     [
@@ -2266,36 +2302,7 @@ fn what_a_person_types_in_t3_code_is_theirs_and_the_session_says_where_it_was_op
         )
     };
     let before = messages(&connection)?;
-    connection.execute_batch(
-        "PRAGMA foreign_keys=OFF;
-         DELETE FROM raw_observations WHERE kind LIKE '%.history.message_author'
-             OR kind LIKE '%.history.session';",
-    )?;
-    // Schema 9 never pointed at a record it did not have: drop what pointed at the deleted ones.
-    let pointing: Vec<String> = connection
-        .prepare(
-            "SELECT DISTINCT m.name FROM sqlite_master m, pragma_table_info(m.name) c
-             WHERE m.type = 'table' AND c.name = 'winning_observation_id'",
-        )?
-        .query_map([], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    for table in pointing
-        .iter()
-        .map(String::as_str)
-        .chain(["projection_sources"])
-    {
-        let column = if table == "projection_sources" {
-            "observation_id"
-        } else {
-            "winning_observation_id"
-        };
-        connection.execute(
-            &format!(
-                "DELETE FROM {table} WHERE {column} NOT IN (SELECT observation_id FROM raw_observations)"
-            ),
-            [],
-        )?;
-    }
+    forget_authors_and_sessions(&connection)?;
     connection.execute_batch(
         "UPDATE messages SET author='program' WHERE author='person';
          ALTER TABLE sessions DROP COLUMN opened_in;
@@ -2318,6 +2325,146 @@ fn what_a_person_types_in_t3_code_is_theirs_and_the_session_says_where_it_was_op
     assert_eq!(labels(&world)?, expected);
     in_t3_code(&world)?;
     assert_eq!(messages(&connection)?, before);
+    Ok(())
+}
+
+/// One transcript as the Claude desktop app writes it, and who wrote each prompt. The app
+/// drives Claude through the SDK and says `human` only for what the person sent.
+fn claude_desktop_lines(world: &World) -> (Vec<Value>, Vec<Authored>) {
+    let prompts = [
+        ("typed in the app", "sdk", Some("human"), "person"),
+        ("sent by the app itself", "sdk", None, "program"),
+        (
+            "<task-notification>done</task-notification>",
+            "system",
+            Some("task-notification"),
+            "harness",
+        ),
+        ("from another session", "system", Some("peer"), "harness"),
+    ];
+    let lines = prompts
+        .iter()
+        .enumerate()
+        .map(|(index, (text, source, origin, _))| {
+            let at = format!("2026-10-01T10:0{index}:00Z");
+            let mut line = claude_user(&world.project, &format!("u{index}"), &at, text);
+            line["entrypoint"] = json!("claude-desktop");
+            line["promptSource"] = json!(source);
+            if let Some(kind) = origin {
+                line["origin"] = json!({ "kind": kind });
+            }
+            line
+        })
+        .collect();
+    let authors = prompts
+        .iter()
+        .map(|(text, _, _, author)| (Some((*text).to_owned()), Some((*author).to_owned())))
+        .collect();
+    (lines, authors)
+}
+
+#[test]
+fn what_a_person_types_in_the_claude_desktop_app_is_theirs() -> TestResult {
+    let world = world()?;
+    let (lines, expected) = claude_desktop_lines(&world);
+    write_claude(&world, &lines)?;
+    run(&world, &[Harness::ClaudeCode])?;
+    let desktop = [(CLAUDE_ID.to_owned(), Some(OpenedIn::ClaudeDesktop), true)];
+    assert_eq!(authors(&world)?, expected);
+    assert_eq!(opened(&world)?, desktop);
+
+    // Schema 10 called the typed prompt a program's and did not know the app. The upgrade
+    // reads the transcript again, corrects both, and stores no message twice.
+    let connection = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
+    let messages = |connection: &rusqlite::Connection| -> rusqlite::Result<i64> {
+        connection.query_row(
+            "SELECT count(*) FROM raw_observations WHERE kind='claude.history.message'",
+            [],
+            |row| row.get(0),
+        )
+    };
+    let before = messages(&connection)?;
+    forget_authors_and_sessions(&connection)?;
+    connection.execute_batch(
+        "UPDATE messages SET author='program' WHERE author='person';
+         UPDATE sessions SET opened_in=NULL;
+         PRAGMA user_version=10;",
+    )?;
+    let World {
+        dir,
+        roots,
+        core,
+        project,
+    } = world;
+    drop(core);
+    let world = World {
+        core: open_core(dir.path())?,
+        dir,
+        roots,
+        project,
+    };
+    run(&world, &[Harness::ClaudeCode])?;
+    assert_eq!(authors(&world)?, expected);
+    assert_eq!(opened(&world)?, desktop);
+    assert_eq!(messages(&connection)?, before);
+    Ok(())
+}
+
+#[test]
+fn the_schema_11_reread_keeps_an_unfinished_one_and_skips_what_has_nothing_to_learn() -> TestResult
+{
+    let world = world()?;
+    let connection = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
+    let sources = [
+        (
+            "done",
+            "claude_code",
+            90,
+            json!({"usage_pending": {"m1": 1}}),
+        ),
+        (
+            "walking",
+            "claude_code",
+            40,
+            json!({"reread_until": 90, "reread_held": {"m2": 2}, "usage_pending": {"m3": 3}}),
+        ),
+        ("copy", "claude_code", 90, json!({"usage_owner": "another"})),
+        ("s/agent:a", "claude_code", 90, json!({})),
+        ("other", "codex", 90, json!({})),
+    ];
+    for (key, harness, offset, meta) in &sources {
+        connection.execute(
+            "INSERT INTO history_import_sources
+                 (source_key, harness, format, status, size_bytes, stamp, byte_offset,
+                  coverage_state, meta_json, updated_at_epoch)
+             VALUES (?1, ?2, 'jsonl', 'imported', 90, 1, ?3, 'complete', ?4, 1)",
+            rusqlite::params![key, harness, offset, meta.to_string()],
+        )?;
+    }
+    connection.pragma_update(None, "user_version", 10)?;
+    let World { dir, core, .. } = world;
+    drop(core);
+    drop(open_core(dir.path())?);
+
+    let reread = |until: u64, held: Value| json!({"reread_until": until, "reread_held": held});
+    for (key, offset, meta) in [
+        ("done", 0, reread(90, json!({"m1": 1}))),
+        ("walking", 0, reread(90, json!({"m2": 2}))),
+        ("copy", 90, sources[2].3.clone()),
+        ("s/agent:a", 90, json!({})),
+        ("other", 90, json!({})),
+    ] {
+        let (found, stored): (i64, String) = connection.query_row(
+            "SELECT byte_offset, meta_json FROM history_import_sources WHERE source_key=?1",
+            [key],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(
+            (found, serde_json::from_str::<Value>(&stored)?),
+            (offset, meta),
+            "{key}"
+        );
+    }
     Ok(())
 }
 

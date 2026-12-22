@@ -8,6 +8,7 @@ import type {
 export const OPENED_IN_NAMES: Readonly<Record<OpenedIn, string>> = {
   terminal: "Terminal",
   t3_code: "T3 Code",
+  claude_desktop: "Claude desktop app",
 };
 
 export const DEFAULT_SESSION_FILTERS: SessionFilters = {

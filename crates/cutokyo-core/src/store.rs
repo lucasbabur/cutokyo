@@ -36,7 +36,7 @@ use uuid::Uuid;
 use crate::vault::Vault;
 
 /// Current forward-only database schema version.
-pub const DATABASE_SCHEMA_VERSION: u32 = 10;
+pub const DATABASE_SCHEMA_VERSION: u32 = 11;
 /// Current rebuildable projection derivation version.
 pub const DERIVE_VERSION: u32 = 6;
 /// Busy timeout required on every SQLite connection.
@@ -64,6 +64,7 @@ const MIGRATION_7: &str = include_str!("../migrations/0007_rescan_history.sql");
 const MIGRATION_8: &str = include_str!("../migrations/0008_antigravity_harness.sql");
 const MIGRATION_9: &str = include_str!("../migrations/0009_message_author.sql");
 const MIGRATION_10: &str = include_str!("../migrations/0010_opened_in.sql");
+const MIGRATION_11: &str = include_str!("../migrations/0011_claude_desktop.sql");
 /// Schema version whose migration rebuilds `raw_observations` with foreign keys off.
 const RAW_OBSERVATIONS_REBUILD_VERSION: usize = 8;
 const HEALTH_DIMENSIONS: [&str; 11] = [
@@ -2876,6 +2877,7 @@ fn migrations() -> Migrations<'static> {
         M::up(MIGRATION_8),
         M::up(MIGRATION_9),
         M::up(MIGRATION_10),
+        M::up(MIGRATION_11),
     ])
 }
 
@@ -3837,8 +3839,9 @@ fn projected_message_id(
 
 /// Labels the message an author fact names. Live capture may have stored it under
 /// another ID, so the closest unlabeled prompt of the session stands in. An author
-/// fact never creates a message. A person outranks a program: versions before 0.3 filed
-/// what people typed in T3 Code as a program's, and that evidence stays.
+/// fact never creates a message. A person outranks a program: earlier versions filed what
+/// people typed in T3 Code and in the Claude desktop app as a program's, and that evidence
+/// stays.
 fn derive_author_tx(
     transaction: &Transaction<'_>,
     payload: &Value,

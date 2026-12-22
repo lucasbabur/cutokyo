@@ -26,6 +26,8 @@ use super::{
 
 /// How Claude marks a session that T3 Code started.
 const T3_CODE_ENTRYPOINT: &str = "t3-code";
+/// How Claude marks a session that its own desktop app started.
+const DESKTOP_ENTRYPOINT: &str = "claude-desktop";
 /// Parser identity stored on every observation produced here.
 pub const PARSER_VERSION: &str = "history-import-claude-v4";
 /// Claude Code `major.minor` families whose transcripts were observed locally.
@@ -266,6 +268,7 @@ impl Reader<'_> {
             && let Some(app) = match value.get("entrypoint").and_then(Value::as_str) {
                 Some("cli") => Some(OpenedIn::Terminal),
                 Some(T3_CODE_ENTRYPOINT) => Some(OpenedIn::T3Code),
+                Some(DESKTOP_ENTRYPOINT) => Some(OpenedIn::ClaudeDesktop),
                 _ => None,
             }
         {
@@ -852,7 +855,8 @@ pub fn scan(source: &SourceFile, cursor: &ScanCursor, ctx: &ScanContext) -> Resu
 /// Who wrote a user record: a `person`, a `program` (`claude -p`, the SDK) or the
 /// `harness` itself. Claude says so in `promptSource` or `origin`; older versions say
 /// neither, and then the text and the entry point tell. T3 Code runs Claude through the
-/// SDK, so there the SDK carries what the person typed, next to T3 Code's own prompts.
+/// SDK, so there the SDK carries what the person typed, next to T3 Code's own prompts. So
+/// does the Claude desktop app, which names a `human` origin only for what they sent.
 fn author_of(value: &Value, text: &str) -> &'static str {
     let origin = value
         .get("origin")
@@ -862,6 +866,11 @@ fn author_of(value: &Value, text: &str) -> &'static str {
         (Some("sdk"), _)
             if value.get("entrypoint").and_then(Value::as_str) == Some(T3_CODE_ENTRYPOINT)
                 && !is_t3_code_message(text) =>
+        {
+            "person"
+        }
+        (Some("sdk"), Some("human"))
+            if value.get("entrypoint").and_then(Value::as_str) == Some(DESKTOP_ENTRYPOINT) =>
         {
             "person"
         }

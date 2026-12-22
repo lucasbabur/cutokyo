@@ -267,7 +267,7 @@ struct SearchArgs {
     #[arg(long, value_parser = ["claude_code", "claude", "codex", "opencode", "antigravity"])]
     harness: Option<String>,
     /// App the session was started in.
-    #[arg(long, value_parser = ["terminal", "t3_code"])]
+    #[arg(long, value_parser = ["terminal", "t3_code", "claude_desktop"])]
     opened_in: Option<String>,
     #[arg(long)]
     from: Option<String>,
