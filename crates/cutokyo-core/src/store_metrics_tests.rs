@@ -1155,6 +1155,79 @@ fn warmup_ends_after_ten_calls_and_programs_are_new_once() -> TestResult {
     Ok(())
 }
 
+/// Where a call stands in its session does not depend on where the window cuts it.
+#[test]
+fn a_window_that_cuts_a_session_keeps_what_came_before() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store = WriterStore::open(
+        root.path().join("history.db"),
+        LockOwner::current("metrics", None)?,
+    )?;
+    for call in 0..12 {
+        tool(
+            &store,
+            &format!("cut{call}"),
+            Harness::ClaudeCode,
+            "session:cut",
+            "Bash",
+            "succeeded",
+            &json!({"command": "cargo test"}),
+            &format!("2026-09-30T23:59:{call:02}Z"),
+        )?;
+    }
+    let part = json!({"file_path": "/a.rs"});
+    for (id, at) in [
+        ("cut-r1", "2026-09-30T23:59:30Z"),
+        ("cut-r2", "2026-10-01T00:00:10Z"),
+    ] {
+        let claude = Harness::ClaudeCode;
+        tool(
+            &store,
+            id,
+            claude,
+            "session:cut",
+            "Read",
+            "succeeded",
+            &part,
+            at,
+        )?;
+    }
+    tool(
+        &store,
+        "cut-new",
+        Harness::ClaudeCode,
+        "session:cut",
+        "Bash",
+        "failed",
+        &json!({"command": "cargo test"}),
+        "2026-10-01T00:00:20Z",
+    )?;
+    let metrics = store.reader().setup_metrics(&october()?)?;
+    let claude = &metrics.harnesses[0];
+    assert_eq!(
+        (claude.finished_tool_calls, claude.failed_tool_calls),
+        (2, 1)
+    );
+    assert_eq!(
+        claude.warmup,
+        WarmupCurve {
+            settled_calls: 2,
+            settled_failures: 1,
+            later_use_calls: 1,
+            later_use_failures: 1,
+            ..WarmupCurve::default()
+        }
+    );
+    assert_eq!(
+        claude.file_reads,
+        Some(FileReads {
+            reads: 1,
+            repeated: 1,
+        })
+    );
+    Ok(())
+}
+
 #[test]
 fn harness_blocked_commands_are_refusals() -> TestResult {
     let (_root, store) = forked_world()?;

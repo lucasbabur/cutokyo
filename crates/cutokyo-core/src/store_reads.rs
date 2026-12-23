@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::{
     Result,
-    metrics::{Bounds, Forks},
+    metrics::{Bounds, CALLED_IN_WINDOW_SQL, Forks},
     sqlite_error,
 };
 
@@ -69,7 +69,8 @@ fn input_path(input: &Value) -> Option<String> {
     })
 }
 
-/// Counts reads per harness; a harness that called no file tool is absent.
+/// Counts reads per harness; a harness that called no file tool is absent. A read counts
+/// as repeated when the session had read that part at any time, also before the window.
 pub(super) fn read_file_reads(
     transaction: &rusqlite::Transaction<'_>,
     bounds: &Bounds,
@@ -82,10 +83,11 @@ pub(super) fn read_file_reads(
         .join(", ");
     let mut statement = transaction
         .prepare(&format!(
-            "SELECT s.harness, s.session_id, t.native_tool_call_id, t.tool_name, t.input_json
+            "SELECT s.harness, s.session_id, t.native_tool_call_id, t.tool_name, t.input_json,
+                    t.started_at_epoch >= ?1
              FROM sessions s CROSS JOIN tool_calls t
-             WHERE t.session_id = s.session_id AND t.started_at_epoch >= ?1 AND t.started_at_epoch < ?2
-               AND (?3 IS NULL OR s.harness = ?3) AND t.state = 'succeeded'
+             WHERE t.session_id = s.session_id AND t.started_at_epoch < ?2
+               AND (?3 IS NULL OR s.harness = ?3) AND {CALLED_IN_WINDOW_SQL} AND t.state = 'succeeded'
                AND t.tool_name IN ({tools}) AND json_valid(t.input_json)
              ORDER BY s.started_at_epoch, s.session_id, t.started_at_epoch, t.tool_call_id"
         ))
@@ -98,6 +100,7 @@ pub(super) fn read_file_reads(
                 row.get::<_, Option<String>>(2)?,
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
+                row.get::<_, bool>(5)?,
             ))
         })
         .map_err(|error| sqlite_error("query file reads", &error))?;
@@ -106,7 +109,7 @@ pub(super) fn read_file_reads(
     let mut session = String::new();
     let mut seen = Seen::new();
     for row in rows {
-        let (harness, session_id, native, tool, input) =
+        let (harness, session_id, native, tool, input, in_window) =
             row.map_err(|error| sqlite_error("read file reads", &error))?;
         if !forks.keeps(&harness, &session_id, native) {
             continue;
@@ -122,7 +125,13 @@ pub(super) fn read_file_reads(
         if READ_TOOLS.contains(&tool.as_str()) && path.as_deref().is_some_and(is_image) {
             continue;
         }
-        let tally = output.entry(harness).or_default();
+        // A call before the window is not counted, but what it read was read.
+        let mut before = FileReads::default();
+        let tally = if in_window {
+            output.entry(harness).or_default()
+        } else {
+            &mut before
+        };
         if READ_TOOLS.contains(&tool.as_str()) {
             tally.reads += 1;
             if let Some(path) = path {
