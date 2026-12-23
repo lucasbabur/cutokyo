@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     ContractError, Duration, ErrorCode, Harness, ReadStore, Result, SessionId, Timestamp, Value,
-    open_read_connection, params, sqlite_error,
+    metrics::FORKING_HARNESS, open_read_connection, params, sqlite_error,
 };
 
 /// Maximum distinct tool names returned by one statistics read.
@@ -151,7 +151,12 @@ pub struct SqlQueryResult {
     pub truncated: bool,
 }
 
-fn filter_clause(filter: &ToolCallFilter) -> (String, Vec<rusqlite::types::Value>) {
+/// The calls a filter selects. A call that a forked session copied counts once, in the
+/// first session that has it, as in the setup metrics.
+fn filter_clause(
+    filter: &ToolCallFilter,
+    tool_name: Option<&str>,
+) -> (String, Vec<rusqlite::types::Value>) {
     use rusqlite::types::Value as SqlValue;
     let mut clause =
         String::from(" FROM tool_calls t JOIN sessions s ON s.session_id=t.session_id WHERE 1=1");
@@ -164,6 +169,22 @@ fn filter_clause(filter: &ToolCallFilter) -> (String, Vec<rusqlite::types::Value
         clause.push_str(" AND s.harness = ?");
         values.push(SqlValue::Text(harness.as_str().to_owned()));
     }
+    if let Some(tool_name) = tool_name {
+        clause.push_str(" AND t.tool_name = ?");
+        values.push(SqlValue::Text(tool_name.to_owned()));
+    }
+    // The copies are looked for among the selected calls, so the filters apply twice.
+    values.extend(values.clone());
+    let clause = format!(
+        "{clause} AND t.tool_call_id NOT IN (
+             SELECT tool_call_id FROM (
+                 SELECT t.tool_call_id, t.session_id, first_value(t.session_id) OVER (
+                     PARTITION BY t.native_tool_call_id
+                     ORDER BY s.started_at_epoch, s.session_id
+                 ) AS original{clause}
+                 AND s.harness = '{FORKING_HARNESS}' AND t.native_tool_call_id IS NOT NULL)
+             WHERE session_id <> original)"
+    );
     (clause, values)
 }
 
@@ -200,7 +221,7 @@ impl ReadStore {
     /// Returns a store read or decoding error.
     pub fn tool_call_stats(&self, filter: &ToolCallFilter) -> Result<Vec<ToolCallStat>> {
         let connection = open_read_connection(&self.path)?;
-        let (clause, mut values) = filter_clause(filter);
+        let (clause, mut values) = filter_clause(filter, None);
         values.push(rusqlite::types::Value::Integer(i64::from(
             MAX_TOOL_CALL_STATS,
         )));
@@ -265,9 +286,7 @@ impl ReadStore {
         let transaction = connection
             .transaction()
             .map_err(|error| sqlite_error("begin tool-call sample snapshot", &error))?;
-        let (mut clause, mut values) = filter_clause(&query.filter);
-        clause.push_str(" AND t.tool_name = ?");
-        values.push(rusqlite::types::Value::Text(query.tool_name.clone()));
+        let (mut clause, mut values) = filter_clause(&query.filter, Some(&query.tool_name));
         match query.outcome {
             ToolCallOutcome::All => {}
             ToolCallOutcome::Succeeded => clause.push_str(" AND t.state = 'succeeded'"),
