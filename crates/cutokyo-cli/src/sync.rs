@@ -71,6 +71,7 @@ pub(crate) fn run(
         data: to_value(&report)?,
         exit: if failed { 69 } else { 0 },
         render: true,
+        note: None,
     })
 }
 

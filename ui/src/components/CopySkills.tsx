@@ -23,6 +23,23 @@ const names = (harnesses: readonly Harness[]) =>
 const failures = (plan: SkillCopyPlan) =>
   plan.actions.filter((action) => action.status === "failed");
 
+/** Says what was written, or nothing when no copy was. */
+function receipt(applied: SkillCopyPlan): string | null {
+  const written = applied.actions.filter(
+    (action) => action.status !== "failed",
+  );
+  if (written.length === 0) return null;
+  const perAgent = HARNESS_ORDER.map((harness) => ({
+    harness,
+    count: written.filter((action) => action.to.includes(harness)).length,
+  }))
+    .filter(({ count }) => count > 0)
+    .map(
+      ({ harness, count }) => `${skills(count)} to ${HARNESS_NAMES[harness]}`,
+    );
+  return `Copied ${perAgent.join(" and ")}. Restart the agent to load them.`;
+}
+
 /** Joins entries that differ only in their destination agent, keeping order. */
 function merge<T extends { readonly to: readonly Harness[] }>(
   entries: readonly T[],
@@ -81,23 +98,8 @@ export function CopySkills({
     try {
       const applied = await commands.copySkills(from, to, true);
       if (failures(applied).length > 0) setResult(applied);
-      else {
-        const perAgent = to
-          .map((harness) => ({
-            harness,
-            count: applied.actions.filter((action) =>
-              action.to.includes(harness),
-            ).length,
-          }))
-          .filter(({ count }) => count > 0)
-          .map(
-            ({ harness, count }) =>
-              `${skills(count)} to ${HARNESS_NAMES[harness]}`,
-          );
-        onComplete(
-          `Copied ${perAgent.join(" and ")}. Restart the agent to load them.`,
-        );
-      }
+      // The agents can change after the preview, leaving nothing to write.
+      else onComplete(receipt(applied) ?? "Nothing to copy. The skills match.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
@@ -105,15 +107,19 @@ export function CopySkills({
     }
   };
 
+  // After a partial failure some copies were written, so the page must hear of them.
+  const written = result === null ? null : receipt(result);
+  const close = () => (written === null ? onClose() : onComplete(written));
+
   return (
     <Modal
       title="Copy skills"
       size="wide"
-      onClose={onClose}
+      onClose={close}
       closeDisabled={busy}
       footer={
         <>
-          <Button disabled={busy} onClick={onClose}>
+          <Button disabled={busy} onClick={close}>
             {result === null ? "Cancel" : "Close"}
           </Button>
           {result === null ? (
@@ -187,7 +193,7 @@ export function CopySkills({
         ) : (
           <p className="form-error" role="alert">
             {failures(result).length} of {result.actions.length} copies failed.
-            The others were written.
+            {written === null ? "" : " The others were written."}
           </p>
         )}
         {to.length === 0 ? (

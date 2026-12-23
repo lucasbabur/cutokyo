@@ -315,6 +315,21 @@ impl DesktopCore {
         }
     }
 
+    fn combined_model_usage_for(
+        &self,
+        session_ids: &[SessionId],
+    ) -> Result<std::collections::BTreeMap<SessionId, Vec<ModelUsage>>, String> {
+        match self {
+            Self::Owner(core) => core
+                .combined_model_usage_for(session_ids)
+                .map_err(contract_error),
+            Self::ReadOnly(core) => core
+                .combined_model_usage_for(session_ids)
+                .map_err(contract_error),
+            Self::Unavailable(message) => Err(message.clone()),
+        }
+    }
+
     fn health(&self) -> Result<HealthSnapshot, String> {
         match self {
             Self::Owner(core) => core.health().map_err(contract_error),
@@ -935,7 +950,11 @@ impl DesktopService {
                 ..SessionFilters::default()
             })?)?;
         let results = &page.sessions;
-        let sessions = self.session_values(results)?;
+        // The Overview adds these up, so what a fork copied must not count again.
+        let usage = self
+            .core()?
+            .combined_model_usage_for(&Self::session_ids(results))?;
+        let sessions = Self::session_values(results, &usage)?;
         let mut notices = Vec::new();
         if page.has_more {
             notices.push(format!(
@@ -970,7 +989,11 @@ impl DesktopService {
 
     pub(crate) fn search_sessions(&self, filters: &SessionFilters) -> Result<Value, String> {
         let page = self.core()?.search_page(&Self::search_query(filters)?)?;
-        let sessions = self.session_values(&page.sessions)?;
+        // One read for the whole page instead of one connection per row.
+        let usage = self
+            .core()?
+            .model_usage_for(&Self::session_ids(&page.sessions))?;
+        let sessions = Self::session_values(&page.sessions, &usage)?;
         Ok(json!({
             "meta": route_meta("complete", &[]) ?,
             "total": page.total,
@@ -2015,13 +2038,17 @@ impl DesktopService {
             .ok_or_else(|| format!("Session {id} was not found in local history."))
     }
 
-    fn session_values(&self, results: &[SearchResult]) -> Result<Vec<Value>, String> {
-        let ids = results
+    fn session_ids(results: &[SearchResult]) -> Vec<SessionId> {
+        results
             .iter()
             .map(|result| result.session_id.clone())
-            .collect::<Vec<_>>();
-        // One read for the whole page instead of one connection per row.
-        let usage = self.core()?.model_usage_for(&ids)?;
+            .collect()
+    }
+
+    fn session_values(
+        results: &[SearchResult],
+        usage: &std::collections::BTreeMap<SessionId, Vec<ModelUsage>>,
+    ) -> Result<Vec<Value>, String> {
         results
             .iter()
             .map(|result| {

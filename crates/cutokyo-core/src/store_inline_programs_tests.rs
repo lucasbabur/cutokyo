@@ -94,6 +94,7 @@ fn shell_call(
     let payload: Value = json!({
         "session_id": session,
         "project": "alpha",
+        "project_path": r"C:\work\alpha",
         "tool_name": "Bash",
         "tool_call_id": format!("tool:{id}"),
         "native_tool_call_id": id,
@@ -191,6 +192,13 @@ fn stored_programs_filter_group_and_list_newest_first() -> TestResult {
     assert_eq!(python.matched, 2);
     assert_eq!(python.programs.len(), 1);
     assert!(!python.programs[0].truncated);
+    for project in [r"C:\work\alpha", "C:/work/alpha", "c:/work/alpha"] {
+        let found = store.reader().inline_programs(&InlineProgramQuery {
+            project: Some(project.to_owned()),
+            ..InlineProgramQuery::default()
+        })?;
+        assert_eq!(found.matched, 3, "{project}");
+    }
 
     let Err(error) = store.reader().inline_programs(&InlineProgramQuery {
         interpreter: Some("cobol".to_owned()),
