@@ -170,9 +170,10 @@ const CORRECTION_PREFIXES: [&str; 16] = [
 
 /// Words that follow an English "no" that corrects. In Portuguese "no" means "in the",
 /// so "no painel, mude a cor" is a request, and "no" alone says nothing.
-const WORDS_AFTER_NO: [&str; 24] = [
-    "a", "but", "do", "don't", "dont", "i", "i'm", "it", "it's", "its", "just", "keep", "need",
-    "not", "please", "stop", "that", "that's", "the", "there", "this", "use", "wait", "you",
+const WORDS_AFTER_NO: [&str; 27] = [
+    "a", "but", "do", "don't", "dont", "i", "i'm", "it", "it's", "its", "just", "keep", "mate",
+    "need", "no", "not", "please", "stop", "that", "that's", "the", "there", "this", "use", "wait",
+    "we", "you",
 ];
 
 /// Time and harness bounds for one metrics read.
