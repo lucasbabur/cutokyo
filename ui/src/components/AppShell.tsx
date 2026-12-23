@@ -214,7 +214,10 @@ export function AppShell({
             <nav className="primary-nav" aria-label="Primary navigation">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
-                const active = item.path === currentPath;
+                // Capture is managed from Settings and has no item of its own.
+                const inside =
+                  item.path === "/settings" && currentPath === "/onboarding";
+                const active = inside || item.path === currentPath;
                 return (
                   <a
                     key={item.path}
@@ -224,7 +227,7 @@ export function AppShell({
                         ? "primary-nav__item is-active"
                         : "primary-nav__item"
                     }
-                    aria-current={active ? "page" : undefined}
+                    aria-current={inside ? "true" : active ? "page" : undefined}
                   >
                     <Icon aria-hidden="true" />
                     <span className="primary-nav__label">

@@ -459,14 +459,17 @@ export function createBrowserFixtureClient(
               ),
             };
       const current = scoped(fixtureSetupMetrics.current);
+      const installed = (kind: "skill" | "mcp") => [
+        ...new Set(
+          state.inventory.items
+            .filter((item) => item.kind === kind)
+            .map((item) => item.name),
+        ),
+      ];
       const unused = (kind: "skill" | "mcp", used: readonly string[]) =>
-        [
-          ...new Set(
-            state.inventory.items
-              .filter((item) => item.kind === kind && !used.includes(item.name))
-              .map((item) => item.name),
-          ),
-        ].sort();
+        installed(kind)
+          .filter((name) => !used.includes(name))
+          .sort();
       return {
         meta: { freshness: "complete", notices: [], generatedAt: FIXTURE_NOW },
         current,
@@ -479,6 +482,8 @@ export function createBrowserFixtureClient(
           "mcp",
           current.mcpServers.map((row) => row.server),
         ),
+        installedSkills: installed("skill").length,
+        installedMcpServers: installed("mcp").length,
       };
     },
     async getToolCallSamples(request) {

@@ -113,6 +113,28 @@ describe("metrics", () => {
     ).toContain("No project");
   });
 
+  it("tells nothing installed apart from everything used", async () => {
+    const client = createBrowserFixtureClient(null);
+    const metrics = client.getSetupMetrics.bind(client);
+    show({
+      ...client,
+      getSetupMetrics: async (filters) => ({
+        ...(await metrics(filters)),
+        unusedSkills: [],
+        installedSkills: 0,
+        unusedMcpServers: [],
+        installedMcpServers: 2,
+      }),
+    });
+    const skills = await screen.findByRole("region", {
+      name: /^Unused skills/,
+    });
+    expect(within(skills).getByText("Nothing installed")).toBeTruthy();
+    expect(within(skills).queryByText("Everything was used")).toBeNull();
+    const servers = screen.getByRole("region", { name: /^Unused MCP servers/ });
+    expect(within(servers).getByText("Everything was used")).toBeTruthy();
+  });
+
   it("keeps unknown harness facts unknown and drops the comparison for any time", async () => {
     show(createBrowserFixtureClient(null));
     await screen.findByRole("heading", { name: "By harness" });

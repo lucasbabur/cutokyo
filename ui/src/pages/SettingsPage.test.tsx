@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -66,6 +73,24 @@ describe("settings feedback", () => {
     await user.click(search);
     await screen.findByRole("alert");
     expect(toast()).toBeNull();
+  });
+
+  it("lets a confirmation go by itself", async () => {
+    const client = createBrowserFixtureClient("search-resume");
+    renderSettings(client);
+    const search = await screen.findByRole("switch", { name: "Agent search" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(search);
+      await act(() => vi.advanceTimersByTimeAsync(1000));
+      expect(document.querySelector(".toast")?.textContent).toBe(
+        "Agent search updated.",
+      );
+      await act(() => vi.advanceTimersByTimeAsync(6000));
+      expect(document.querySelector(".toast")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("clears an earlier error when an update check answers", async () => {

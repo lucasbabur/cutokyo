@@ -333,6 +333,14 @@ function SessionResults({
   ) => void;
   readonly refreshing: boolean;
 }) {
+  // The page buttons sit below the list, so a new page would open at its end.
+  const shownOffset = useRef(data.offset);
+  useEffect(() => {
+    if (shownOffset.current === data.offset) return;
+    shownOffset.current = data.offset;
+    const content = document.getElementById("main-content");
+    if (content !== null) content.scrollTop = 0;
+  }, [data.offset]);
   return (
     <div className={refreshing ? "is-refreshing" : ""}>
       <RouteNotice meta={data.meta} />

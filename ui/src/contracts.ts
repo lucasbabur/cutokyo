@@ -381,6 +381,9 @@ export interface SetupMetricsResponse {
   /** Null when the installed inventory could not be read. */
   readonly unusedSkills: readonly string[] | null;
   readonly unusedMcpServers: readonly string[] | null;
+  /** How many enabled names the unused ones were picked from. */
+  readonly installedSkills: number | null;
+  readonly installedMcpServers: number | null;
 }
 
 export interface QuotaFact {

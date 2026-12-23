@@ -281,11 +281,13 @@ function MetricsContent({
           id="unused-skills"
           title="Unused skills"
           names={data.unusedSkills}
+          installed={data.installedSkills}
         />
         <UnusedList
           id="unused-mcp"
           title="Unused MCP servers"
           names={data.unusedMcpServers}
+          installed={data.installedMcpServers}
         />
       </div>
     </>
@@ -748,10 +750,12 @@ function UnusedList({
   id,
   title,
   names,
+  installed,
 }: {
   readonly id: string;
   readonly title: string;
   readonly names: readonly string[] | null;
+  readonly installed: number | null;
 }) {
   return (
     <section className="panel" aria-labelledby={`${id}-heading`}>
@@ -766,6 +770,12 @@ function UnusedList({
           compact
           title="Inventory unavailable"
           description="Installed items could not be read."
+        />
+      ) : installed === 0 ? (
+        <EmptyState
+          compact
+          title="Nothing installed"
+          description="No enabled item was found for the agents shown."
         />
       ) : names.length === 0 ? (
         <EmptyState
