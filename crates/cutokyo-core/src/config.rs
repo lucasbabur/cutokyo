@@ -558,6 +558,55 @@ pub fn uninstall(paths: &RuntimePaths) -> Result<UninstallReceipt> {
     })
 }
 
+/// Written in place of a release after an uninstall, so an update does not undo it.
+const SEARCH_REMOVED: &str = "removed";
+
+fn search_release_file(paths: &RuntimePaths) -> PathBuf {
+    paths.data_dir.join("search-mcp-release")
+}
+
+fn is_installed(paths: &RuntimePaths) -> bool {
+    paths.setup_state_file.is_file() || paths.database_file.is_file()
+}
+
+/// Whether Cutokyo has yet to register its search server for this release. Only `setup`
+/// starts on a machine without Cutokyo or after an uninstall. An older release than the
+/// one recorded never takes the registration back.
+#[must_use]
+pub fn search_registration_due(paths: &RuntimePaths, setup: bool) -> bool {
+    use crate::executables::release_numbers;
+    if !setup && !is_installed(paths) {
+        return false;
+    }
+    match snapshot_regular_file(&search_release_file(paths)) {
+        Ok(Some(bytes)) => {
+            let recorded = String::from_utf8_lossy(&bytes);
+            if recorded.trim() == SEARCH_REMOVED {
+                return setup;
+            }
+            release_numbers(recorded.trim()) < release_numbers(env!("CARGO_PKG_VERSION"))
+        }
+        Ok(None) => true,
+        Err(_) => false,
+    }
+}
+
+/// Records that this release registered its search server, or that it was uninstalled.
+///
+/// # Errors
+///
+/// Returns an I/O error when the record cannot be written.
+pub fn record_search_registration(paths: &RuntimePaths, registered: bool) -> Result<()> {
+    let value = if registered {
+        env!("CARGO_PKG_VERSION")
+    } else if is_installed(paths) {
+        SEARCH_REMOVED
+    } else {
+        return Ok(());
+    };
+    write_private_file(&search_release_file(paths), value.as_bytes())
+}
+
 /// Rejects settings names that could put credentials in TOML.
 ///
 /// # Errors
