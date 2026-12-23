@@ -1915,6 +1915,20 @@ fn check_database(app: &Application, paths: &RuntimePaths, findings: &mut Doctor
             ));
         }
         Err(error) => {
+            // A second, older installation meets history that a newer one already migrated.
+            let (message, remediation) =
+                if error.field.as_deref() == Some(crate::store::SCHEMA_VERSION_FIELD) {
+                    (
+                        "history was opened by a newer Cutokyo, which this version cannot read"
+                            .to_owned(),
+                        "update this Cutokyo to the version that last opened your history",
+                    )
+                } else {
+                    (
+                        format!("database could not be opened safely ({:?})", error.code),
+                        "inspect the specific database, schema, local-disk, or lock diagnosis",
+                    )
+                };
             for id in [
                 "sqlite_fts5",
                 "database_integrity",
@@ -1922,11 +1936,7 @@ fn check_database(app: &Application, paths: &RuntimePaths, findings: &mut Doctor
                 "persisted_health",
                 "writer_lock",
             ] {
-                findings.checks.push(doctor_fail(
-                    id,
-                    &format!("database could not be opened safely ({:?})", error.code),
-                    "inspect the specific database, schema, local-disk, or lock diagnosis",
-                ));
+                findings.checks.push(doctor_fail(id, &message, remediation));
             }
         }
     }
