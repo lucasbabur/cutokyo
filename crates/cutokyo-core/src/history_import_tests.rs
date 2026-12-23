@@ -619,6 +619,161 @@ fn a_thread_renamed_after_its_import_takes_the_new_name() -> TestResult {
     Ok(())
 }
 
+/// Names one Codex thread; Codex appends to its index and the last line counts.
+fn name_codex(world: &World, id: &str, name: &str) -> TestResult {
+    fs::create_dir_all(&world.roots.codex)?;
+    let mut index = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(world.roots.codex.join("session_index.jsonl"))?;
+    index.write_all(jsonl(&[json!({"id":id,"thread_name":name})]).as_bytes())?;
+    // Facts of one session are ordered by whole seconds.
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    Ok(())
+}
+
+fn name_agy(world: &World, name: &str) -> TestResult {
+    rusqlite::Connection::open(world.roots.antigravity.join("conversation_summaries.db"))?
+        .execute(
+            "UPDATE conversation_summaries SET title=?1 WHERE conversation_id=?2",
+            [name, AGY_ID],
+        )?;
+    Ok(())
+}
+
+/// The names stored, in order, and how many transcripts the import visited.
+type NamesAndVisits = (Vec<Option<String>>, u64);
+
+fn names_after_import(world: &World) -> Result<NamesAndVisits, Box<dyn Error>> {
+    let report = run(world, &[])?;
+    let mut names = all(world)?
+        .into_iter()
+        .map(|session| session.title)
+        .collect::<Vec<_>>();
+    names.sort();
+    Ok((names, report.harnesses.iter().map(|h| h.scanned).sum()))
+}
+
+fn named(names: &[&str]) -> Vec<Option<String>> {
+    names.iter().map(|name| Some((*name).to_owned())).collect()
+}
+
+#[test]
+fn a_thread_imported_without_any_name_takes_the_one_it_gets_later() -> TestResult {
+    let world = world()?;
+    // No typed text to name either one by.
+    let mut lines = codex_lines(&world, "0.153.4");
+    lines.drain(2..4);
+    write_codex(&world, &lines)?;
+    agy_transcript(&world, AGY_ID, &agy_lines()[1..])?;
+    agy_index(&world)?;
+    assert_eq!(names_after_import(&world)?, (vec![None, None], 2));
+    assert_eq!(names_after_import(&world)?.1, 0);
+    let messages = world.core.diagnostic_row_counts()?.messages;
+
+    for (codex, agy) in [
+        ("Build tour", "Fixture tour"),
+        ("Build walk", "Fixture walk"),
+    ] {
+        name_agy(&world, agy)?;
+        name_codex(&world, CODEX_ID, codex)?;
+        assert_eq!(names_after_import(&world)?, (named(&[codex, agy]), 2));
+        assert_eq!(names_after_import(&world)?.1, 0);
+    }
+
+    // A cleared name is not a new one.
+    name_agy(&world, "")?;
+    name_codex(&world, CODEX_ID, " ")?;
+    assert_eq!(
+        names_after_import(&world)?,
+        (named(&["Build walk", "Fixture walk"]), 0)
+    );
+    assert_eq!(world.core.diagnostic_row_counts()?.messages, messages);
+    Ok(())
+}
+
+#[test]
+fn a_thread_cut_off_in_its_last_line_still_follows_its_name() -> TestResult {
+    let world = world()?;
+    let rollout = write_codex(&world, &codex_lines(&world, "0.153.4"))?;
+    agy_transcript(&world, AGY_ID, &agy_lines())?;
+    agy_index(&world)?;
+    let conversation = world
+        .roots
+        .antigravity
+        .join("brain")
+        .join(AGY_ID)
+        .join(crate::adapters::history::antigravity::TRANSCRIPT);
+    for path in [&rollout, &conversation] {
+        OpenOptions::new()
+            .append(true)
+            .open(path)?
+            .write_all(b"{\"timestamp\":\"2026-")?;
+    }
+    name_agy(&world, "Fixture tour")?;
+    name_codex(&world, CODEX_ID, "Build tour")?;
+    let tour = named(&["Build tour", "Fixture tour"]);
+    assert_eq!(names_after_import(&world)?, (tour.clone(), 2));
+    let messages = world.core.diagnostic_row_counts()?.messages;
+
+    name_agy(&world, "Fixture walk")?;
+    name_codex(&world, CODEX_ID, "Build walk")?;
+    let walk = named(&["Build walk", "Fixture walk"]);
+    assert_eq!(names_after_import(&world)?, (walk.clone(), 2));
+    assert_eq!(names_after_import(&world)?, (walk.clone(), 0));
+
+    // What an earlier version left after the schema 9 walk: the right name in the session
+    // and none next to the cursor. One visit learns it, and a later name is followed.
+    let connection = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
+    connection.execute(
+        "UPDATE history_import_sources SET meta_json=json_remove(meta_json, '$.emitted_title')",
+        [],
+    )?;
+    assert_eq!(names_after_import(&world)?, (walk.clone(), 2));
+    assert_eq!(names_after_import(&world)?, (walk, 0));
+    name_agy(&world, "Fixture tour")?;
+    name_codex(&world, CODEX_ID, "Build tour")?;
+    assert_eq!(names_after_import(&world)?, (tour.clone(), 2));
+    assert_eq!(names_after_import(&world)?, (tour, 0));
+    assert_eq!(world.core.diagnostic_row_counts()?.messages, messages);
+    Ok(())
+}
+
+#[test]
+fn only_a_renamed_thread_is_visited() -> TestResult {
+    let world = world()?;
+    let id = |index: usize| format!("01a00000-0000-7000-8000-{index:012}");
+    let folder = world.roots.codex.join("sessions/2026/10/01");
+    fs::create_dir_all(&folder)?;
+    let subagent = json!({"subagent":{"thread_spawn":{"parent_thread_id":id(0)}}});
+    for index in 0..8 {
+        let mut lines = codex_lines(&world, "0.153.4");
+        // 6 belongs to thread 0; 7 is a subagent that does not say whose.
+        let (source, owner) = match index {
+            6 => (&subagent, id(0)),
+            7 => (&subagent, id(7)),
+            _ => (&json!("cli"), id(index)),
+        };
+        lines[0] = codex_meta(&world, "0.153.4", &id(index), &owner, source);
+        let name = format!("rollout-2026-10-01T10-00-00-{}.jsonl", id(index));
+        fs::write(folder.join(name), jsonl(&lines))?;
+    }
+    let scanned = || -> Result<u64, Box<dyn Error>> {
+        Ok(run(&world, &[Harness::Codex])?.harnesses[0].scanned)
+    };
+    assert_eq!(scanned()?, 8);
+    let messages = world.core.diagnostic_row_counts()?.messages;
+    assert_eq!(scanned()?, 0, "threads outside the index stay unread");
+    // Subagent threads are not sessions: a name for one has nowhere to go.
+    for index in [1, 4, 6, 7] {
+        name_codex(&world, &id(index), &format!("Named {index}"))?;
+    }
+    assert_eq!(scanned()?, 2);
+    assert_eq!(scanned()?, 0);
+    assert_eq!(world.core.diagnostic_row_counts()?.messages, messages);
+    Ok(())
+}
+
 #[test]
 fn a_session_opened_with_a_command_is_named_by_what_was_typed() -> TestResult {
     for (text, title) in [
