@@ -566,9 +566,12 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
   const [actionError, setActionError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
   const resumeInFlight = useRef(false);
+  // Closing a dialog or asking again makes the answer still on its way stale.
+  const previewRequest = useRef(0);
 
   const closeResume = () => {
     if (resumeInFlight.current) return;
+    previewRequest.current += 1;
     setResume(null);
     setActionError(null);
   };
@@ -577,9 +580,12 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
     setReceipt(null);
     setActionError(null);
     setResume("loading");
+    const request = ++previewRequest.current;
     try {
-      setResume(await commands.previewResume(sessionId));
+      const preview = await commands.previewResume(sessionId);
+      if (request === previewRequest.current) setResume(preview);
     } catch (reason) {
+      if (request !== previewRequest.current) return;
       setResume(null);
       setActionError(reason instanceof Error ? reason.message : String(reason));
     }
@@ -609,12 +615,20 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
       setActionBusy(false);
     }
   };
+  const closeDeletion = () => {
+    previewRequest.current += 1;
+    setDeletion(null);
+    setActionError(null);
+  };
   const openDeletion = async () => {
     setActionError(null);
     setDeletion("loading");
+    const request = ++previewRequest.current;
     try {
-      setDeletion(await commands.previewSessionDeletion(sessionId));
+      const preview = await commands.previewSessionDeletion(sessionId);
+      if (request === previewRequest.current) setDeletion(preview);
     } catch (reason) {
+      if (request !== previewRequest.current) return;
       setDeletion(null);
       setActionError(reason instanceof Error ? reason.message : String(reason));
     }
@@ -842,10 +856,13 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
       {deletion === null ? null : (
         <Modal
           title="Delete this session?"
-          onClose={() => setDeletion(null)}
+          onClose={closeDeletion}
+          closeDisabled={actionBusy}
           footer={
             <>
-              <Button onClick={() => setDeletion(null)}>Cancel</Button>
+              <Button disabled={actionBusy} onClick={closeDeletion}>
+                Cancel
+              </Button>
               <Button
                 variant="danger"
                 disabled={deletion === "loading" || actionBusy}

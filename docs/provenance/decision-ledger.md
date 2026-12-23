@@ -57,6 +57,10 @@ approval. Review status must be updated only from an actual review.
 
 | DL-035 | On Sessions, the page offset is a position and not a filter: changing page alone never offers "Clear filters", and an active filter still offers it on every page. | Issue #47; independently authored, no predecessor access and no new dependency. | `ui/src/pages/SessionsPage.tsx` | `offers Clear filters for a filter, never for the page alone` in `ui/src/pages/session-search.test.tsx`. | Pending independent review |
 
+| DL-042 | While a session is being deleted, its dialog cannot be dismissed: Cancel, the close button and Escape wait for the result, as they already do while a session is resumed. Cancelling after a failed deletion leaves no error on the page. | Cancel looked like it stopped a deletion that went on anyway; independently authored, no predecessor access and no new dependency. | `ui/src/pages/SessionsPage.tsx` | `keeps the dialog open until %s finishes` and `can be cancelled after a failed deletion, which leaves no error behind` in `ui/src/pages/pages.test.tsx` | Pending independent review |
+
+| DL-043 | A Resume or Delete dialog closed while it is still checking stays closed: only the latest preview request may fill the dialog or report an error. | The late answer reopened a dialog the user had dismissed; independently authored, no predecessor access and no new dependency. | `ui/src/pages/SessionsPage.tsx` | `keeps the %s dialog closed when %s answers after %s` and `shows only the latest answer when %s is reopened while checking` in `ui/src/pages/pages.test.tsx` | Pending independent review |
+
 ## Update rule
 
 Every behavior addition records a new row or extends an existing row in the same
