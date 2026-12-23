@@ -831,6 +831,8 @@ export interface CommandClient {
   getPluginVerification(itemId: string): Promise<PluginVerification>;
   /** Calls `listener` whenever a background import stores new history; returns an unsubscribe. */
   onHistoryImported(listener: () => void): () => void;
+  /** Calls `listener` when the menu bar asks for Settings; returns an unsubscribe. */
+  onOpenSettings(listener: () => void): () => void;
   /**
    * Keeps the window open when the user closes it and calls `ask` with the
    * function that closes it. Returns the release.
