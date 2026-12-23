@@ -199,6 +199,75 @@ fn backup_files_are_copied_where_hard_links_do_not_exist() -> TestResult {
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_backup_folder_is_published_where_the_rename_is_not_supported() -> TestResult {
+    use rustix::io::Errno;
+    let directory = tempfile::tempdir()?;
+    let staged = directory.path().join("staged");
+    let stage = || -> std::io::Result<()> {
+        fs::create_dir_all(&staged)?;
+        fs::write(staged.join("history.db"), "database")?;
+        fs::write(staged.join("history.db.manifest.json"), "manifest")
+    };
+    // What macOS answers on a drive formatted as exFAT or FAT32.
+    let not_supported = |_: &Path, _: &Path| Err(Errno::NOTSUP);
+
+    stage()?;
+    let published = directory.path().join("published");
+    rename_directory_noreplace(&staged, &published, not_supported)?;
+    assert_eq!(
+        fs::read_to_string(published.join("history.db"))?,
+        "database"
+    );
+    assert_eq!(
+        fs::read_to_string(published.join("history.db.manifest.json"))?,
+        "manifest"
+    );
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(
+            fs::metadata(&published)?.permissions().mode() & 0o777,
+            0o700
+        );
+    }
+
+    // A taken name is refused, even an empty folder.
+    stage()?;
+    let taken = directory.path().join("taken");
+    fs::create_dir(&taken)?;
+    assert!(rename_directory_noreplace(&staged, &taken, not_supported).is_err());
+    assert_eq!(fs::read_dir(&taken)?.count(), 0);
+
+    // Any other answer is final.
+    let other = directory.path().join("other");
+    assert!(rename_directory_noreplace(&staged, &other, |_, _| Err(Errno::ACCESS)).is_err());
+    assert!(!other.exists());
+    Ok(())
+}
+
+#[test]
+fn a_backup_folder_that_cannot_be_filled_is_removed() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let staged = directory.path().join("staged");
+    fs::create_dir(&staged)?;
+    fs::write(staged.join("history.db"), "database")?;
+    fs::write(staged.join("history.db.manifest.json"), "manifest")?;
+    let destination = directory.path().join("published");
+    let moves = std::cell::Cell::new(0);
+    let refused = claim_directory_and_move(&staged, &destination, |from, to| {
+        moves.set(moves.get() + 1);
+        if moves.get() == 2 {
+            return Err(std::io::Error::from(std::io::ErrorKind::StorageFull));
+        }
+        fs::rename(from, to)
+    });
+    assert!(refused.is_err());
+    assert_eq!(moves.get(), 2);
+    assert!(!destination.exists());
+    Ok(())
+}
+
 #[test]
 fn backup_metadata_failure_cleans_published_database_and_manifest() -> TestResult {
     let root = tempfile::tempdir()?;

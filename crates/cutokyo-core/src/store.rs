@@ -5912,40 +5912,20 @@ where
 fn publish_directory_noreplace(source: &Path, destination: &Path) -> Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        rustix::fs::renameat_with(
-            rustix::fs::CWD,
-            source,
-            rustix::fs::CWD,
-            destination,
-            rustix::fs::RenameFlags::NOREPLACE,
-        )
-        .map_err(|error| {
-            io_error(
-                "publish complete backup without replacing any destination",
-                &std::io::Error::from(error),
+        rename_directory_noreplace(source, destination, |from, to| {
+            rustix::fs::renameat_with(
+                rustix::fs::CWD,
+                from,
+                rustix::fs::CWD,
+                to,
+                rustix::fs::RenameFlags::NOREPLACE,
             )
         })
     }
     #[cfg(windows)]
     {
-        // std's Windows rename uses POSIX semantics and may replace an empty
-        // directory. Claim the destination atomically instead, so any existing
-        // entry, including a late empty directory, refuses publication, then
-        // move the staged files into the directory this process now owns.
-        fs::create_dir(destination).map_err(|error| {
-            io_error(
-                "publish complete backup without replacing any destination",
-                &error,
-            )
-        })?;
-        let entries =
-            fs::read_dir(source).map_err(|error| io_error("read staged backup", &error))?;
-        for entry in entries {
-            let entry = entry.map_err(|error| io_error("read staged backup", &error))?;
-            fs::rename(entry.path(), destination.join(entry.file_name()))
-                .map_err(|error| io_error("publish staged backup file", &error))?;
-        }
-        Ok(())
+        // std's Windows rename uses POSIX semantics and may replace an empty directory.
+        claim_directory_and_move(source, destination, |from, to| fs::rename(from, to))
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
@@ -5955,6 +5935,73 @@ fn publish_directory_noreplace(source: &Path, destination: &Path) -> Result<()> 
             "atomic no-replace backup directory publication is unavailable on this platform",
         ))
     }
+}
+
+/// Renames a complete directory to a name that must be free. macOS has no such rename
+/// on exFAT or FAT32; only that answer falls back to claiming the name first.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_directory_noreplace<Rename>(
+    source: &Path,
+    destination: &Path,
+    rename: Rename,
+) -> Result<()>
+where
+    Rename: FnOnce(&Path, &Path) -> rustix::io::Result<()>,
+{
+    use rustix::io::Errno;
+    match rename(source, destination) {
+        Ok(()) => Ok(()),
+        Err(error) if error == Errno::NOTSUP || error == Errno::OPNOTSUPP => {
+            claim_directory_and_move(source, destination, |from, to| fs::rename(from, to))
+        }
+        Err(error) => Err(io_error(
+            "publish complete backup without replacing any destination",
+            &std::io::Error::from(error),
+        )),
+    }
+}
+
+/// Claims the destination atomically, so any existing entry, including a late empty
+/// directory, refuses publication, then moves the staged files into the directory this
+/// process now owns. A failure removes that directory and the files moved so far.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn claim_directory_and_move<Move>(source: &Path, destination: &Path, move_file: Move) -> Result<()>
+where
+    Move: Fn(&Path, &Path) -> std::io::Result<()>,
+{
+    fs::create_dir(destination).map_err(|error| {
+        io_error(
+            "publish complete backup without replacing any destination",
+            &error,
+        )
+    })?;
+    let mut moved = Vec::new();
+    let result = (|| {
+        set_private_directory(destination)?;
+        let entries =
+            fs::read_dir(source).map_err(|error| io_error("read staged backup", &error))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| io_error("read staged backup", &error))?;
+            // macOS keeps a file's attributes in a `._` companion on these drives and
+            // moves it with the file.
+            if entry.file_name().to_string_lossy().starts_with("._") {
+                continue;
+            }
+            let target = destination.join(entry.file_name());
+            move_file(&entry.path(), &target)
+                .map_err(|error| io_error("publish staged backup file", &error))?;
+            moved.push(target);
+        }
+        sync_directory(destination)
+    })();
+    if result.is_err() {
+        // Only our own files go; the directory stays if someone else wrote into it.
+        for file in moved {
+            let _cleanup = fs::remove_file(file);
+        }
+        let _cleanup = fs::remove_dir(destination);
+    }
+    result
 }
 
 fn run_backup_bounded(backup: &rusqlite::backup::Backup<'_, '_>) -> Result<()> {
