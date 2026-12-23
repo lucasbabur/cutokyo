@@ -16,8 +16,8 @@ use serde_json::{Map, Value};
 
 use super::{
     Draft, Factory, MAX_TEXT_CHARS, MAX_TOOL_CHARS, ScanContext, ScanCursor, ScanOutput,
-    ScanStatus, cap_text, cap_tool_input, meta_object, millis_timestamp, portable, project_fields,
-    version_in_families,
+    ScanStatus, cap_text, cap_tool_input, cap_words, meta_object, millis_timestamp, portable,
+    project_fields, version_in_families,
 };
 
 /// Parser identity stored on every observation produced here.
@@ -414,7 +414,7 @@ fn remember_first_prompt(meta: &mut Map<String, Value>, part: &PartInput) {
         .map(str::trim)
         .filter(|text| !text.is_empty())
     {
-        meta.insert("first_prompt".into(), cap_text(text, 200).0.into());
+        meta.insert("first_prompt".into(), cap_words(text, 200).into());
     }
 }
 
