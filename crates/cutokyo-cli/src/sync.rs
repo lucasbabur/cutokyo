@@ -4,7 +4,7 @@ use crate::{CommandSuccess, output::outln, parse_harness, to_value};
 use cutokyo_core::app::{Application, InventoryRoots, RuntimePaths, SyncRequest};
 use cutokyo_domain::{ContractError, ErrorCode};
 use serde_json::Value;
-use std::{fs, path::PathBuf};
+use std::path::PathBuf;
 
 fn error(message: String) -> ContractError {
     ContractError::new(ErrorCode::InvalidInput, message)
@@ -52,7 +52,7 @@ pub(crate) fn run(
     // User scope always; a project only when named, never every project ever seen.
     let projects = project
         .map(|project| {
-            fs::canonicalize(project)
+            dunce::canonicalize(project)
                 .ok()
                 .filter(|path| path.is_dir())
                 .ok_or_else(|| error("Sync project must be an existing directory".into()))

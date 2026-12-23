@@ -1359,6 +1359,7 @@ dependencies = [
  "cutokyo-core",
  "cutokyo-desktop",
  "cutokyo-domain",
+ "dunce",
  "fake-harness",
  "flate2",
  "jsonschema",

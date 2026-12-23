@@ -12,6 +12,7 @@ publish = false
 cutokyo-core.workspace = true
 cutokyo-domain.workspace = true
 cutokyo-desktop = { path = "../crates/cutokyo-desktop", version = "0.5.2", default-features = false }
+dunce = "=1.0.5"
 fake-harness = { path = "../tools/fake-harness", version = "0.5.2" }
 clap.workspace = true
 rpassword.workspace = true
