@@ -94,6 +94,7 @@ export function SettingsPage({
 
   const patch = async (name: string, settingsPatch: SettingsPatch) => {
     setBusy(name);
+    setMessage(null);
     setError(null);
     try {
       await commands.patchSettings(settingsPatch);
@@ -114,6 +115,7 @@ export function SettingsPage({
     >,
   ) => {
     setBusy(name);
+    setMessage(null);
     setError(null);
     try {
       await commands.patchDesktopPreferences(settingsPatch);
@@ -191,6 +193,9 @@ export function SettingsPage({
   };
   const checkUpdate = async () => {
     setBusy("Updater");
+    setMessage(null);
+    setError(null);
+    setUpdate(null);
     try {
       setUpdate(await commands.checkForUpdates());
     } catch (reason) {
@@ -236,6 +241,7 @@ export function SettingsPage({
     proxyMutation.current = true;
     setBusy("Proxy capture");
     setPreviewError(null);
+    setMessage(null);
     setError(null);
     try {
       const status = await commands.setProxyEnabled(
