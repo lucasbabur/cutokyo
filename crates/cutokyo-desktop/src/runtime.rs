@@ -44,6 +44,9 @@ fn desktop_bootstrap(
 /// core lock briefly, with a pause between them so queries stay responsive.
 /// Event telling the window that newly imported history is available.
 const HISTORY_IMPORTED: &str = "history-imported";
+/// Asks the window for its Settings page.
+#[cfg(target_os = "macos")]
+const OPEN_SETTINGS: &str = "open-settings";
 
 /// How often native history is re-read for sessions created since the last import.
 const HISTORY_REFRESH: std::time::Duration = std::time::Duration::from_secs(45);
@@ -683,14 +686,20 @@ fn open_history(app: &tauri::AppHandle, paths: RuntimePaths) -> Result<(), Strin
     Ok(())
 }
 
-/// Replaces the standard Quit item, which ends the process without asking the
-/// window, so Cmd+Q also stops at unsaved edits.
+/// Fits the standard menu bar to this app. Settings gets its usual place and
+/// Cmd+,. The Help menu, which has no items, is left out. The standard Quit item
+/// ends the process without asking the window, so it is replaced and Cmd+Q also
+/// stops at unsaved edits.
 #[cfg(target_os = "macos")]
-fn quit_by_closing_the_window(app: &tauri::App) -> tauri::Result<()> {
+fn adapt_menu_bar(app: &tauri::App) -> tauri::Result<()> {
     const QUIT: &str = "quit";
+    const SETTINGS: &str = "settings";
     let Some(menu) = app.menu() else {
         return Ok(());
     };
+    if let Some(help) = menu.get(tauri::menu::HELP_SUBMENU_ID) {
+        menu.remove(&help)?;
+    }
     let items = menu.items()?;
     let Some(submenu) = items.first().and_then(|item| item.as_submenu()) else {
         return Ok(());
@@ -698,6 +707,14 @@ fn quit_by_closing_the_window(app: &tauri::App) -> tauri::Result<()> {
     if let Some(last) = submenu.items()?.len().checked_sub(1) {
         submenu.remove_at(last)?;
     }
+    // After About and its separator.
+    submenu.insert_items(
+        &[
+            &tauri::menu::MenuItem::with_id(app, SETTINGS, "Settings…", true, Some("Cmd+,"))?,
+            &tauri::menu::PredefinedMenuItem::separator(app)?,
+        ],
+        2,
+    )?;
     submenu.append(&tauri::menu::MenuItem::with_id(
         app,
         QUIT,
@@ -706,7 +723,9 @@ fn quit_by_closing_the_window(app: &tauri::App) -> tauri::Result<()> {
         Some("Cmd+Q"),
     )?)?;
     app.on_menu_event(|app, event| {
-        if event.id() == QUIT {
+        if event.id() == SETTINGS {
+            let _ = app.emit(OPEN_SETTINGS, ());
+        } else if event.id() == QUIT {
             match app.get_webview_window("main") {
                 Some(window) => {
                     let _ = window.close();
@@ -739,7 +758,7 @@ pub(crate) fn run() -> Result<(), String> {
     builder
         .setup(move |app| {
             #[cfg(target_os = "macos")]
-            quit_by_closing_the_window(app)?;
+            adapt_menu_bar(app)?;
             // Opening can upgrade a large history for minutes. Off the main thread, the
             // window paints and says so instead of staying black.
             let startup = Startup::default();

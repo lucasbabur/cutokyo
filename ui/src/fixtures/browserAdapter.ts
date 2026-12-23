@@ -638,6 +638,7 @@ export function createBrowserFixtureClient(
       previews.clear();
     }),
     onWindowClose: () => () => undefined,
+    onOpenSettings: () => () => undefined,
     onHistoryImported(listener) {
       historyListeners.add(listener);
       return () => historyListeners.delete(listener);
