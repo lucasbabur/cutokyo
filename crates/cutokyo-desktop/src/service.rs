@@ -2576,7 +2576,7 @@ fn read_persisted_state(path: &Path) -> Result<(PersistedDesktopState, Option<St
     }
 }
 
-fn write_private_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+pub(crate) fn write_private_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let parent = path
         .parent()
         .ok_or_else(|| "Application-state file has no parent directory.".to_owned())?;

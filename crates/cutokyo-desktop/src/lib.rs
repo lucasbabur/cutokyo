@@ -8,6 +8,8 @@ mod crash;
 mod health_binding;
 #[cfg(any(feature = "desktop-runtime", test))]
 mod service;
+#[cfg(any(feature = "desktop-runtime", test))]
+mod window_size;
 
 #[cfg(any(test, feature = "native-e2e"))]
 mod native_test;

@@ -1,6 +1,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use cutokyo_core::{
     app::{Application, VaultStatus},
@@ -14,6 +14,7 @@ use crate::service::{
     CompleteOnboardingRequest, DesktopPreferencesPatch, DesktopService, SessionFilters,
     ToolCallFilters, ToolCallSampleRequest,
 };
+use crate::window_size::{WindowSize, centered};
 
 #[tauri::command]
 fn desktop_capabilities() -> Value {
@@ -718,6 +719,105 @@ fn quit_by_closing_the_window(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The size to save when the app ends; the window is gone by then.
+#[derive(Default)]
+struct LastWindowSize(Mutex<Option<WindowSize>>);
+
+impl LastWindowSize {
+    fn lock(&self) -> MutexGuard<'_, Option<WindowSize>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Gives the window the size it was last closed with, as far as the screen allows.
+fn restore_window_size(app: &tauri::App, data_dir: &Path) -> tauri::Result<()> {
+    let saved = WindowSize::read(data_dir);
+    *app.state::<LastWindowSize>().lock() = saved;
+    let (Some(saved), Some(window)) = (saved, app.get_webview_window("main")) else {
+        return Ok(());
+    };
+    let config = app.config().app.windows.first();
+    let least: tauri::LogicalSize<u32> = tauri::LogicalSize::new(
+        config
+            .and_then(|window| window.min_width)
+            .unwrap_or_default(),
+        config
+            .and_then(|window| window.min_height)
+            .unwrap_or_default(),
+    )
+    .cast();
+    if let Some(monitor) = window.current_monitor()? {
+        let scale = monitor.scale_factor();
+        let (inner, outer) = (window.inner_size()?, window.outer_size()?);
+        let area = monitor.work_area();
+        // The title bar and borders.
+        let frame = (
+            outer.width.saturating_sub(inner.width),
+            outer.height.saturating_sub(inner.height),
+        );
+        let most: tauri::LogicalSize<u32> = tauri::PhysicalSize::new(
+            area.size.width.saturating_sub(frame.0),
+            area.size.height.saturating_sub(frame.1),
+        )
+        .to_logical(scale);
+        let (width, height) = saved.within((least.width, least.height), (most.width, most.height));
+        if inner.to_logical::<u32>(scale) != tauri::LogicalSize::new(width, height) {
+            let size = tauri::LogicalSize::new(width, height);
+            window.set_size(size)?;
+            // `center` would still use the old size on macOS, which resizes later.
+            let size = size.to_physical::<u32>(scale);
+            window.set_position(tauri::PhysicalPosition::new(
+                centered(area.position.x, area.size.width, size.width + frame.0),
+                centered(area.position.y, area.size.height, size.height + frame.1),
+            ))?;
+        }
+    }
+    if saved.maximized {
+        window.maximize()?;
+    }
+    Ok(())
+}
+
+/// Keeps the window's size in memory while it is resized.
+fn note_window_size(window: &tauri::Window, size: tauri::PhysicalSize<u32>) -> tauri::Result<()> {
+    // Full screen and the empty size of a minimized window are not sizes to reopen with.
+    if size.width == 0 || window.is_fullscreen()? || window.is_minimized()? {
+        return Ok(());
+    }
+    let maximized = window.is_maximized()?;
+    let size = size.to_logical::<u32>(window.scale_factor()?);
+    let last = window.state::<LastWindowSize>();
+    let mut last = last.lock();
+    match last.as_mut() {
+        Some(last) if maximized => last.maximized = true,
+        _ => {
+            *last = Some(WindowSize {
+                width: size.width,
+                height: size.height,
+                maximized,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    // Coming back to the window is when someone expects the newest sessions.
+    if let tauri::WindowEvent::Focused(true) = event {
+        spawn_history_import(window.app_handle());
+    }
+    if let tauri::WindowEvent::Resized(size) = event {
+        let _ = note_window_size(window, *size);
+    }
+    // The page may answer a close with a question about unsaved edits.
+    if let tauri::WindowEvent::CloseRequested { .. } = event
+        && window.is_minimized().unwrap_or(false)
+    {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
 pub(crate) fn run() -> Result<(), String> {
     let paths = desktop_paths()?;
     // Before the builder, so a native toolkit initialization panic is recorded too.
@@ -737,6 +837,8 @@ pub(crate) fn run() -> Result<(), String> {
     let context = tauri::generate_context!();
 
     builder
+        // Before the window exists, which may report its size at once.
+        .manage(LastWindowSize::default())
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             quit_by_closing_the_window(app)?;
@@ -745,25 +847,15 @@ pub(crate) fn run() -> Result<(), String> {
             let startup = Startup::default();
             app.manage(startup.clone());
             app.manage(VaultDirectory(paths.data_dir.clone()));
+            // A window of the default size is better than no window.
+            let _ = restore_window_size(app, &paths.data_dir);
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 let _ = startup.0.set(open_history(&handle, paths));
             });
             Ok(())
         })
-        .on_window_event(|window, event| {
-            // Coming back to the window is when someone expects the newest sessions.
-            if let tauri::WindowEvent::Focused(true) = event {
-                spawn_history_import(window.app_handle());
-            }
-            // The page may answer a close with a question about unsaved edits.
-            if let tauri::WindowEvent::CloseRequested { .. } = event
-                && window.is_minimized().unwrap_or(false)
-            {
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
-        })
+        .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
             wait_for_history,
             encryption_status,
@@ -818,6 +910,14 @@ pub(crate) fn run() -> Result<(), String> {
             patch_desktop_preferences,
             check_for_updates,
         ])
-        .run(context)
-        .map_err(|error| format!("Cutokyo desktop failed: {error}"))
+        .build(context)
+        .map_err(|error| format!("Cutokyo desktop failed: {error}"))?
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event
+                && let Some(size) = *app.state::<LastWindowSize>().lock()
+            {
+                let _ = size.save(&app.state::<VaultDirectory>().0);
+            }
+        });
+    Ok(())
 }
