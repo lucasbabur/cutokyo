@@ -260,25 +260,34 @@ struct SearchArgs {
     /// Return an exact total, page metadata, matches, and observed facets.
     #[arg(long)]
     page: bool,
+    /// Project folder name or full path, matched exactly.
     #[arg(long)]
     project: Option<String>,
+    /// Git branch recorded for the session, exact name such as `main`.
     #[arg(long)]
     branch: Option<String>,
+    /// Coding agent that recorded the session.
     #[arg(long, value_parser = ["claude_code", "claude", "codex", "opencode", "antigravity"])]
     harness: Option<String>,
     /// App the session was started in.
     #[arg(long, value_parser = ["terminal", "t3_code", "claude_desktop"])]
     opened_in: Option<String>,
+    /// Sessions started at or after this time, such as 2026-12-01T00:00:00Z.
     #[arg(long)]
     from: Option<String>,
+    /// Sessions started before this time, such as 2027-01-01T00:00:00Z.
     #[arg(long)]
     until: Option<String>,
+    /// Sessions that used this tool, exact name such as `Bash`.
     #[arg(long)]
     tool: Option<String>,
+    /// Sessions that used this skill, exact name.
     #[arg(long)]
     skill: Option<String>,
+    /// Sessions that ran this subagent, exact name such as `Explore`.
     #[arg(long)]
     agent: Option<String>,
+    /// Most sessions to return, up to 500.
     #[arg(long, default_value_t = 50)]
     limit: u32,
     /// Deterministic integration fixture (`all` only).
@@ -2020,8 +2029,8 @@ fn command_name(command: Option<&CliCommand>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Cli, ErrorCode, exit_code, setting_patch};
-    use clap::Parser as _;
+    use super::{Cli, ErrorCode, Timestamp, exit_code, setting_patch};
+    use clap::{CommandFactory as _, Parser as _};
     use cutokyo_core::{
         bundle::{BundleDiagnostic, build_diagnostic_bundle},
         redaction::REDACTION_MARKER,
@@ -2035,6 +2044,29 @@ mod tests {
         );
         assert!(setting_patch("outgoing_guard_enabled", "true").is_err());
         assert!(Cli::try_parse_from(["cutokyo", "guards"]).is_err());
+    }
+
+    #[test]
+    fn session_list_and_search_options_are_described() -> Result<(), Box<dyn std::error::Error>> {
+        let mut cli = Cli::command();
+        let sessions = cli
+            .find_subcommand_mut("sessions")
+            .ok_or("sessions command")?;
+        for name in ["list", "search"] {
+            let command = sessions.find_subcommand(name).ok_or(name)?;
+            for argument in command.get_arguments().filter(|item| !item.is_hide_set()) {
+                let id = argument.get_id().as_str();
+                let help = argument
+                    .get_help()
+                    .ok_or_else(|| format!("{name} --{id} has no help"))?
+                    .to_string();
+                if matches!(id, "from" | "until") {
+                    let example = help.rsplit(' ').next().ok_or("example")?;
+                    Timestamp::parse(example)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     #[test]
