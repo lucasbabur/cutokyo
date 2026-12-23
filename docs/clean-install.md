@@ -99,6 +99,11 @@ Before upgrade:
 5. install and checksum the new artifact;
 6. rerun `version` and `doctor`.
 
+On Linux and macOS, hooks and the search server run a copy of the CLI at
+`<data dir>/bin/cutokyo`. The first command you run after updating only the CLI, such
+as `doctor`, replaces an older copy. Restart open agents so their search server starts
+from it.
+
 Database migrations are forward-only. A newer binary may migrate an older
 schema; an old binary refuses a newer schema rather than opening it best-effort.
 Derived projection version changes rebuild derived data. Every released spool
