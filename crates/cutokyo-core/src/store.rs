@@ -37,6 +37,8 @@ use crate::vault::Vault;
 
 /// Current forward-only database schema version.
 pub const DATABASE_SCHEMA_VERSION: u32 = 11;
+/// Field named by the error that refuses a database from a newer Cutokyo.
+pub(crate) const SCHEMA_VERSION_FIELD: &str = "database_schema_version";
 /// Current rebuildable projection derivation version.
 pub const DERIVE_VERSION: u32 = 6;
 /// Busy timeout required on every SQLite connection.
@@ -2963,7 +2965,7 @@ fn refuse_newer_schema(connection: &Connection) -> Result<u32> {
             "database schema is newer than this binary; upgrade Cutokyo instead of opening best-effort",
         )
         .at_field(
-            "database_schema_version",
+            SCHEMA_VERSION_FIELD,
             format!("at most {DATABASE_SCHEMA_VERSION}"),
             version.to_string(),
         ));
