@@ -4,13 +4,12 @@ import { useEffect, useId, useMemo } from "react";
 import { useCommands, useCommandResource } from "../commands/context.js";
 import type { DashboardResponse } from "../contracts.js";
 import {
-  estimateCost,
+  costText,
   formatCompact,
   formatInteger,
-  formatMicros,
   quotaPercent,
-  reconcileUsage,
-  usageByHarness,
+  tokenTotals,
+  totalsByHarness,
 } from "../domain/reconcile.js";
 import { routeHref } from "../router.js";
 import {
@@ -61,22 +60,23 @@ function DashboardContent({
   readonly data: DashboardResponse;
   readonly refreshing: boolean;
 }) {
-  const usage = useMemo(() => reconcileUsage(data.sessions), [data.sessions]);
   const harnessUsage = useMemo(
-    () => usageByHarness(data.sessions),
-    [data.sessions],
+    () => totalsByHarness(data.harnesses),
+    [data.harnesses],
   );
-  const estimatedCost = useMemo(
-    () => estimateCost(data.sessions),
-    [data.sessions],
+  const models = useMemo(
+    () => data.harnesses.flatMap((row) => row.models),
+    [data.harnesses],
   );
+  const usage = useMemo(() => tokenTotals(models), [models]);
+  const cost = useMemo(() => costText(models), [models]);
+  const sessions = harnessUsage.reduce((sum, row) => sum + row.sessions, 0);
   const costId = useId();
-  const activeHarnessUsage = harnessUsage.filter((row) => row.sessionCount > 0);
-  const knownGrandTotal = activeHarnessUsage.reduce(
+  const knownGrandTotal = harnessUsage.reduce(
     (total, row) => total + (row.totalTokens ?? 0),
     0,
   );
-  const grandTotal = activeHarnessUsage.every((row) => row.totalTokens !== null)
+  const grandTotal = harnessUsage.every((row) => row.totalTokens !== null)
     ? knownGrandTotal
     : null;
 
@@ -95,7 +95,7 @@ function DashboardContent({
       />
       <RouteNotice meta={data.meta} />
 
-      {data.sessions.length === 0 ? (
+      {sessions === 0 ? (
         <EmptyState
           title="No sessions yet"
           description="Usage appears after your first session."
@@ -113,20 +113,18 @@ function DashboardContent({
           <section className="stat-grid" aria-label="Totals">
             <article className="stat-card">
               <div className="stat-card__topline">
-                <span>
-                  {data.totalSessions > data.sessions.length
-                    ? `Latest of ${data.totalSessions.toLocaleString("en-US")} sessions`
-                    : "Sessions"}
-                </span>
+                <span>Sessions</span>
               </div>
-              <strong className="stat-card__value">{usage.sessions}</strong>
+              <strong className="stat-card__value">
+                {formatInteger(sessions)}
+              </strong>
             </article>
             <article className="stat-card">
               <div className="stat-card__topline">
                 <span>Input tokens</span>
               </div>
               <strong className="stat-card__value">
-                {formatCompact(usage.inputTokens.value)}
+                {formatCompact(usage.inputTokens)}
               </strong>
             </article>
             <article className="stat-card">
@@ -134,7 +132,7 @@ function DashboardContent({
                 <span>Output tokens</span>
               </div>
               <strong className="stat-card__value">
-                {formatCompact(usage.outputTokens.value)}
+                {formatCompact(usage.outputTokens)}
               </strong>
             </article>
             <article
@@ -145,7 +143,7 @@ function DashboardContent({
                 <span id={`${costId}-title`}>Estimated cost (USD)</span>
               </div>
               <strong id={`${costId}-value`} className="stat-card__value">
-                {formatMicros(estimatedCost)}
+                {cost ?? "Unknown"}
               </strong>
             </article>
           </section>
@@ -236,7 +234,7 @@ function DashboardContent({
                         />
                         <HarnessLabel harness={row.harness} />
                       </th>
-                      <td className="numeric">{row.sessionCount}</td>
+                      <td className="numeric">{formatInteger(row.sessions)}</td>
                       <td className="numeric">
                         {formatInteger(row.inputTokens)}
                       </td>
@@ -252,12 +250,12 @@ function DashboardContent({
                 <tfoot>
                   <tr>
                     <th scope="row">Total</th>
-                    <td className="numeric">{usage.sessions}</td>
+                    <td className="numeric">{formatInteger(sessions)}</td>
                     <td className="numeric">
-                      {formatInteger(usage.inputTokens.value)}
+                      {formatInteger(usage.inputTokens)}
                     </td>
                     <td className="numeric">
-                      {formatInteger(usage.outputTokens.value)}
+                      {formatInteger(usage.outputTokens)}
                     </td>
                     <td className="numeric">
                       <strong>{formatInteger(grandTotal)}</strong>

@@ -355,10 +355,7 @@ export function createBrowserFixtureClient(
     },
     async getDashboard() {
       await wait();
-      return structuredClone({
-        ...state.dashboard,
-        sessions: state.dashboard.sessions,
-      });
+      return structuredClone(state.dashboard);
     },
     async searchSessions(
       filters: SessionFilters,

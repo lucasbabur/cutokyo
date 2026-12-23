@@ -315,21 +315,6 @@ impl DesktopCore {
         }
     }
 
-    fn combined_model_usage_for(
-        &self,
-        session_ids: &[SessionId],
-    ) -> Result<std::collections::BTreeMap<SessionId, Vec<ModelUsage>>, String> {
-        match self {
-            Self::Owner(core) => core
-                .combined_model_usage_for(session_ids)
-                .map_err(contract_error),
-            Self::ReadOnly(core) => core
-                .combined_model_usage_for(session_ids)
-                .map_err(contract_error),
-            Self::Unavailable(message) => Err(message.clone()),
-        }
-    }
-
     fn health(&self) -> Result<HealthSnapshot, String> {
         match self {
             Self::Owner(core) => core.health().map_err(contract_error),
@@ -942,48 +927,44 @@ impl DesktopService {
     }
 
     pub(crate) fn dashboard(&self) -> Result<Value, String> {
-        let page = self
+        let overview = self
             .core()?
-            .search_page(&Self::search_query(&SessionFilters {
-                limit: 500,
-                sort: SearchSort::Newest,
-                ..SessionFilters::default()
-            })?)?;
-        let results = &page.sessions;
-        // The Overview adds these up, so what a fork copied must not count again.
-        let usage = self
-            .core()?
-            .combined_model_usage_for(&Self::session_ids(results))?;
-        let sessions = Self::session_values(results, &usage)?;
-        let mut notices = Vec::new();
-        if page.has_more {
-            notices.push(format!(
-                "Overview totals cover the latest {} of {} stored sessions. Sessions search can reach all retained history.",
-                page.sessions.len(), page.total
-            ));
-        }
-        let conflicts = results
+            .queries()?
+            .usage_overview()
+            .map_err(contract_error)?;
+        let harnesses = overview
+            .harnesses
             .iter()
-            .filter(|result| result.provenance.confidence == Confidence::Conflicting)
-            .map(|result| {
+            .map(|usage| {
                 json!({
-                    "fact": format!("Session {} metadata", result.session_id),
-                    "winner": channel_label(result.provenance.channel),
+                    "harness": harness_key(usage.harness),
+                    "sessions": usage.sessions,
+                    "models": usage.models.iter().map(model_tokens).collect::<Vec<_>>(),
+                })
+            })
+            .collect::<Vec<_>>();
+        let conflicts = overview
+            .conflicts
+            .iter()
+            .map(|(session, channel)| {
+                json!({
+                    "fact": format!("Session {session} metadata"),
+                    "winner": channel_label(*channel),
                     "ignored": "Lower-priority evidence retained in the local store",
                     "reason": "The declared source precedence selected one value; conflicting evidence was not added twice.",
                 })
             })
             .collect::<Vec<_>>();
+        let mut notices = Vec::new();
         if matches!(&*self.core()?, DesktopCore::ReadOnly(_)) {
             notices.push(READ_ONLY_WINDOW.to_owned());
         }
         Ok(json!({
             "meta": route_meta(if notices.is_empty() { "complete" } else { "partial" }, &notices)?,
-            "sessions": sessions,
+            "harnesses": harnesses,
             "quotas": [],
             "contextBreakdown": Value::Null,
             "conflicts": conflicts,
-            "totalSessions": page.total,
         }))
     }
 
@@ -2079,23 +2060,17 @@ impl DesktopService {
             .iter()
             .enumerate()
             .map(|(index, model_usage)| {
-                let totals = &model_usage.totals;
-                json!({
-                    "nativeUsageKey": format!(
-                        "aggregate:{}:{index}",
-                        result.session_id,
-                    ),
-                    "harness": harness_key(result.harness),
-                    "model": model_usage.model,
-                    "requests": model_usage.requests,
-                    "inputTokens": totals.input_tokens,
-                    "outputTokens": totals.output_tokens,
-                    "cacheReadTokens": totals.cache_read_tokens,
-                    "cacheWriteTokens": totals.cache_write_tokens,
-                    "providerCostMicros": totals.provider_cost_micros,
-                    "billingBasis": if totals.provider_cost_micros.is_some() { "provider_reported" } else { "unknown" },
-                    "provenance": provenance.clone(),
-                })
+                let mut value = model_tokens(model_usage);
+                value["nativeUsageKey"] = json!(format!("aggregate:{}:{index}", result.session_id));
+                value["harness"] = json!(harness_key(result.harness));
+                value["billingBasis"] =
+                    json!(if model_usage.totals.provider_cost_micros.is_some() {
+                        "provider_reported"
+                    } else {
+                        "unknown"
+                    });
+                value["provenance"] = provenance.clone();
+                value
             })
             .collect::<Vec<_>>();
         json!({
@@ -2442,6 +2417,18 @@ const fn resume_description(harness: Harness) -> &'static str {
         Harness::OpenCode => "Launch OpenCode with its recorded session target",
         Harness::Antigravity => "Launch agy with its recorded --conversation target",
     }
+}
+
+fn model_tokens(usage: &ModelUsage) -> Value {
+    json!({
+        "model": usage.model,
+        "requests": usage.requests,
+        "inputTokens": usage.totals.input_tokens,
+        "outputTokens": usage.totals.output_tokens,
+        "cacheReadTokens": usage.totals.cache_read_tokens,
+        "cacheWriteTokens": usage.totals.cache_write_tokens,
+        "providerCostMicros": usage.totals.provider_cost_micros,
+    })
 }
 
 const fn channel_label(channel: CaptureChannel) -> &'static str {
@@ -3186,6 +3173,8 @@ mod tests {
             observation.payload["message_id"] = json!(format!("message:retention-page-{index:04}"));
             observation.payload["title"] = json!(format!("Retained title {index:04}"));
             observation.payload["session_started_at"] = json!(started);
+            observation.payload["usage"] =
+                json!({"usage_key": format!("request:{index:04}"), "input_tokens": 10});
             capture.capture(&observation).map_err(contract_error)?;
         }
         let service = DesktopService::open(paths)?;
@@ -3205,14 +3194,9 @@ mod tests {
             );
         }
         let dashboard = service.dashboard()?;
-        assert_eq!(
-            dashboard["sessions"]
-                .as_array()
-                .ok_or("missing dashboard sessions")?
-                .len(),
-            500
-        );
-        assert!(dashboard["meta"]["notices"].as_array().ok_or("missing dashboard notices")?.iter().any(|notice| notice == "Overview totals cover the latest 500 of 503 stored sessions. Sessions search can reach all retained history."));
+        assert_eq!(dashboard["harnesses"][0]["sessions"], 503);
+        assert_eq!(dashboard["harnesses"][0]["models"][0]["inputTokens"], 5_030);
+        assert_eq!(dashboard["meta"]["notices"], json!([]));
         let preview = service.preview_retention(30)?;
         assert_eq!(
             preview["sessionIds"],

@@ -59,11 +59,10 @@ function heldPreviews(
 }
 
 describe("desktop route components", () => {
-  it("discloses the exact bounded scope of overview totals", async () => {
+  it("lists the warnings of the page in its panel", async () => {
     const base = createBrowserFixtureClient("populated-dashboard");
     const dashboard = await base.getDashboard();
-    const notice =
-      "Overview totals cover the latest 500 of 503 stored sessions. Sessions search can reach all retained history.";
+    const notice = "Synthetic overview warning.";
     const bootstrap = await base.getBootstrap();
     renderWithClient(
       {
@@ -142,8 +141,31 @@ describe("desktop route components", () => {
     expect(screen.getByText("Unknown")).toBeTruthy();
     expect(
       screen.getByRole("article", {
-        name: "Estimated cost (USD) $0.63",
+        // The OpenCode model has no known price, so the real cost is higher.
+        name: "Estimated cost (USD) ≥ $0.63",
       }),
+    ).toBeTruthy();
+  });
+
+  it("counts every stored session and marks only a partial cost", async () => {
+    const base = createBrowserFixtureClient("populated-dashboard");
+    const dashboard = await base.getDashboard();
+    const priced = dashboard.harnesses[0]!;
+    renderWithClient(
+      {
+        ...base,
+        getDashboard: async () => ({
+          ...dashboard,
+          harnesses: [{ ...priced, sessions: 12_345 }],
+        }),
+      },
+      <DashboardPage />,
+    );
+    const totals = await screen.findByRole("region", { name: "Totals" });
+    expect(within(totals).getByText("Sessions")).toBeTruthy();
+    expect(within(totals).getByText("12,345")).toBeTruthy();
+    expect(
+      screen.getByRole("article", { name: /^Estimated cost \(USD\) \$/ }),
     ).toBeTruthy();
   });
 
