@@ -1186,6 +1186,28 @@ fn output_patterns_match_their_json_encoding() {
 }
 
 #[test]
+fn corrections_are_told_from_the_portuguese_no() {
+    for text in [
+        "No, use the other file",
+        "no that's the wrong file",
+        "No I meant the second one",
+        "no don’t touch it",
+        "Não, o outro",
+        "nao era isso",
+    ] {
+        assert!(is_correction(text), "{text:?}");
+    }
+    for text in [
+        "No painel, mude a cor do gráfico",
+        "no arquivo de config falta uma chave",
+        "No total só a primeira parte",
+        "north of the grid",
+    ] {
+        assert!(!is_correction(text), "{text:?}");
+    }
+}
+
+#[test]
 fn inverted_window_is_rejected() -> TestResult {
     let (_root, store) = world()?;
     let window = MetricsWindow {

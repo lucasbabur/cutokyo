@@ -152,7 +152,6 @@ pub(super) const COMMAND_SQL: &str = "CASE json_type(t.input_json, '$.command')
 const CORRECTION_PREFIXES: [&str; 16] = [
     "no,",
     "no.",
-    "no ",
     "nope",
     "wrong",
     "actually",
@@ -164,8 +163,16 @@ const CORRECTION_PREFIXES: [&str; 16] = [
     "you didn't",
     "não",
     "nao,",
+    "nao ",
     "errado",
     "eu disse",
+];
+
+/// Words that follow an English "no" that corrects. In Portuguese "no" means "in the",
+/// so "no painel, mude a cor" is a request, and "no" alone says nothing.
+const WORDS_AFTER_NO: [&str; 24] = [
+    "a", "but", "do", "don't", "dont", "i", "i'm", "it", "it's", "its", "just", "keep", "need",
+    "not", "please", "stop", "that", "that's", "the", "there", "this", "use", "wait", "you",
 ];
 
 /// Time and harness bounds for one metrics read.
@@ -498,6 +505,13 @@ fn is_correction(text: &str) -> bool {
     CORRECTION_PREFIXES
         .iter()
         .any(|prefix| opening.starts_with(prefix))
+        || opening.strip_prefix("no ").is_some_and(|rest| {
+            let word = rest
+                .split(|c: char| !(c.is_alphanumeric() || c == '\'' || c == '’'))
+                .find(|word| !word.is_empty())
+                .unwrap_or_default();
+            WORDS_AFTER_NO.contains(&word.replace('’', "'").as_str())
+        })
 }
 
 /// Steps skipped when another step follows them.
