@@ -80,6 +80,12 @@ fn previews_yield_the_readable_start_of_the_command() -> TestResult {
         stored_command(&preview).ok_or("no command")?.0,
         "node -e 'console."
     );
+    let antigravity = json!({"CommandLine": "node -e 'console.log(1)'"}).to_string();
+    let preview = json!({"truncated": true, "preview": &antigravity[..32]}).to_string();
+    assert_eq!(
+        stored_command(&preview).ok_or("no command")?.0,
+        "node -e 'console"
+    );
     Ok(())
 }
 

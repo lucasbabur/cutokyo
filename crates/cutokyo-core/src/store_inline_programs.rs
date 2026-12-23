@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     ContractError, ErrorCode, Harness, MetricsWindow, ReadStore, Result, Timestamp,
-    metrics::{Bounds, COMMAND_SQL, Forks, decode_harness, shell_tools_sql},
+    metrics::{Bounds, COMMAND_FIELDS, COMMAND_SQL, Forks, decode_harness, shell_tools_sql},
     open_read_connection, project_path, sqlite_error,
 };
 
@@ -112,7 +112,10 @@ pub struct InlineProgramPage {
 /// Returns the command and whether it is incomplete.
 pub(super) fn stored_command(input: &str) -> Option<(String, bool)> {
     let value = serde_json::from_str::<serde_json::Value>(input).ok()?;
-    let command = |value: &serde_json::Value| match value.get("command")? {
+    let command = |value: &serde_json::Value| match COMMAND_FIELDS
+        .iter()
+        .find_map(|field| value.get(field))?
+    {
         serde_json::Value::String(command) => Some(command.clone()),
         serde_json::Value::Array(parts) => parts.last()?.as_str().map(str::to_owned),
         _ => None,
@@ -123,8 +126,11 @@ pub(super) fn stored_command(input: &str) -> Option<(String, bool)> {
     // A preview is the start of the encoded input: `{"command":"…` or, for Codex,
     // `{"command":["/bin/bash","-lc","…`. The script is the last string it reaches.
     let preview = value.get("preview")?.as_str()?;
-    let start = preview.find("\"command\":")? + "\"command\":".len();
-    let mut rest = preview[start..].trim_start_matches('[');
+    let mut rest = COMMAND_FIELDS
+        .iter()
+        .find_map(|field| preview.split_once(&format!("\"{field}\":")))?
+        .1
+        .trim_start_matches('[');
     let mut last = None;
     while let Some(quoted) = rest.strip_prefix('"') {
         let (text, closed_at) = json_string_prefix(quoted);

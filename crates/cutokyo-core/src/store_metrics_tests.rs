@@ -689,6 +689,70 @@ fn agents_wait_for_the_person_after_real_work() -> TestResult {
     Ok(())
 }
 
+/// Every agent's shell and file tools feed the same numbers, whatever it calls them.
+#[test]
+fn commands_and_reads_count_for_every_agent() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store = WriterStore::open(
+        root.path().join("history.db"),
+        LockOwner::current("metrics", None)?,
+    )?;
+    let read = |label: &str| json!({"AbsolutePath": "/a.rs", "StartLine": 1, "toolSummary": label});
+    let edit = json!({"TargetFile": "/a.rs", "CodeContent": "x"});
+    let test = json!({"CommandLine": "cd /repo && npm test"});
+    let calls = [
+        ("run_command", "failed", test.clone()),
+        ("run_command", "failed", test.clone()),
+        ("run_command", "failed", test),
+        ("view_file", "succeeded", read("Read it")),
+        ("view_file", "succeeded", read("Look again")), // repeated
+        ("write_to_file", "succeeded", edit),
+        ("view_file", "succeeded", read("Read it")),
+    ];
+    for (index, (name, state, input)) in calls.iter().enumerate() {
+        tool(
+            &store,
+            &format!("ag{index}"),
+            Harness::Antigravity,
+            "session:ag",
+            name,
+            state,
+            input,
+            &format!("2026-10-10T10:00:0{index}Z"),
+        )?;
+    }
+    for index in 0..3 {
+        tool(
+            &store,
+            &format!("ps{index}"),
+            Harness::ClaudeCode,
+            "session:ps",
+            "PowerShell",
+            "failed",
+            &json!({"command": "dotnet build"}),
+            &format!("2026-10-10T11:00:0{index}Z"),
+        )?;
+    }
+    let metrics = store.reader().setup_metrics(&october()?)?;
+    assert_eq!(
+        metrics
+            .repeat_failures
+            .iter()
+            .map(|row| (row.program.as_str(), row.tool_name.as_str(), row.failures))
+            .collect::<Vec<_>>(),
+        vec![("dotnet", "PowerShell", 3), ("npm", "run_command", 3)]
+    );
+    assert_eq!(
+        metrics.harnesses[0].file_reads,
+        Some(FileReads {
+            reads: 3,
+            repeated: 1,
+        })
+    );
+    assert_eq!(metrics.harnesses[0].warmup.later_use_calls, 2);
+    Ok(())
+}
+
 /// An edit to the file, or an unreadable edit, makes the next read a first read again.
 #[test]
 fn repeated_reads_exclude_files_edited_since() -> TestResult {
@@ -1218,6 +1282,12 @@ fn command_program_skips_cd_steps_and_assignments() {
         ("sleep 45; cd ~/t; node cdp.mjs", Some("node")),
         ("for f in a b; do rg -n x $f; done", Some("rg")),
         ("export X=1\nuv run pytest", Some("uv")),
+        ("cd C:\\work; npm test", Some("npm")),
+        (
+            "Set-Location C:/work; & 'C:\\tools\\dotnet' build",
+            Some("dotnet"),
+        ),
+        ("$env:CI='1'; $out = 'log.txt'; npm run build", Some("npm")),
         ("cd /only", None),
         ("", None),
     ];
