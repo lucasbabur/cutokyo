@@ -495,13 +495,19 @@ pub struct HarnessUsage {
     pub models: Vec<ModelUsage>,
 }
 
+/// Conflicting sessions named on the Overview; the rest are only counted.
+pub const MAX_OVERVIEW_CONFLICTS: usize = 20;
+
 /// Totals over all retained history.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UsageOverview {
     /// Harnesses with at least one session.
     pub harnesses: Vec<HarnessUsage>,
-    /// Sessions whose sources disagreed, newest first, with the channel that won.
+    /// The newest [`MAX_OVERVIEW_CONFLICTS`] sessions whose sources disagreed, with the
+    /// channel that won.
     pub conflicts: Vec<(SessionId, CaptureChannel)>,
+    /// Every session whose sources disagreed.
+    pub conflict_count: u64,
 }
 
 /// Safe aggregate row counts permitted in diagnostic bundles.
@@ -2596,28 +2602,35 @@ impl ReadStore {
             }
         }
         let mut statement = transaction
-            .prepare(
-                "SELECT s.session_id, o.channel FROM sessions s
+            .prepare(&format!(
+                "SELECT s.session_id, o.channel, count(*) OVER () FROM sessions s
                  JOIN raw_observations o ON o.observation_id = s.winning_observation_id
                  WHERE o.confidence = 'conflicting'
-                 ORDER BY s.started_at_epoch DESC, s.session_id",
-            )
+                 ORDER BY s.started_at_epoch DESC, s.session_id
+                 LIMIT {MAX_OVERVIEW_CONFLICTS}"
+            ))
             .map_err(|error| sqlite_error("prepare conflicting sessions", &error))?;
         let rows = statement
             .query_map([], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
             })
             .map_err(|error| sqlite_error("read conflicting sessions", &error))?;
-        let conflicts = rows
-            .map(|row| {
-                let (session, channel) =
-                    row.map_err(|error| sqlite_error("decode conflicting sessions", &error))?;
-                Ok((SessionId::parse(session)?, parse_channel(&channel)?))
-            })
-            .collect::<Result<_>>()?;
+        let mut conflicts = Vec::new();
+        let mut conflict_count = 0;
+        for row in rows {
+            let (session, channel, total) =
+                row.map_err(|error| sqlite_error("decode conflicting sessions", &error))?;
+            conflicts.push((SessionId::parse(session)?, parse_channel(&channel)?));
+            conflict_count = nonnegative_i64_to_u64(total);
+        }
         Ok(UsageOverview {
             harnesses: harnesses.into_values().collect(),
             conflicts,
+            conflict_count,
         })
     }
 

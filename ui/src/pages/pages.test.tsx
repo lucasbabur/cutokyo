@@ -147,6 +147,28 @@ describe("desktop route components", () => {
     ).toBeTruthy();
   });
 
+  it("says how many conflicts the Overview leaves out", async () => {
+    const base = createBrowserFixtureClient("populated-dashboard");
+    const dashboard = await base.getDashboard();
+    const note = /^Showing the newest/;
+    const show = (conflictCount: number) =>
+      renderWithClient(
+        {
+          ...base,
+          getDashboard: async () => ({ ...dashboard, conflictCount }),
+        },
+        <DashboardPage />,
+      );
+    const all = show(1);
+    await screen.findByRole("heading", { name: "Overlapping sources" });
+    expect(screen.queryByText(note)).toBeNull();
+    all.unmount();
+    show(1_234);
+    expect((await screen.findByText(note)).textContent).toBe(
+      "Showing the newest 1 of 1,234 sessions.",
+    );
+  });
+
   it("counts every stored session and marks only a partial cost", async () => {
     const base = createBrowserFixtureClient("populated-dashboard");
     const dashboard = await base.getDashboard();
