@@ -328,6 +328,7 @@ const baseDashboard: DashboardResponse = {
         "Both observations carry the same native request key, so the lower-priority source remains evidence but is not added again.",
     },
   ],
+  conflictCount: 1,
 };
 
 const baseInventory: InventoryResponse = {
@@ -1110,6 +1111,7 @@ export function createScenario(caseName: string | null): FixtureState {
       },
       harnesses: [],
       conflicts: [],
+      conflictCount: 0,
     };
   }
   if (caseName === "onboarding-empty") {

@@ -462,7 +462,8 @@ pub fn scan(source: &SourceFile, cursor: &ScanCursor, ctx: &ScanContext) -> Resu
     if let Some(index) = stopped {
         chunk.stop_before(&source.path, index)?;
     }
-    let finished = chunk.reached_end && !chunk.truncated_tail;
+    // An incomplete last line can stay that way forever; the name does not wait for it.
+    let finished = chunk.reached_end || chunk.truncated_tail;
     let indexed = ctx
         .titles
         .get(key)

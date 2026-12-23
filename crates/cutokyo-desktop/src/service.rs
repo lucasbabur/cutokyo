@@ -965,6 +965,7 @@ impl DesktopService {
             "quotas": [],
             "contextBreakdown": Value::Null,
             "conflicts": conflicts,
+            "conflictCount": overview.conflict_count,
         }))
     }
 

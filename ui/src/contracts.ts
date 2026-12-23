@@ -422,8 +422,9 @@ export interface DashboardResponse {
     readonly remainingTokens: number | null;
     readonly provenance: Provenance;
   } | null;
+  /** The newest ones; `conflictCount` counts them all. */
   readonly conflicts: readonly SourceConflict[];
-  /** Every stored session; `sessions` holds only the latest 500. */
+  readonly conflictCount: number;
 }
 
 export interface SessionMatch {

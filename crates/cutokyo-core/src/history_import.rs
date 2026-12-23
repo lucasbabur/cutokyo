@@ -940,17 +940,26 @@ fn decide(
         .and_then(Value::as_object)
         .is_some_and(|pending| !pending.is_empty());
     // Codex and Antigravity keep names outside the transcript, so a rename leaves the
-    // file untouched. Sources that never named a session have nothing to rename.
-    let renamed = state
-        .meta
-        .get("emitted_title")
-        .and_then(Value::as_str)
-        .zip(titles.get(&source.native_session_key))
-        .is_some_and(|(known, title)| known != title && !crate::store::is_placeholder_title(title));
+    // file untouched. No name stored here means none was given yet, or that a migration
+    // forgot it: one visit stores it.
+    let renamed = names_a_session(&state.meta)
+        && titles.get(&source.native_session_key).is_some_and(|title| {
+            state.meta.get("emitted_title").and_then(Value::as_str) != Some(title)
+                && !crate::store::is_placeholder_title(title)
+        });
     if terminal && same && !holding && !renamed {
         return Some(Action::Unchanged);
     }
     None
+}
+
+/// Whether a visit can store a name: subagent threads are not sessions of their own, and
+/// a session needs a start.
+fn names_a_session(meta: &Value) -> bool {
+    meta.get("started_at").is_some()
+        && ["skip", "usage_owner", "unsupported"]
+            .iter()
+            .all(|key| meta.get(key).is_none())
 }
 
 fn tally(report: &mut HarnessImportReport, state: Option<&HistorySourceState>) {
