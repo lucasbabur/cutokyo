@@ -1760,12 +1760,13 @@ fn a_program_started_during_a_change_does_not_block_the_next_one()
 fn a_linked_skill_folder_is_listed_on_every_platform() -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;
     let r = roots(temp.path());
-    let real = r.home.join("store/shared");
+    // Joined one part at a time: `mklink` reads `/shared` as an option.
+    let real = r.home.join("store").join("shared");
     write(
         &real.join("SKILL.md"),
         b"---\nname: shared\ndescription: Kept in one store\n---\n# Shared",
     )?;
-    let link = r.claude.join("skills/shared");
+    let link = r.claude.join("skills").join("shared");
     fs::create_dir_all(link.parent().ok_or("no parent")?)?;
     #[cfg(unix)]
     std::os::unix::fs::symlink(&real, &link)?;
