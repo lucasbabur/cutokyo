@@ -477,7 +477,12 @@ impl Reader<'_> {
         } else {
             portable(id)
         };
-        let failed = item.get("status").and_then(Value::as_str) == Some("failed");
+        let state = match item.get("status").and_then(Value::as_str) {
+            Some("failed") => "failed",
+            // The person refused it, so it never ran. Live capture says the same.
+            Some("declined") => "cancelled",
+            _ => "succeeded",
+        };
         let mut payload = self.base();
         if !turn.is_empty() {
             turn_fields(
@@ -496,10 +501,7 @@ impl Reader<'_> {
         payload.insert("native_tool_call_id".into(), id_part.clone().into());
         payload.insert("tool_started_at".into(), started.as_str().into());
         payload.insert("tool_ended_at".into(), ended.as_str().into());
-        payload.insert(
-            "tool_state".into(),
-            if failed { "failed" } else { "succeeded" }.into(),
-        );
+        payload.insert("tool_state".into(), state.into());
         payload.insert("tool_input".into(), cap_tool_input(&name, &input));
         if let Some(output) = output {
             payload.insert("tool_output".into(), output.into());

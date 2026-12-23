@@ -213,7 +213,9 @@ impl Reader<'_> {
         if let Some(input) = state.get("input") {
             payload.insert("tool_input".into(), cap_tool_input(tool, input));
         }
-        if let Some(output) = state.get("output").and_then(Value::as_str) {
+        // A call that failed or was refused keeps its text in `error`.
+        let output = state.get("output").or_else(|| state.get("error"));
+        if let Some(output) = output.and_then(Value::as_str) {
             payload.insert(
                 "tool_output".into(),
                 cap_text(output, MAX_TOOL_CHARS).0.into(),

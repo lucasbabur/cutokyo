@@ -2200,6 +2200,86 @@ fn opencode_shell_commands_that_exit_non_zero_are_failed_calls() -> TestResult {
     Ok(())
 }
 
+/// A refused call is neither a success nor a mistake of the agent, and an `OpenCode`
+/// failure keeps the text that says what went wrong.
+#[test]
+fn refused_calls_are_not_successes_or_agent_failures() -> TestResult {
+    let world = world()?;
+    let mut lines = codex_lines(&world, "0.153.4");
+    lines.push(codex_item(
+        8,
+        "2026-10-01T10:00:06.000Z",
+        &json!({"type":"CommandExecution","id":"cmd-no","command":["rm","x"],"cwd":world.project,"status":"declined","aggregated_output":"exec command rejected by user"}),
+    ));
+    settle(&write_codex(&world, &lines)?)?;
+    let db = opencode_db(&world, "1.19.6", false)?;
+    opencode_add(&db, "msg_u", "prt_u", "user", "run it", 1_790_000_001_000)?;
+    db.execute(
+        "INSERT INTO message(id, session_id, time_created, time_updated, data) VALUES ('msg_a',?1,1790000002000,1790000002000,?2)",
+        rusqlite::params![OPENCODE_ID, json!({"role":"assistant","modelID":"synthetic-model"}).to_string()],
+    )?;
+    for (part, error) in [
+        (
+            "prt_no",
+            "The user rejected permission to use this specific tool call.",
+        ),
+        (
+            "prt_rule",
+            "The user has specified a rule which prevents you from using this specific tool call. Here are some of the relevant rules []",
+        ),
+        (
+            "prt_gone",
+            "ENOENT: no such file or directory, open 'gone.rs'",
+        ),
+    ] {
+        let data = json!({"type":"tool","tool":"read","callID":format!("call_{part}"),"state":{
+            "status":"error","input":{"filePath":"gone.rs"},"error":error,
+            "time":{"start":1_790_000_002_100_i64,"end":1_790_000_003_000_i64}}});
+        db.execute(
+            "INSERT INTO part(id, message_id, session_id, time_created, time_updated, data) VALUES (?1,'msg_a',?2,1790000003000,1790000003000,?3)",
+            rusqlite::params![part, OPENCODE_ID, data.to_string()],
+        )?;
+    }
+    db.execute("UPDATE session SET time_updated=1790000004000", [])?;
+    drop(db);
+
+    run(&world, &[Harness::Codex, Harness::OpenCode])?;
+    let connection = rusqlite::Connection::open(world.dir.path().join("data/cutokyo.db"))?;
+    let declined: String = connection.query_row(
+        "SELECT state FROM tool_calls WHERE output_json LIKE '%rejected by user%'",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(declined, "cancelled");
+    let metrics = Application::new()
+        .open_read_only(world.dir.path().join("data/cutokyo.db"))?
+        .setup_metrics(&crate::store::MetricsWindow::default())?;
+    let calls = |harness| {
+        metrics
+            .harnesses
+            .iter()
+            .find(|row| row.harness == harness)
+            .map(|row| {
+                (
+                    row.finished_tool_calls,
+                    row.failed_tool_calls,
+                    row.blocked_tool_calls,
+                )
+            })
+    };
+    assert_eq!(calls(Harness::Codex), Some((1, 0, 0)));
+    assert_eq!(calls(Harness::OpenCode), Some((3, 3, 2)));
+    assert_eq!(
+        metrics
+            .failure_kinds
+            .iter()
+            .map(|row| (row.kind.as_str(), row.failures))
+            .collect::<Vec<_>>(),
+        [("missing_file", 1)]
+    );
+    Ok(())
+}
+
 #[test]
 fn an_untitled_opencode_session_is_named_by_its_first_prompt() -> TestResult {
     let world = world()?;

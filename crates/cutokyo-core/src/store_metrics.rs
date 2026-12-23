@@ -111,7 +111,7 @@ const OTHER_FAILURE: &str = "other";
 pub(super) const SHELL_TOOLS: [&str; 3] = ["Bash", "shell", "bash"];
 /// Failed-call outputs written when a rule, hook, the person or worktree isolation
 /// refused the call, so the agent made no mistake.
-const BLOCKED_PREFIXES: [&str; 7] = [
+const BLOCKED_PREFIXES: [&str; 9] = [
     "The user doesn't want to proceed with this tool use",
     "Permission for this tool use was denied",
     "Permission for this command was denied",
@@ -119,6 +119,8 @@ const BLOCKED_PREFIXES: [&str; 7] = [
     "This session is isolated in the worktree",
     "PreToolUse:",
     "<tool_use_error>Blocked:",
+    "The user rejected permission to use this specific tool call",
+    "The user has specified a rule which prevents you from using this specific tool call",
 ];
 /// Phrases that suggest a shell command failed even though it exited zero. Generic
 /// `error:` is left out because source code and logs print it on success. A hand
