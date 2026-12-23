@@ -700,6 +700,75 @@ describe("desktop route components", () => {
     });
   });
 
+  it("shows what an agent still needs after its capture is installed", async () => {
+    const base = createBrowserFixtureClient("onboarding-empty");
+    const known = "A previous install did not finish.";
+    const approve = "Codex has not trusted Cutokyo's hooks yet.";
+    const user = userEvent.setup();
+    renderWithClient(
+      {
+        ...base,
+        previewCaptureSetup: async (harness, operation) => ({
+          ...(await base.previewCaptureSetup(harness, operation)),
+          issues: [known],
+        }),
+        applyCaptureSetup: async (token) => {
+          const receipt = await base.applyCaptureSetup(token);
+          return receipt.harness === "codex"
+            ? { ...receipt, issues: [known, approve] }
+            : { ...receipt, issues: ["one entry was retained"] };
+        },
+      },
+      <OnboardingPage mode="management" onComplete={() => undefined} />,
+    );
+    const install = async (name: string) => {
+      await user.click(
+        await screen.findByRole("button", { name: `More actions for ${name}` }),
+      );
+      await user.click(
+        screen.getByRole("menuitem", { name: `Install ${name}` }),
+      );
+    };
+    const alerts = () =>
+      screen.queryAllByRole("alert").map((item) => item.textContent);
+
+    await install("Codex");
+    await user.click(await screen.findByRole("button", { name: "Confirm" }));
+    // The preview already told the first one, and the change settled it.
+    await waitFor(() => expect(alerts()).toEqual([approve]));
+    await install("OpenCode");
+    await user.click(await screen.findByRole("button", { name: "Confirm" }));
+    await waitFor(() =>
+      expect(alerts()).toEqual([approve, "OpenCode: one entry was retained"]),
+    );
+    await install("Codex");
+    await screen.findByRole("dialog", { name: "Install Codex?" });
+    expect(alerts()).toEqual(["OpenCode: one entry was retained"]);
+  });
+
+  it("says why a repair changes nothing instead of opening an empty dialog", async () => {
+    const base = createBrowserFixtureClient("onboarding-empty");
+    const nothing = "Capture already works; nothing to repair";
+    const user = userEvent.setup();
+    renderWithClient(
+      {
+        ...base,
+        previewCaptureSetup: async (harness, operation) => ({
+          ...(await base.previewCaptureSetup(harness, operation)),
+          targets: [],
+          actions: [nothing],
+        }),
+      },
+      <OnboardingPage mode="management" onComplete={() => undefined} />,
+    );
+    await user.click(
+      await screen.findByRole("button", { name: "More actions for Codex" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Repair Codex" }));
+    const dialog = await screen.findByRole("dialog", { name: "Repair Codex?" });
+    expect(within(dialog).getByText(nothing)).toBeTruthy();
+  });
+
   it("marks each agent Ready only after its configuration is verified", async () => {
     const base = createBrowserFixtureClient("onboarding-empty");
     const user = userEvent.setup();
