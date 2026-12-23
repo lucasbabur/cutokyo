@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 use super::{
     Discovery, Draft, Factory, Finish, Line, MAX_TEXT_CHARS, MAX_TOOL_CHARS, MAX_UNSUPPORTED_LINES,
     ScanContext, ScanCursor, ScanOutput, SourceFile, SourceOwner, already_read, cap_json, cap_text,
-    cap_tool_input, content_text, finish_scan, meta_object, mtime_seconds, open_turn,
+    cap_tool_input, cap_words, content_text, finish_scan, meta_object, mtime_seconds, open_turn,
     parse_timestamp, portable, project_fields, read_chunk, sha256_hex, turn_fields,
     version_in_families,
 };
@@ -279,7 +279,7 @@ impl Reader<'_> {
                 .find(|line| !line.trim().is_empty())
                 .unwrap_or("");
             self.meta
-                .insert("first_prompt".into(), cap_text(first.trim(), 120).0.into());
+                .insert("first_prompt".into(), cap_words(first, 120).into());
         }
         let id = message_id(self.key, parts.role, parts.turn, &text);
         // A turn is reported both as a response item and as a completed item.
@@ -834,6 +834,11 @@ fn read_header(meta: &mut Map<String, Value>, payload: &Value, line: &Value) {
     {
         meta.insert("cwd".into(), cwd.into());
     }
+    if let Some(branch) = payload.pointer("/git/branch").and_then(Value::as_str)
+        && !branch.is_empty()
+    {
+        meta.insert("branch".into(), cap_text(branch, 200).0.into());
+    }
     let started = payload
         .get("timestamp")
         .and_then(Value::as_str)
@@ -873,6 +878,9 @@ fn base(meta: &Map<String, Value>, key: &str) -> Map<String, Value> {
     let mut payload = Map::new();
     payload.insert("session_id".into(), key.into());
     project_fields(meta.get("cwd").and_then(Value::as_str), &mut payload);
+    if let Some(branch) = meta.get("branch").and_then(Value::as_str) {
+        payload.insert("branch".into(), branch.into());
+    }
     if let Some(started) = meta.get("started_at").and_then(Value::as_str) {
         payload.insert("session_started_at".into(), started.into());
     }

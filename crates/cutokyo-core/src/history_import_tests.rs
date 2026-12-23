@@ -802,6 +802,67 @@ fn a_session_opened_with_a_command_is_named_by_what_was_typed() -> TestResult {
 }
 
 #[test]
+fn a_session_named_by_its_first_prompt_ends_at_a_whole_word() -> TestResult {
+    // Both limits, 120 and 200 for `OpenCode`, fall inside "résumé".
+    let prompt = |words: usize| format!("{}résumé, then stop", "word ".repeat(words));
+    let world = world()?;
+    write_claude(
+        &world,
+        &[
+            claude_user(&world.project, "u1", "2026-10-01T10:00:00Z", &prompt(23)),
+            claude_assistant(&world.project, "a1", "2026-10-01T10:00:05Z", "Done.", None),
+        ],
+    )?;
+    write_codex(
+        &world,
+        &[
+            codex_meta(&world, "0.153.4", CODEX_ID, CODEX_ID, &json!("cli")),
+            codex_item(
+                1,
+                "2026-10-01T10:00:02.000Z",
+                &json!({"type":"UserMessage","id":"item-1","content":[{"type":"text","text":prompt(23),"text_elements":[]}]}),
+            ),
+        ],
+    )?;
+    let mut lines = agy_lines();
+    lines[0]["content"] = json!(format!("<USER_REQUEST>\n{}\n</USER_REQUEST>", prompt(23)));
+    agy_transcript(&world, AGY_ID, &lines)?;
+    agy_index(&world)?;
+    let db = opencode_db(&world, "1.18.28", false)?;
+    db.execute(
+        "UPDATE session SET title = 'New session - 2026-12-10T06:32:35.975Z'",
+        [],
+    )?;
+    opencode_add(
+        &db,
+        "msg_1",
+        "prt_1",
+        "user",
+        &prompt(39),
+        1_790_000_001_000,
+    )?;
+    drop(db);
+
+    run(&world, &[])?;
+    let sessions = all(&world)?;
+    assert_eq!(sessions.len(), 4);
+    for session in sessions {
+        let words = if session.harness == Harness::OpenCode {
+            39
+        } else {
+            23
+        };
+        assert_eq!(
+            session.title,
+            Some(format!("{}…", "word ".repeat(words).trim_end())),
+            "{:?}",
+            session.harness
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn growing_transcript_imports_only_appended_lines() -> TestResult {
     let world = world()?;
     let path = write_claude(&world, &claude_lines(&world))?;
@@ -2921,5 +2982,70 @@ fn sessions_in_t3_codes_own_folders_are_imported_but_not_offered_to_a_terminal()
         refused.is_err_and(|error| error.message.contains("open it in T3 Code")),
         "the reason names where it can be continued"
     );
+    Ok(())
+}
+
+/// The sessions a filter finds, as `sessions list` would ask for them.
+fn filtered(
+    world: &World,
+    project: Option<&str>,
+    branch: Option<&str>,
+) -> Result<usize, Box<dyn Error>> {
+    Ok(world
+        .core
+        .search_page(&SearchQuery {
+            project: project.map(str::to_owned),
+            branch: branch.map(str::to_owned),
+            ..SearchQuery::default()
+        })?
+        .sessions
+        .len())
+}
+
+#[test]
+fn a_branch_filter_finds_every_branch_a_claude_session_worked_on() -> TestResult {
+    let world = world()?;
+    let mut later = claude_user(&world.project, "u2", "2026-10-01T11:00:00Z", "carry on");
+    later["gitBranch"] = json!("synthetic-second-branch");
+    let mut lines = claude_lines(&world);
+    lines.push(later);
+    write_claude(&world, &lines)?;
+    run(&world, &[Harness::ClaudeCode])?;
+
+    assert_eq!(filtered(&world, None, Some("synthetic-branch"))?, 1);
+    assert_eq!(filtered(&world, None, Some("synthetic-second-branch"))?, 1);
+    let sessions = all(&world)?;
+    assert_eq!(sessions[0].branch.as_deref(), Some("synthetic-branch"));
+    Ok(())
+}
+
+#[test]
+fn a_branch_filter_finds_a_codex_session_by_the_branch_in_its_header() -> TestResult {
+    let world = world()?;
+    let mut lines = codex_lines(&world, "0.153.0");
+    lines[0]["payload"]["git"] = json!({"branch": "synthetic-codex-branch"});
+    write_codex(&world, &lines)?;
+    run(&world, &[Harness::Codex])?;
+
+    assert_eq!(filtered(&world, None, Some("synthetic-codex-branch"))?, 1);
+    let sessions = all(&world)?;
+    assert_eq!(
+        sessions[0].branch.as_deref(),
+        Some("synthetic-codex-branch")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_project_folder_is_found_with_a_trailing_separator() -> TestResult {
+    let world = world()?;
+    write_claude(&world, &claude_lines(&world))?;
+    run(&world, &[Harness::ClaudeCode])?;
+
+    let folder = world.project.to_string_lossy().into_owned();
+    for spelled in [format!("{folder}/"), "synthetic-project/".to_owned()] {
+        assert_eq!(filtered(&world, Some(&spelled), None)?, 1, "{spelled}");
+    }
+    assert_eq!(filtered(&world, Some("/"), None)?, 0);
     Ok(())
 }

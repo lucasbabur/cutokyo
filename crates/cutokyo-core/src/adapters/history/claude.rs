@@ -19,9 +19,10 @@ use serde_json::{Map, Value};
 
 use super::{
     Discovery, Draft, Factory, Finish, MAX_TEXT_CHARS, MAX_TOOL_CHARS, ScanContext, ScanCursor,
-    ScanOutput, SourceFile, SourceOwner, already_read, cap_text, cap_tool_input, content_text,
-    finish_scan, meta_object, mtime_seconds, open_turn, parse_timestamp, portable, project_fields,
-    read_chunk, remember_pending, sha256_hex, take_pending, turn_fields, version_in_families,
+    ScanOutput, SourceFile, SourceOwner, already_read, cap_text, cap_tool_input, cap_words,
+    content_text, finish_scan, meta_object, mtime_seconds, open_turn, parse_timestamp, portable,
+    project_fields, read_chunk, remember_pending, sha256_hex, take_pending, turn_fields,
+    version_in_families,
 };
 
 /// How Claude marks a session that T3 Code started.
@@ -186,6 +187,12 @@ impl Reader<'_> {
         project_fields(text_of(&self.meta, "cwd"), &mut payload);
         if let Some(branch) = text_of(&self.meta, "branch") {
             payload.insert("branch".into(), branch.into());
+            // The session keeps its first branch; a later one only feeds the filter.
+            if let Some(current) = text_of(&self.meta, "current_branch")
+                && current != branch
+            {
+                payload.insert("message_branch".into(), current.into());
+            }
         }
         if let Some(started) = text_of(&self.meta, "started_at") {
             payload.insert("session_started_at".into(), started.into());
@@ -259,10 +266,12 @@ impl Reader<'_> {
         }
         if let Some(branch) = value.get("gitBranch").and_then(Value::as_str)
             && !branch.is_empty()
-            && !self.meta.contains_key("branch")
         {
+            let branch = cap_text(branch, 200).0;
             self.meta
-                .insert("branch".into(), cap_text(branch, 200).0.into());
+                .entry("branch")
+                .or_insert_with(|| branch.clone().into());
+            self.meta.insert("current_branch".into(), branch.into());
         }
         if !self.meta.contains_key("opened_in")
             && let Some(app) = match value.get("entrypoint").and_then(Value::as_str) {
@@ -409,7 +418,7 @@ impl Reader<'_> {
                 .find(|line| !line.trim().is_empty())
                 .unwrap_or("");
             self.meta
-                .insert("first_prompt".into(), cap_text(first.trim(), 120).0.into());
+                .insert("first_prompt".into(), cap_words(first, 120).into());
         }
         let mut extra = Map::new();
         extra.insert("role".into(), parts.role.into());
