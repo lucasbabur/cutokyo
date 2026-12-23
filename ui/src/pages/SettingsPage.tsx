@@ -1,4 +1,10 @@
-import { BellRing, RefreshCw, ShieldCheck, SunMoon } from "lucide-react";
+import {
+  BellRing,
+  ExternalLink,
+  RefreshCw,
+  ShieldCheck,
+  SunMoon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -56,6 +62,7 @@ export function SettingsPage({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
   const [appearanceUnconfirmed, setAppearanceUnconfirmed] = useState(false);
   const appearance = useAppearancePreference();
   const announce = useAnnounce();
@@ -66,6 +73,13 @@ export function SettingsPage({
     },
     [],
   );
+
+  // The answer appears at the end of the page, below the edge of a small window.
+  useEffect(() => {
+    const content = document.getElementById("main-content");
+    if (update !== null && content !== null)
+      content.scrollTop = content.scrollHeight;
+  }, [update]);
 
   useEffect(() => {
     if (
@@ -196,12 +210,24 @@ export function SettingsPage({
     setMessage(null);
     setError(null);
     setUpdate(null);
+    setReleaseError(null);
     try {
       setUpdate(await commands.checkForUpdates());
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setBusy(null);
+    }
+  };
+
+  const openReleasePage = async () => {
+    setReleaseError(null);
+    try {
+      await commands.openReleasePage();
+    } catch (reason) {
+      setReleaseError(
+        reason instanceof Error ? reason.message : String(reason),
+      );
     }
   };
 
@@ -476,7 +502,14 @@ export function SettingsPage({
               <h2 id="update-settings-heading">Application</h2>
             </div>
           </div>
-          <SettingsRow title="Updates">
+          <SettingsRow
+            title="Updates"
+            description={
+              resource.data?.capabilities.updates.available === false
+                ? "Install updates manually for now."
+                : undefined
+            }
+          >
             <select
               aria-label="Updater behavior"
               value={data.updater_choice}
@@ -519,17 +552,11 @@ export function SettingsPage({
           </SettingsRow>
           <SettingsRow
             title="Check for updates"
-            description={
-              resource.data?.capabilities.updates.available === false
-                ? "Install updates manually for now."
-                : undefined
-            }
+            description="Contacts GitHub only when you click."
           >
             <Button
               size="small"
-              disabled={
-                busy !== null || !resource.data?.capabilities.updates.available
-              }
+              disabled={busy !== null}
               onClick={() => void checkUpdate()}
             >
               <RefreshCw aria-hidden="true" />{" "}
@@ -552,8 +579,16 @@ export function SettingsPage({
               </StatusPill>
               <div>
                 <strong>{update.detail}</strong>
-                <span>Current {update.currentVersion}</span>
+                <span>Installed {update.currentVersion}</span>
+                {releaseError === null ? null : (
+                  <span role="alert">{releaseError}</span>
+                )}
               </div>
+              {update.state === "available" ? (
+                <Button size="small" onClick={() => void openReleasePage()}>
+                  <ExternalLink aria-hidden="true" /> View release
+                </Button>
+              ) : null}
             </div>
           )}
         </section>

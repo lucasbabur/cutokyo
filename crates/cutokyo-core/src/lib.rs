@@ -19,6 +19,7 @@ pub mod plugin;
 pub mod proxy;
 pub mod redaction;
 pub mod store;
+mod updates;
 pub mod vault;
 
 #[cfg(test)]

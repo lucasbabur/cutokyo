@@ -3206,6 +3206,10 @@
     padding: 12px 0;
   }
 
+  .update-result .button {
+    margin-left: auto;
+  }
+
   .update-result strong,
   .update-result span {
     display: block;

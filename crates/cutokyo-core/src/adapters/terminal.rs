@@ -358,7 +358,7 @@ fn terminal_commands(_private_dir: &Path, receiver: &str, args: &[&str]) -> Resu
 /// An `AppImage` points GTK and library lookups into its own mount. The terminal is a
 /// separate program that outlives it and must use the system's.
 #[cfg(not(any(target_os = "macos", windows)))]
-fn leave_appimage(command: &mut Command) {
+pub(super) fn leave_appimage(command: &mut Command) {
     let Some(mount) = std::env::var_os("APPDIR").filter(|mount| !mount.is_empty()) else {
         return;
     };

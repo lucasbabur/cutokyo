@@ -203,5 +203,6 @@ export function createTauriCommandClient(): CommandClient {
     patchDesktopPreferences: (patch) =>
       command<DesktopSettings>("patch_desktop_preferences", { patch }),
     checkForUpdates: () => command<UpdateStatus>("check_for_updates"),
+    openReleasePage: () => command<void>("open_release_page"),
   };
 }
