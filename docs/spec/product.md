@@ -154,6 +154,8 @@ directory is an actionable failure. Codex hooks alone do not establish the verif
 App Server thread ID required for exact resume.
 
 History defaults to keep-until-deleted. Retention changes are previewed before apply.
+A session's age counts from its last message, turn or tool call, so one that is still in
+use is kept however long ago it started.
 One-session deletion and confirmed delete-all remove linked raw evidence,
 projections, FTS rows, and summaries in one core transaction while preserving
 unrelated sessions.
