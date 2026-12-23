@@ -48,7 +48,7 @@ pub use crate::{
         ModelUsage, ProjectUsage, RepeatFailure, RestoreReceipt, RetentionPlan, SearchMode,
         SearchPage, SearchQuery, SearchResult, SearchSort, SessionDetail, SetupMetrics,
         SqlQueryResult, ToolCallFilter, ToolCallOutcome, ToolCallSample, ToolCallSamplePage,
-        ToolCallSampleQuery, ToolCallStat, UsageTotals, unused_names,
+        ToolCallSampleQuery, ToolCallStat, UsageOverview, UsageTotals, unused_names,
     },
     vault::{PASSKEY_MIN_CHARS, VaultStatus},
 };
@@ -1019,17 +1019,13 @@ impl QueryUseCases {
         self.store.model_usage_for(session_ids)
     }
 
-    /// Per-model usage for sessions whose totals are added up: a request that a forked
-    /// session copied counts once, in the first of the given sessions that has it.
+    /// What all retained sessions add up to, per harness.
     ///
     /// # Errors
     ///
-    /// Returns a store error if usage cannot be read.
-    pub fn combined_model_usage_for(
-        &self,
-        session_ids: &[SessionId],
-    ) -> Result<std::collections::BTreeMap<SessionId, Vec<ModelUsage>>> {
-        self.store.combined_model_usage_for(session_ids)
+    /// Returns a store error if history cannot be read.
+    pub fn usage_overview(&self) -> Result<UsageOverview> {
+        self.store.usage_overview()
     }
 
     /// Reads a quota window without converting unknown values to zero.
@@ -1397,19 +1393,6 @@ impl LocalCore {
         session_ids: &[SessionId],
     ) -> Result<std::collections::BTreeMap<SessionId, Vec<ModelUsage>>> {
         self.store.model_usage_for(session_ids)
-    }
-
-    /// Per-model usage for sessions whose totals are added up: a request that a forked
-    /// session copied counts once, in the first of the given sessions that has it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a store error if usage cannot be read.
-    pub fn combined_model_usage_for(
-        &self,
-        session_ids: &[SessionId],
-    ) -> Result<std::collections::BTreeMap<SessionId, Vec<ModelUsage>>> {
-        self.store.combined_model_usage_for(session_ids)
     }
 
     /// Resolves pricing through its half-open validity interval and source precedence.

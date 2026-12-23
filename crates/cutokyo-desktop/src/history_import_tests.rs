@@ -98,7 +98,7 @@ fn fresh_profile_shows_past_sessions_and_resumes_the_exact_native_target() -> Te
     assert_eq!(preview["nativeResumeId"], SESSION);
     assert_eq!(preview["projectContextKnown"], true);
     let dashboard = service.dashboard()?;
-    assert_eq!(dashboard["sessions"].as_array().map(Vec::len), Some(1));
+    assert_eq!(dashboard["harnesses"][0]["sessions"], 1);
     // Completed import leaves no progress notice behind.
     assert!(service.bootstrap()?["startupNotice"].is_null());
     Ok(())

@@ -37,9 +37,9 @@ offset page offers a return to the first page. Collapsed More filters names ever
 active project, branch, tool, skill, and agent constraint, including retained
 values that are no longer observed.
 
-Overview totals intentionally cover at most the latest 500 sessions. Their route
-metadata visibly reports the bounded count and exact retained-history total
-whenever more sessions exist. Sessions search reaches all retained history.
+Overview totals cover all retained history: the store adds them up per harness, so
+no session list is loaded for them. "≥" marks an estimated cost when some usage has
+no known price, as in Metrics.
 
 CLI examples use `cutokyo sessions search 'database migration' --page`,
 `--phrase`, `--sort newest`, and `--offset 500 --limit 50`. Without `--page`, the
