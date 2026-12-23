@@ -712,7 +712,8 @@ pub fn scan(source: &SourceFile, cursor: &ScanCursor, ctx: &ScanContext) -> Resu
     }
     let owner = reader.usage_owner();
     let unsupported = reader.meta.contains_key("unsupported");
-    let finished = chunk.reached_end && !chunk.truncated_tail;
+    // An incomplete last line can stay that way forever; the name does not wait for it.
+    let finished = chunk.reached_end || chunk.truncated_tail;
     let indexed = ctx.titles.get(key).cloned();
     let title = indexed
         .clone()
