@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { $, browser } from "@wdio/globals";
+import { $, $$, browser } from "@wdio/globals";
 
 import { assertNativeGeometry } from "./geometry.js";
 
@@ -32,6 +32,16 @@ async function expectReady(name: string, ready: boolean) {
     async () => (await row(name).getText()).includes("Ready") === ready,
     { timeoutMsg: `${name} Ready state should be ${ready}` },
   );
+}
+
+// The stub Codex cannot trust hooks, so its install leaves one notice on the page
+// until Codex is checked again.
+const CODEX_TRUST = /^Codex has not trusted Cutokyo's hooks yet/;
+
+async function expectAlerts(...expected: RegExp[]) {
+  const alerts = await $$('[role="alert"]').map((alert) => alert.getText());
+  assert.equal(alerts.length, expected.length, alerts.join("\n"));
+  expected.forEach((text, index) => assert.match(alerts[index] ?? "", text));
 }
 
 describe("Cutokyo native Tauri application", () => {
@@ -398,6 +408,7 @@ describe("Cutokyo native Tauri application", () => {
       ];
       for (const harness of harnesses) {
         const native = join(root, harness.target);
+        const others = harness.name === "OpenCode" ? [CODEX_TRUST] : [];
         await chooseAction(harness.name, "Install");
         await $('[role="dialog"]').waitForDisplayed();
         assert.equal(
@@ -417,7 +428,9 @@ describe("Cutokyo native Tauri application", () => {
         await chooseAction(harness.name, "Install");
         await (await dialogButton("Confirm")).click();
         await waitForDialogGone();
-        assert.equal(await $('[role="alert"]').isExisting(), false);
+        await expectAlerts(
+          ...(harness.name === "Claude Code" ? [] : [CODEX_TRUST]),
+        );
         assert.ok(existsSync(join(root, harness.owned)));
         assert.ok(
           readFileSync(native, "utf8").includes(
@@ -428,11 +441,11 @@ describe("Cutokyo native Tauri application", () => {
         await chooseAction(harness.name, "Repair");
         await (await dialogButton("Confirm")).click();
         await waitForDialogGone();
-        assert.equal(await $('[role="alert"]').isExisting(), false);
+        await expectAlerts(...others);
         await chooseAction(harness.name, "Remove");
         await (await dialogButton("Confirm")).click();
         await waitForDialogGone();
-        assert.equal(await $('[role="alert"]').isExisting(), false);
+        await expectAlerts(...others);
         assert.equal(
           readFileSync(native, "utf8"),
           original,
