@@ -1025,6 +1025,35 @@ fn forked_world()
 }
 
 #[test]
+fn a_request_a_fork_copied_counts_once_when_sessions_are_added_up() -> TestResult {
+    let (_root, store) = forked_world()?;
+    let ids = [
+        cutokyo_domain::SessionId::parse("x")?,
+        cutokyo_domain::SessionId::parse("y")?,
+    ];
+    let input = |usage: &[crate::store::ModelUsage]| {
+        usage
+            .iter()
+            .filter_map(|model| model.totals.input_tokens)
+            .sum::<u64>()
+    };
+    let combined = store.combined_model_usage_for(&ids)?;
+    assert_eq!(
+        (input(&combined[&ids[0]]), input(&combined[&ids[1]])),
+        (100, 0)
+    );
+    // Without the original in view, the copy is what is left to count.
+    assert_eq!(
+        input(&store.combined_model_usage_for(&ids[1..])?[&ids[1]]),
+        100
+    );
+    // One session on its own still shows everything it used.
+    let each = store.model_usage_for(&ids)?;
+    assert_eq!((input(&each[&ids[0]]), input(&each[&ids[1]])), (100, 100));
+    Ok(())
+}
+
+#[test]
 fn forked_copies_refusals_and_output_errors_are_counted_apart() -> TestResult {
     let (_root, store) = forked_world()?;
     let metrics = store.reader().setup_metrics(&october()?)?;

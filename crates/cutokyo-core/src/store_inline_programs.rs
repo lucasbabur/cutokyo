@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     ContractError, ErrorCode, Harness, MetricsWindow, ReadStore, Result, Timestamp,
     metrics::{Bounds, COMMAND_SQL, Forks, decode_harness, shell_tools_sql},
-    open_read_connection, sqlite_error,
+    open_read_connection, project_path, sqlite_error,
 };
 
 /// Most programs listed in one read.
@@ -447,6 +447,7 @@ impl ReadStore {
             ..MetricsWindow::default()
         });
         let text = query.text.as_ref().map(|text| text.to_lowercase());
+        let path = query.project.as_deref().map(project_path);
         let mut statement = transaction
             .prepare(&format!(
                 "SELECT s.session_id, t.tool_call_id, s.harness, coalesce(p.name, p.path, s.project_id),
@@ -459,7 +460,7 @@ impl ReadStore {
                    AND (instr(t.input_json, '<<') > 0 OR instr(t.input_json, ' -c ') > 0
                         OR instr(t.input_json, ' -e ') > 0 OR instr(t.input_json, ' -p ') > 0
                         OR instr(t.input_json, ' --eval ') > 0)
-                   AND (?4 IS NULL OR s.project_id = ?4 OR p.name = ?4 OR p.path = ?4)
+                   AND (?4 IS NULL OR s.project_id = ?4 OR p.name = ?4 OR p.path IN (?4, ?6))
                    AND (?5 IS NULL OR instr(lower(coalesce({COMMAND_SQL}, t.input_json)), ?5) > 0)
                  ORDER BY t.started_at_epoch DESC, t.tool_call_id",
                 shell = shell_tools_sql(),
@@ -468,7 +469,7 @@ impl ReadStore {
         let [from, to, harness] = bounds.params();
         let rows = statement
             .query_map(
-                rusqlite::params![from, to, harness, query.project, text],
+                rusqlite::params![from, to, harness, query.project, text, path],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,

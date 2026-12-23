@@ -401,7 +401,10 @@ impl Reader<'_> {
     fn message(&mut self, parts: &Parts<'_>) -> Result<()> {
         let (text, truncated) = cap_text(parts.text, MAX_TEXT_CHARS);
         if parts.role == "user" && !self.meta.contains_key("first_prompt") {
-            let first = text
+            let command = typed_command(&text);
+            let first = command
+                .as_deref()
+                .unwrap_or(&text)
                 .lines()
                 .find(|line| !line.trim().is_empty())
                 .unwrap_or("");
@@ -884,6 +887,25 @@ fn author_of(value: &Value, text: &str) -> &'static str {
             _ => "person",
         },
     }
+}
+
+/// What the person typed when a prompt is a slash command: Claude stores it as tags, in
+/// either order, with the arguments apart.
+fn typed_command(text: &str) -> Option<String> {
+    let tag = |name: &str| {
+        let (_, rest) = text.split_once(&format!("<{name}>"))?;
+        Some(rest.split_once(&format!("</{name}>"))?.0.trim())
+    };
+    let text_start = text.trim_start();
+    if !["<command-name>", "<command-message>"]
+        .iter()
+        .any(|start| text_start.starts_with(start))
+    {
+        return None;
+    }
+    let name = tag("command-name").filter(|name| !name.is_empty())?;
+    let arguments = tag("command-args").unwrap_or("");
+    Some(format!("{name} {arguments}").trim_end().to_owned())
 }
 
 /// Claude reports fresh input, cache writes and cache reads as separate counters. The

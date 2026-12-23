@@ -685,6 +685,20 @@ impl Forks {
     }
 }
 
+/// The rows of `requests` that [`Forks`] would keep: a copied request stays only in the
+/// first session that has it. Written in SQL because its reader adds the rows up there.
+pub(super) fn without_fork_copies_sql(requests: &str) -> String {
+    format!(
+        "SELECT * FROM (
+             SELECT r.*, s.harness, first_value(r.session_id) OVER (
+                 PARTITION BY s.harness, r.native_usage_key
+                 ORDER BY s.started_at_epoch, r.session_id
+             ) AS original
+             FROM ({requests}) r JOIN sessions s USING (session_id))
+         WHERE harness <> '{FORKING_HARNESS}' OR session_id = original"
+    )
+}
+
 pub(super) fn shell_tools_sql() -> String {
     SHELL_TOOLS.map(|tool| format!("'{tool}'")).join(", ")
 }

@@ -468,6 +468,41 @@ fn search_facets_include_alternate_observations_and_path_only_projects() -> Test
 }
 
 #[test]
+fn a_windows_folder_is_found_however_it_is_spelled() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store = WriterStore::open(
+        root.path().join("history.db"),
+        LockOwner::current("search-windows-folder", None)?,
+    )?;
+    add(
+        &store,
+        "windows",
+        "session:windows",
+        json!({"project_path":r"C:\work\app", "text":"needle"}),
+    )?;
+    add(
+        &store,
+        "posix",
+        "session:posix",
+        json!({"project_path":"/work/app", "text":"needle"}),
+    )?;
+    for (project, session) in [
+        (r"C:\work\app", "session:windows"),
+        ("C:/work/app", "session:windows"),
+        ("c:/work/app", "session:windows"),
+        ("/work/app", "session:posix"),
+    ] {
+        let page = store.search_page(&SearchQuery {
+            project: Some(project.to_owned()),
+            ..query("needle")
+        })?;
+        assert_eq!(page.total, 1, "{project}");
+        assert_eq!(page.sessions[0].session_id.as_str(), session, "{project}");
+    }
+    Ok(())
+}
+
+#[test]
 fn search_nfc_and_long_context_keep_actual_match_in_bounded_excerpt() -> TestResult {
     let root = tempfile::tempdir()?;
     let store = WriterStore::open(

@@ -66,6 +66,7 @@ export type LeaveGuard = (action: () => void) => void;
 export function InventoryManager({
   item,
   installations,
+  inventory,
   installRequest,
   leaveGuard,
   onSelect,
@@ -80,6 +81,8 @@ export function InventoryManager({
   readonly item: InventoryItem;
   /** Every installation of this tool; `item` is the one being shown. */
   readonly installations: readonly InventoryItem[];
+  /** The list this item came from; a new one means files may have changed. */
+  readonly inventory: object;
   readonly installRequest: InstallRequest | null;
   /** Lets the tool list ask before it replaces this panel. */
   readonly leaveGuard: Ref<LeaveGuard>;
@@ -120,6 +123,14 @@ export function InventoryManager({
   }, [document]);
   const content = draft ?? document?.content ?? "";
   const dirty = document !== null && content !== document.content;
+  const readInventory = useRef(inventory);
+  useEffect(() => {
+    // Unsaved edits keep the revision they started from, so a save cannot
+    // silently undo what changed on disk in the meantime.
+    if (dirty || readInventory.current === inventory) return;
+    readInventory.current = inventory;
+    resource.reload();
+  }, [dirty, inventory, resource.reload]);
   const managedCaptureHook =
     item.kind === "hook" &&
     item.managedByCutokyo &&
@@ -258,8 +269,8 @@ export function InventoryManager({
       </header>
 
       <ul className="tool-panel__where" aria-label="Harnesses">
-        {HARNESS_ORDER.map((harness) => {
-          const owner = installations.find((entry) =>
+        {HARNESS_ORDER.flatMap((harness) => {
+          const owners = installations.filter((entry) =>
             entry.harnesses.includes(harness),
           );
           const installTarget = document?.installTargets.find(
@@ -271,49 +282,53 @@ export function InventoryManager({
               {HARNESS_NAMES[harness]}
             </span>
           );
-          if (owner !== undefined) {
-            const current = owner.id === item.id;
-            return (
-              <li key={harness}>
-                {installations.length > 1 && !current ? (
-                  <button
-                    type="button"
-                    className="tool-panel__where-row"
-                    disabled={busy}
-                    onClick={() => guard(() => onSelect(owner))}
-                  >
-                    {name}
-                    <code title={owner.origin}>
-                      <bdi>{owner.origin}</bdi>
-                    </code>
-                  </button>
-                ) : (
-                  <div
-                    className="tool-panel__where-row is-current"
-                    aria-current={installations.length > 1 ? "true" : undefined}
-                  >
-                    {name}
-                    <code title={owner.origin}>
-                      <bdi>{owner.origin}</bdi>
-                    </code>
-                  </div>
-                )}
-                {owner.kind === "mcp" && !owner.managedByCutokyo ? (
-                  <label className="switch-control tool-panel__switch">
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      aria-label={`${item.name} enabled in ${HARNESS_NAMES[harness]}`}
-                      checked={owner.state !== "disabled"}
-                      disabled={busy || toggleBusy}
-                      onChange={() =>
-                        onToggle(owner, owner.state === "disabled")
+          if (owners.length > 0) {
+            return owners.map((owner) => {
+              const current = owner.id === item.id;
+              return (
+                <li key={`${harness}-${owner.id}`}>
+                  {installations.length > 1 && !current ? (
+                    <button
+                      type="button"
+                      className="tool-panel__where-row"
+                      disabled={busy}
+                      onClick={() => guard(() => onSelect(owner))}
+                    >
+                      {name}
+                      <code title={owner.origin}>
+                        <bdi>{owner.origin}</bdi>
+                      </code>
+                    </button>
+                  ) : (
+                    <div
+                      className="tool-panel__where-row is-current"
+                      aria-current={
+                        installations.length > 1 ? "true" : undefined
                       }
-                    />
-                  </label>
-                ) : null}
-              </li>
-            );
+                    >
+                      {name}
+                      <code title={owner.origin}>
+                        <bdi>{owner.origin}</bdi>
+                      </code>
+                    </div>
+                  )}
+                  {owner.kind === "mcp" && !owner.managedByCutokyo ? (
+                    <label className="switch-control tool-panel__switch">
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        aria-label={`${item.name} enabled in ${HARNESS_NAMES[harness]}${owners.length > 1 ? `, ${owner.origin}` : ""}`}
+                        checked={owner.state !== "disabled"}
+                        disabled={busy || toggleBusy}
+                        onChange={() =>
+                          onToggle(owner, owner.state === "disabled")
+                        }
+                      />
+                    </label>
+                  ) : null}
+                </li>
+              );
+            });
           }
           return (
             <li key={harness}>
@@ -433,7 +448,7 @@ export function InventoryManager({
               className="source-editor tool-panel__editor"
               aria-label="Source content"
               value={content}
-              readOnly={!document.editable}
+              readOnly={!document.editable || resource.state === "loading"}
               disabled={busy}
               onChange={(event) => setDraft(event.currentTarget.value)}
             />

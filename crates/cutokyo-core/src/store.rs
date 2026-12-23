@@ -1066,6 +1066,19 @@ impl WriterStore {
         self.reader().model_usage_for(session_ids)
     }
 
+    /// Per-model usage for sessions whose totals are added up: a request that a forked
+    /// session copied counts once, in the first of the given sessions that has it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a store or contract-decoding error if usage cannot be read.
+    pub fn combined_model_usage_for(
+        &self,
+        session_ids: &[SessionId],
+    ) -> Result<BTreeMap<SessionId, Vec<ModelUsage>>> {
+        self.reader().combined_model_usage_for(session_ids)
+    }
+
     /// Returns the applicable price selected by declared source precedence,
     /// recency, and stable identity within the half-open validity interval.
     ///
@@ -2488,6 +2501,28 @@ impl ReadStore {
         &self,
         session_ids: &[SessionId],
     ) -> Result<BTreeMap<SessionId, Vec<ModelUsage>>> {
+        self.read_model_usage(session_ids, str::to_owned)
+    }
+
+    /// Per-model usage for sessions whose totals are added up: a request that a forked
+    /// session copied counts once, in the first of the given sessions that has it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a store or contract-decoding error if usage cannot be read.
+    pub fn combined_model_usage_for(
+        &self,
+        session_ids: &[SessionId],
+    ) -> Result<BTreeMap<SessionId, Vec<ModelUsage>>> {
+        self.read_model_usage(session_ids, metrics::without_fork_copies_sql)
+    }
+
+    /// `counted` turns the SQL that reads every request into the one whose rows add up.
+    fn read_model_usage(
+        &self,
+        session_ids: &[SessionId],
+        counted: impl Fn(&str) -> String,
+    ) -> Result<BTreeMap<SessionId, Vec<ModelUsage>>> {
         let mut usage: BTreeMap<SessionId, Vec<ModelUsage>> = session_ids
             .iter()
             .map(|session_id| (session_id.clone(), Vec::new()))
@@ -2500,15 +2535,18 @@ impl ReadStore {
         let mut statement = connection
             .prepare(&format!(
                 "SELECT session_id, model, sum(input), sum(output), sum(cache_read), sum(cache_write), sum(cost), count(*)
-                 FROM (SELECT session_id, model,
+                 FROM ({requests})
+                 GROUP BY session_id, model, {tier} ORDER BY session_id, model, {tier}",
+                requests = counted(&format!(
+                    "SELECT session_id, native_usage_key, model,
                               sum(value) FILTER (WHERE metric = 'input_tokens') AS input,
                               sum(value) FILTER (WHERE metric = 'output_tokens') AS output,
                               sum(value) FILTER (WHERE metric = 'cache_read_tokens') AS cache_read,
                               sum(value) FILTER (WHERE metric = 'cache_write_tokens') AS cache_write,
                               sum(value) FILTER (WHERE metric = 'provider_cost_micros') AS cost
                        FROM usage_values WHERE session_id IN ({placeholders})
-                       GROUP BY session_id, native_usage_key, model)
-                 GROUP BY session_id, model, {tier} ORDER BY session_id, model, {tier}",
+                       GROUP BY session_id, native_usage_key, model"
+                )),
                 tier = metrics::price_tier_sql("input"),
             ))
             .map_err(|error| sqlite_error("prepare model usage", &error))?;
@@ -5034,9 +5072,12 @@ fn search_clause(query: &SearchQuery) -> (String, Vec<SqlValue>) {
     }
     if let Some(project) = query.project.as_deref() {
         // Matches the facet, which names a message's project like the session's.
-        sql.push_str(" AND (s.project_id=? OR p.name=? OR p.path=? OR EXISTS (SELECT 1 FROM message_fts f LEFT JOIN projects fp ON fp.project_id=f.project WHERE f.session_id=s.session_id AND (f.project=? OR fp.name=? OR fp.path=?)))");
-        for _ in 0..6 {
-            values.push(SqlValue::Text(project.to_owned()));
+        sql.push_str(" AND (s.project_id=? OR p.name=? OR p.path IN (?,?) OR EXISTS (SELECT 1 FROM message_fts f LEFT JOIN projects fp ON fp.project_id=f.project WHERE f.session_id=s.session_id AND (f.project=? OR fp.name=? OR fp.path IN (?,?))))");
+        for _ in 0..2 {
+            for _ in 0..3 {
+                values.push(SqlValue::Text(project.to_owned()));
+            }
+            values.push(SqlValue::Text(project_path(project)));
         }
     }
     if let Some(branch) = query.branch.as_deref() {

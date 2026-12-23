@@ -6,6 +6,13 @@ type TestResult = Result<(), Box<dyn std::error::Error>>;
 const SESSION: &str = "33333333-cccc-4ddd-8eee-000000000003";
 
 fn command(root: &Path, arguments: &[&str]) -> Result<Value, Box<dyn std::error::Error>> {
+    Ok(serde_json::from_str(&output(
+        root,
+        &[&["--json"], arguments].concat(),
+    )?)?)
+}
+
+fn output(root: &Path, arguments: &[&str]) -> Result<String, Box<dyn std::error::Error>> {
     let home = root.join("home");
     let output = Command::new(env!("CARGO_BIN_EXE_cutokyo"))
         .env("HOME", &home)
@@ -14,7 +21,7 @@ fn command(root: &Path, arguments: &[&str]) -> Result<Value, Box<dyn std::error:
         .env("XDG_DATA_HOME", home.join(".local/share"))
         .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
         .env("CODEX_HOME", home.join(".codex"))
-        .args(["--json", "--config-file"])
+        .arg("--config-file")
         .arg(root.join("config/config.toml"))
         .arg("--data-dir")
         .arg(root.join("data"))
@@ -27,7 +34,7 @@ fn command(root: &Path, arguments: &[&str]) -> Result<Value, Box<dyn std::error:
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    Ok(serde_json::from_slice(&output.stdout)?)
+    Ok(String::from_utf8(output.stdout)?)
 }
 
 #[test]
@@ -65,6 +72,15 @@ fn history_import_is_idempotent_searchable_and_keeps_deleted_sessions_deleted() 
     let sessions = search["data"].as_array().ok_or("sessions array")?;
     assert_eq!(sessions.len(), 1, "{search}");
     assert_eq!(sessions[0]["native_resume_id"], SESSION);
+
+    let listed = output(root, &["sessions", "list"])?;
+    assert!(listed.contains("2026-10-01 10:00 UTC"), "{listed}");
+    assert!(listed.ends_with("1 session\n"), "{listed}");
+    let full = output(root, &["sessions", "list", "--limit", "1"])?;
+    assert!(
+        full.ends_with("1 session\nThere may be more: add --offset 1.\n"),
+        "{full}"
+    );
 
     let id = sessions[0]["session_id"].as_str().ok_or("id")?;
     command(root, &["sessions", "delete", id, "--confirm-session", id])?;
