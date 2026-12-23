@@ -52,7 +52,8 @@ not seen. Images are left out: agents save new screenshots over old ones. Codex 
 file-reading tool, so it shows none.
 
 **Projects** prices tokens at public API list prices, whatever you pay for a
-subscription. "≥" marks a project where some usage has no known price. Cache writes
+subscription. Projects that share a name also show their folder.
+"≥" marks a project where some usage has no known price. Cache writes
 are priced at the five-minute rate, because Cutokyo does not store how long they were
 kept; Claude Code's one-hour writes cost more. The prices ship with the app, so no
 request is made to look them up.

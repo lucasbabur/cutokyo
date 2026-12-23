@@ -196,11 +196,17 @@ export function formatCompact(value: number | null): string {
   }).format(value);
 }
 
+export const MICROS_PER_CENT = 10_000;
+
+/** Money with two decimals; an amount under a cent says so. */
 export function formatMicros(value: number | null, currency = "USD"): string {
   if (value === null) return "Unknown";
-  return new Intl.NumberFormat("en-US", {
+  const format = new Intl.NumberFormat("en-US", {
     style: "currency",
     currency,
     maximumFractionDigits: 2,
-  }).format(value / 1_000_000);
+  });
+  // A real cost must not read as free.
+  if (value > 0 && value < MICROS_PER_CENT) return `<${format.format(0.01)}`;
+  return format.format(value / 1_000_000);
 }

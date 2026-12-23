@@ -338,6 +338,8 @@ interface McpServerMetrics {
 
 interface ProjectUsage {
   readonly project: string | null;
+  /** Folder of the project; it tells apart projects that share a name. */
+  readonly projectPath: string | null;
   readonly sessions: number;
   readonly inputTokens: number;
   readonly outputTokens: number;

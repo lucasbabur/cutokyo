@@ -534,6 +534,7 @@ fn window_programs_servers_projects_and_skills_match_the_synthetic_world() -> Te
         metrics.projects,
         vec![ProjectUsage {
             project: Some("alpha".to_owned()),
+            project_path: None,
             sessions: 1,
             input_tokens: 1100,
             output_tokens: 60,
@@ -1102,6 +1103,7 @@ fn forked_copies_refusals_and_output_errors_are_counted_apart() -> TestResult {
         metrics.projects,
         vec![ProjectUsage {
             project: Some("beta".to_owned()),
+            project_path: None,
             sessions: 1,
             input_tokens: 100,
             output_tokens: 5,
@@ -1175,6 +1177,44 @@ fn harness_blocked_commands_are_refusals() -> TestResult {
         (3, 2)
     );
     assert_eq!(claude.warmup.warmup_failures, 1);
+    Ok(())
+}
+
+/// Two folders can share a last name, so each project says where it is.
+#[test]
+fn projects_that_share_a_name_keep_their_folders() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let store = WriterStore::open(
+        root.path().join("history.db"),
+        LockOwner::current("metrics", None)?,
+    )?;
+    for (id, path, tokens) in [("one", "/work/one/api", 200), ("two", "/work/two/api", 100)] {
+        observe(
+            &store,
+            id,
+            Harness::ClaudeCode,
+            "usage",
+            "2026-10-10T10:00:00Z",
+            json!({
+                "session_id": id,
+                "project": "api",
+                "project_path": path,
+                "usage": {"usage_key": id, "input_tokens": tokens},
+            }),
+        )?;
+    }
+    let metrics = store.reader().setup_metrics(&october()?)?;
+    assert_eq!(
+        metrics
+            .projects
+            .iter()
+            .map(|row| (row.project.as_deref(), row.project_path.as_deref()))
+            .collect::<Vec<_>>(),
+        vec![
+            (Some("api"), Some("/work/one/api")),
+            (Some("api"), Some("/work/two/api")),
+        ]
+    );
     Ok(())
 }
 
