@@ -4602,7 +4602,11 @@ fn insert_fts_evidence_tx(
         .and_then(Value::as_str)
         .or(project_id)
         .unwrap_or("");
-    let branch = payload.get("branch").and_then(Value::as_str).unwrap_or("");
+    let branch = payload
+        .get("message_branch")
+        .or_else(|| payload.get("branch"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let tool = payload
         .get("tool_name")
         .and_then(Value::as_str)
@@ -5126,6 +5130,13 @@ fn search_clause(query: &SearchQuery) -> (String, Vec<SqlValue>) {
         }
     }
     if let Some(project) = query.project.as_deref() {
+        // Shell completion leaves a separator at the end of a folder.
+        let trimmed = project.trim_end_matches(['/', '\\']);
+        let project = if trimmed.is_empty() || trimmed.ends_with(':') {
+            project
+        } else {
+            trimmed
+        };
         // Matches the facet, which names a message's project like the session's.
         sql.push_str(" AND (s.project_id=? OR p.name=? OR p.path IN (?,?) OR EXISTS (SELECT 1 FROM message_fts f LEFT JOIN projects fp ON fp.project_id=f.project WHERE f.session_id=s.session_id AND (f.project=? OR fp.name=? OR fp.path IN (?,?))))");
         for _ in 0..2 {
