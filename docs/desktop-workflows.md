@@ -35,7 +35,8 @@ use; filter it by name and sort by calls, failures or success rate. Open a tool 
 read its calls newest first, starting with failures when there are any, each with
 its native input, output, duration and session. Claude Code is the only harness
 that records interrupts and compactions; the others show them as unknown.
-Corrections are messages that open like one ("no,", "actually", "I said", "não").
+Corrections are messages that open like one ("no,", "actually", "I said", "não"). A Portuguese
+"no" ("in the") is not one.
 
 **Turn time** splits finished turns into the model working and the agent waiting for
 commands, polling (commands that sleep or watch), subagents, you, and other tools.
