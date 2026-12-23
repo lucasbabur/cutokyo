@@ -2984,3 +2984,68 @@ fn sessions_in_t3_codes_own_folders_are_imported_but_not_offered_to_a_terminal()
     );
     Ok(())
 }
+
+/// The sessions a filter finds, as `sessions list` would ask for them.
+fn filtered(
+    world: &World,
+    project: Option<&str>,
+    branch: Option<&str>,
+) -> Result<usize, Box<dyn Error>> {
+    Ok(world
+        .core
+        .search_page(&SearchQuery {
+            project: project.map(str::to_owned),
+            branch: branch.map(str::to_owned),
+            ..SearchQuery::default()
+        })?
+        .sessions
+        .len())
+}
+
+#[test]
+fn a_branch_filter_finds_every_branch_a_claude_session_worked_on() -> TestResult {
+    let world = world()?;
+    let mut later = claude_user(&world.project, "u2", "2026-10-01T11:00:00Z", "carry on");
+    later["gitBranch"] = json!("synthetic-second-branch");
+    let mut lines = claude_lines(&world);
+    lines.push(later);
+    write_claude(&world, &lines)?;
+    run(&world, &[Harness::ClaudeCode])?;
+
+    assert_eq!(filtered(&world, None, Some("synthetic-branch"))?, 1);
+    assert_eq!(filtered(&world, None, Some("synthetic-second-branch"))?, 1);
+    let sessions = all(&world)?;
+    assert_eq!(sessions[0].branch.as_deref(), Some("synthetic-branch"));
+    Ok(())
+}
+
+#[test]
+fn a_branch_filter_finds_a_codex_session_by_the_branch_in_its_header() -> TestResult {
+    let world = world()?;
+    let mut lines = codex_lines(&world, "0.153.0");
+    lines[0]["payload"]["git"] = json!({"branch": "synthetic-codex-branch"});
+    write_codex(&world, &lines)?;
+    run(&world, &[Harness::Codex])?;
+
+    assert_eq!(filtered(&world, None, Some("synthetic-codex-branch"))?, 1);
+    let sessions = all(&world)?;
+    assert_eq!(
+        sessions[0].branch.as_deref(),
+        Some("synthetic-codex-branch")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_project_folder_is_found_with_a_trailing_separator() -> TestResult {
+    let world = world()?;
+    write_claude(&world, &claude_lines(&world))?;
+    run(&world, &[Harness::ClaudeCode])?;
+
+    let folder = world.project.to_string_lossy().into_owned();
+    for spelled in [format!("{folder}/"), "synthetic-project/".to_owned()] {
+        assert_eq!(filtered(&world, Some(&spelled), None)?, 1, "{spelled}");
+    }
+    assert_eq!(filtered(&world, Some("/"), None)?, 0);
+    Ok(())
+}
