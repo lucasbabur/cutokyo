@@ -522,6 +522,28 @@ impl Application {
         crate::inventory_management::reconcile_search_mcp(roots, recovery, command, enabled)
     }
 
+    /// The data directories that the agents' search entries name now.
+    #[must_use]
+    pub fn search_mcp_data_dirs(&self, roots: &InventoryRoots) -> Vec<PathBuf> {
+        crate::inventory_management::search_mcp_data_dirs(roots)
+    }
+
+    /// Whether Cutokyo has yet to register its search server for this release. Only
+    /// `setup` starts on a machine without Cutokyo or after an uninstall.
+    #[must_use]
+    pub fn search_registration_due(&self, paths: &RuntimePaths, setup: bool) -> bool {
+        config::search_registration_due(paths, setup)
+    }
+
+    /// Records that this release registered its search server, or that it was uninstalled.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error when the record cannot be written.
+    pub fn record_search_registration(&self, paths: &RuntimePaths, registered: bool) -> Result<()> {
+        config::record_search_registration(paths, registered)
+    }
+
     /// Returns a serializable contract snapshot for frontend and doctor wiring.
     #[must_use]
     pub fn contract_snapshot(&self) -> ContractSnapshot {
