@@ -19,9 +19,9 @@ use serde_json::{Map, Value};
 
 use super::{
     Discovery, Draft, Factory, Finish, Line, MAX_TEXT_CHARS, MAX_TOOL_CHARS, ScanContext,
-    ScanCursor, ScanOutput, SourceFile, SourceOwner, cap_text, cap_tool_input, finish_scan,
-    meta_object, mtime_seconds, open_turn, parse_timestamp, project_fields, read_chunk,
-    turn_fields,
+    ScanCursor, ScanOutput, SourceFile, SourceOwner, cap_text, cap_tool_input, cap_words,
+    finish_scan, meta_object, mtime_seconds, open_turn, parse_timestamp, project_fields,
+    read_chunk, turn_fields,
 };
 
 /// Parser identity stored on every observation produced here.
@@ -263,7 +263,7 @@ impl Reader<'_> {
                 .find(|line| !line.trim().is_empty())
                 .unwrap_or("");
             self.meta
-                .insert("first_prompt".into(), cap_text(first.trim(), 120).0.into());
+                .insert("first_prompt".into(), cap_words(first, 120).into());
         }
         let id = format!("message:antigravity:{}:{step}", self.key);
         let mut payload = self.base();

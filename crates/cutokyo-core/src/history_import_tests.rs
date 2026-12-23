@@ -647,6 +647,67 @@ fn a_session_opened_with_a_command_is_named_by_what_was_typed() -> TestResult {
 }
 
 #[test]
+fn a_session_named_by_its_first_prompt_ends_at_a_whole_word() -> TestResult {
+    // Both limits, 120 and 200 for `OpenCode`, fall inside "résumé".
+    let prompt = |words: usize| format!("{}résumé, then stop", "word ".repeat(words));
+    let world = world()?;
+    write_claude(
+        &world,
+        &[
+            claude_user(&world.project, "u1", "2026-10-01T10:00:00Z", &prompt(23)),
+            claude_assistant(&world.project, "a1", "2026-10-01T10:00:05Z", "Done.", None),
+        ],
+    )?;
+    write_codex(
+        &world,
+        &[
+            codex_meta(&world, "0.153.4", CODEX_ID, CODEX_ID, &json!("cli")),
+            codex_item(
+                1,
+                "2026-10-01T10:00:02.000Z",
+                &json!({"type":"UserMessage","id":"item-1","content":[{"type":"text","text":prompt(23),"text_elements":[]}]}),
+            ),
+        ],
+    )?;
+    let mut lines = agy_lines();
+    lines[0]["content"] = json!(format!("<USER_REQUEST>\n{}\n</USER_REQUEST>", prompt(23)));
+    agy_transcript(&world, AGY_ID, &lines)?;
+    agy_index(&world)?;
+    let db = opencode_db(&world, "1.18.28", false)?;
+    db.execute(
+        "UPDATE session SET title = 'New session - 2026-12-10T06:32:35.975Z'",
+        [],
+    )?;
+    opencode_add(
+        &db,
+        "msg_1",
+        "prt_1",
+        "user",
+        &prompt(39),
+        1_790_000_001_000,
+    )?;
+    drop(db);
+
+    run(&world, &[])?;
+    let sessions = all(&world)?;
+    assert_eq!(sessions.len(), 4);
+    for session in sessions {
+        let words = if session.harness == Harness::OpenCode {
+            39
+        } else {
+            23
+        };
+        assert_eq!(
+            session.title,
+            Some(format!("{}…", "word ".repeat(words).trim_end())),
+            "{:?}",
+            session.harness
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn growing_transcript_imports_only_appended_lines() -> TestResult {
     let world = world()?;
     let path = write_claude(&world, &claude_lines(&world))?;
