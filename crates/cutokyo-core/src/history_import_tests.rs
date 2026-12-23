@@ -1730,6 +1730,68 @@ fn delete_all_is_not_undone_by_the_next_startup_scan() -> TestResult {
 }
 
 #[test]
+fn delete_all_covers_an_opencode_session_not_imported_yet() -> TestResult {
+    let world = world()?;
+    let db = opencode_db(&world, "1.18.28", false)?;
+    let add = |message: &str, part: &str, text: &str, at: i64| {
+        opencode_add(&db, message, part, "user", text, at)
+    };
+    add("msg_1", "prt_1", "Before delete-all", 1_790_000_001_000)?;
+    world
+        .core
+        .delete_all(crate::store::DELETE_ALL_CONFIRMATION)?;
+    let report = run(&world, &[Harness::OpenCode])?;
+    assert_eq!(report.harnesses[0].skipped_deleted, 1);
+    assert!(all(&world)?.is_empty());
+    // As with the other agents, it stays deleted even if the conversation goes on.
+    add("msg_2", "prt_2", "After delete-all", 4_000_000_000_000)?;
+    run(&world, &[Harness::OpenCode])?;
+    assert!(all(&world)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn deleting_history_covers_events_still_waiting_to_be_stored() -> TestResult {
+    let world = world()?;
+    let mut event = live_claude_message(&world.project)?;
+    world.core.capture(&event)?;
+    world.core.drain()?;
+    let mut wait = |id: &str| -> TestResult {
+        event.observation_id = cutokyo_domain::ObservationId::parse(format!("obs:test:{id}"))?;
+        event.source.native.event_id = Some(id.to_owned());
+        event.payload["message_id"] = format!("message:{id}").into();
+        event.payload["native_message_id"] = id.into();
+        world.core.capture(&event)?;
+        Ok(())
+    };
+
+    wait("before-session-delete")?;
+    let session = all(&world)?.pop().ok_or("session")?.session_id;
+    world.core.delete_session(&session)?;
+    world.core.drain()?;
+    assert!(all(&world)?.is_empty(), "one session");
+
+    wait("before-delete-all")?;
+    assert!(world.core.delete_all("wrong phrase").is_err());
+    world
+        .core
+        .delete_all(crate::store::DELETE_ALL_CONFIRMATION)?;
+    world.core.drain()?;
+    assert!(all(&world)?.is_empty(), "all history");
+
+    // The app stores a backlog in batches; the deletion can arrive between two of them.
+    wait("first-of-backlog")?;
+    wait("second-of-backlog")?;
+    let mut deleted = None;
+    world.core.drain_in_batches(usize::MAX, 1, || {
+        deleted = Some(world.core.delete_all(crate::store::DELETE_ALL_CONFIRMATION));
+    })?;
+    deleted.ok_or("the backlog had one batch")??;
+    assert!(all(&world)?.is_empty(), "during a backlog");
+    Ok(())
+}
+
+#[test]
 fn secrets_are_redacted_before_they_reach_the_store_or_search() -> TestResult {
     let world = world()?;
     let mut lines = claude_lines(&world);

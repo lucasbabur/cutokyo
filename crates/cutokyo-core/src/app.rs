@@ -1210,6 +1210,10 @@ impl LocalCore {
             {
                 return Err(error.clone());
             }
+            // A deletion drained the spool during this pass and already stored the entry.
+            if read.is_err() && !self.spool.is_waiting(entry) {
+                continue;
+            }
             let rejected = match read.and_then(capture_setup::project_native_spool) {
                 Ok(observation) => match self
                     .store
@@ -1484,22 +1488,30 @@ impl LocalCore {
         self.store.apply_retention(plan)
     }
 
-    /// Deletes one exact session transactionally.
+    /// Deletes one exact session transactionally. Events still waiting in the spool are
+    /// stored first: left there, the next drain would bring the session back.
     ///
     /// # Errors
     ///
-    /// Returns not-found or a transactional store error without partial deletion.
+    /// Returns not-found, a drain error, or a transactional store error without partial
+    /// deletion.
     pub fn delete_session(&self, session_id: &SessionId) -> Result<DeletionReceipt> {
+        self.drain()?;
         self.store.delete_session(session_id)
     }
 
     /// Deletes all local history only when the caller provides
-    /// [`crate::store::DELETE_ALL_CONFIRMATION`].
+    /// [`crate::store::DELETE_ALL_CONFIRMATION`]. Covers events still waiting in the
+    /// spool, as [`Self::delete_session`] does.
     ///
     /// # Errors
     ///
-    /// Returns invalid input for a mismatched phrase or a transactional store error.
+    /// Returns invalid input for a mismatched phrase, a drain error, or a transactional
+    /// store error.
     pub fn delete_all(&self, confirmation: &str) -> Result<DeletionReceipt> {
+        if confirmation == crate::store::DELETE_ALL_CONFIRMATION {
+            self.drain()?;
+        }
         self.store.delete_all(confirmation)
     }
 

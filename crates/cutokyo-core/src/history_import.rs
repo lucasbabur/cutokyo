@@ -721,7 +721,9 @@ impl LocalCore {
             };
             let skip = if row.parent_id.is_some() {
                 Some(HistorySourceStatus::SkippedSubagent)
-            } else if policy.is_tombstoned(harness, &row.id) {
+            } else if policy.is_tombstoned(harness, &row.id)
+                || (state.is_none() && policy.predates_delete_all(row.time_updated / 1_000))
+            {
                 Some(HistorySourceStatus::SkippedDeleted)
             } else {
                 None
@@ -919,12 +921,9 @@ fn decide(
         return Some(Action::Deleted);
     }
     let Some(state) = state else {
-        // A delete-all removes every cursor. Sources not modified since then belong to
-        // the deleted history and stay deleted until an explicit restore.
         return policy
-            .floor_epoch
-            .filter(|floor| source.mtime <= *floor)
-            .map(|_| Action::Deleted);
+            .predates_delete_all(source.mtime)
+            .then_some(Action::Deleted);
     };
     if state.status == HistorySourceStatus::SkippedDeleted {
         return None;
