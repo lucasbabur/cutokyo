@@ -37,6 +37,8 @@ use crate::vault::Vault;
 
 /// Current forward-only database schema version.
 pub const DATABASE_SCHEMA_VERSION: u32 = 11;
+/// Field named by the error that refuses a database from a newer Cutokyo.
+pub(crate) const SCHEMA_VERSION_FIELD: &str = "database_schema_version";
 /// Current rebuildable projection derivation version.
 pub const DERIVE_VERSION: u32 = 6;
 /// Busy timeout required on every SQLite connection.
@@ -480,6 +482,26 @@ pub struct ModelUsage {
     pub requests: u64,
     /// Totals over those requests.
     pub totals: UsageTotals,
+}
+
+/// What every retained session of one harness used.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HarnessUsage {
+    /// Coding agent.
+    pub harness: Harness,
+    /// Retained sessions, with or without usage.
+    pub sessions: u64,
+    /// Usage by model and list-price tier; empty when none was reported.
+    pub models: Vec<ModelUsage>,
+}
+
+/// Totals over all retained history.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UsageOverview {
+    /// Harnesses with at least one session.
+    pub harnesses: Vec<HarnessUsage>,
+    /// Sessions whose sources disagreed, newest first, with the channel that won.
+    pub conflicts: Vec<(SessionId, CaptureChannel)>,
 }
 
 /// Safe aggregate row counts permitted in diagnostic bundles.
@@ -1064,19 +1086,6 @@ impl WriterStore {
         session_ids: &[SessionId],
     ) -> Result<BTreeMap<SessionId, Vec<ModelUsage>>> {
         self.reader().model_usage_for(session_ids)
-    }
-
-    /// Per-model usage for sessions whose totals are added up: a request that a forked
-    /// session copied counts once, in the first of the given sessions that has it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a store or contract-decoding error if usage cannot be read.
-    pub fn combined_model_usage_for(
-        &self,
-        session_ids: &[SessionId],
-    ) -> Result<BTreeMap<SessionId, Vec<ModelUsage>>> {
-        self.reader().combined_model_usage_for(session_ids)
     }
 
     /// Returns the applicable price selected by declared source precedence,
@@ -2503,28 +2512,6 @@ impl ReadStore {
         &self,
         session_ids: &[SessionId],
     ) -> Result<BTreeMap<SessionId, Vec<ModelUsage>>> {
-        self.read_model_usage(session_ids, str::to_owned)
-    }
-
-    /// Per-model usage for sessions whose totals are added up: a request that a forked
-    /// session copied counts once, in the first of the given sessions that has it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a store or contract-decoding error if usage cannot be read.
-    pub fn combined_model_usage_for(
-        &self,
-        session_ids: &[SessionId],
-    ) -> Result<BTreeMap<SessionId, Vec<ModelUsage>>> {
-        self.read_model_usage(session_ids, metrics::without_fork_copies_sql)
-    }
-
-    /// `counted` turns the SQL that reads every request into the one whose rows add up.
-    fn read_model_usage(
-        &self,
-        session_ids: &[SessionId],
-        counted: impl Fn(&str) -> String,
-    ) -> Result<BTreeMap<SessionId, Vec<ModelUsage>>> {
         let mut usage: BTreeMap<SessionId, Vec<ModelUsage>> = session_ids
             .iter()
             .map(|session_id| (session_id.clone(), Vec::new()))
@@ -2539,42 +2526,14 @@ impl ReadStore {
                 "SELECT session_id, model, sum(input), sum(output), sum(cache_read), sum(cache_write), sum(cost), count(*)
                  FROM ({requests})
                  GROUP BY session_id, model, {tier} ORDER BY session_id, model, {tier}",
-                requests = counted(&format!(
-                    "SELECT session_id, native_usage_key, model,
-                              sum(value) FILTER (WHERE metric = 'input_tokens') AS input,
-                              sum(value) FILTER (WHERE metric = 'output_tokens') AS output,
-                              sum(value) FILTER (WHERE metric = 'cache_read_tokens') AS cache_read,
-                              sum(value) FILTER (WHERE metric = 'cache_write_tokens') AS cache_write,
-                              sum(value) FILTER (WHERE metric = 'provider_cost_micros') AS cost
-                       FROM usage_values WHERE session_id IN ({placeholders})
-                       GROUP BY session_id, native_usage_key, model"
-                )),
+                requests = requests_sql(&format!("WHERE session_id IN ({placeholders})")),
                 tier = metrics::price_tier_sql("input"),
             ))
             .map_err(|error| sqlite_error("prepare model usage", &error))?;
         let rows = statement
             .query_map(
                 params_from_iter(session_ids.iter().map(SessionId::as_str)),
-                |row| {
-                    let metric = |index| {
-                        row.get::<_, Option<i64>>(index)
-                            .map(|value| value.map(nonnegative_i64_to_u64))
-                    };
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        ModelUsage {
-                            model: row.get(1)?,
-                            requests: nonnegative_i64_to_u64(row.get(7)?),
-                            totals: UsageTotals {
-                                input_tokens: metric(2)?,
-                                output_tokens: metric(3)?,
-                                cache_read_tokens: metric(4)?,
-                                cache_write_tokens: metric(5)?,
-                                provider_cost_micros: metric(6)?,
-                            },
-                        },
-                    ))
-                },
+                model_usage_row,
             )
             .map_err(|error| sqlite_error("read model usage", &error))?;
         for row in rows {
@@ -2586,6 +2545,80 @@ impl ReadStore {
                 .push(model_usage);
         }
         Ok(usage)
+    }
+
+    /// What all retained sessions add up to, per harness that has any. A request that a
+    /// forked session copied counts once.
+    ///
+    /// # Errors
+    ///
+    /// Returns a store or contract-decoding error if history cannot be read.
+    pub fn usage_overview(&self) -> Result<UsageOverview> {
+        let mut connection = open_read_connection(&self.path)?;
+        // One snapshot, so an import cannot land between the counts and the tokens.
+        let transaction = connection
+            .transaction()
+            .map_err(|error| sqlite_error("begin usage overview", &error))?;
+        let mut harnesses = BTreeMap::new();
+        let mut statement = transaction
+            .prepare("SELECT harness, count(*) FROM sessions GROUP BY harness")
+            .map_err(|error| sqlite_error("prepare session counts", &error))?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get(1)?)))
+            .map_err(|error| sqlite_error("read session counts", &error))?;
+        for row in rows {
+            let (harness, sessions) =
+                row.map_err(|error| sqlite_error("decode session counts", &error))?;
+            let usage = HarnessUsage {
+                harness: metrics::decode_harness(&harness)?,
+                sessions: nonnegative_i64_to_u64(sessions),
+                models: Vec::new(),
+            };
+            harnesses.insert(harness, usage);
+        }
+        let mut statement = transaction
+            .prepare(&format!(
+                "SELECT harness, model, sum(input), sum(output), sum(cache_read), sum(cache_write), sum(cost), count(*)
+                 FROM ({requests})
+                 GROUP BY harness, model, {tier} ORDER BY harness, model, {tier}",
+                requests = metrics::without_fork_copies_sql(&requests_sql("")),
+                tier = metrics::price_tier_sql("input"),
+            ))
+            .map_err(|error| sqlite_error("prepare usage overview", &error))?;
+        let rows = statement
+            .query_map([], model_usage_row)
+            .map_err(|error| sqlite_error("read usage overview", &error))?;
+        for row in rows {
+            let (harness, usage) =
+                row.map_err(|error| sqlite_error("decode usage overview", &error))?;
+            if let Some(entry) = harnesses.get_mut(&harness) {
+                entry.models.push(usage);
+            }
+        }
+        let mut statement = transaction
+            .prepare(
+                "SELECT s.session_id, o.channel FROM sessions s
+                 JOIN raw_observations o ON o.observation_id = s.winning_observation_id
+                 WHERE o.confidence = 'conflicting'
+                 ORDER BY s.started_at_epoch DESC, s.session_id",
+            )
+            .map_err(|error| sqlite_error("prepare conflicting sessions", &error))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|error| sqlite_error("read conflicting sessions", &error))?;
+        let conflicts = rows
+            .map(|row| {
+                let (session, channel) =
+                    row.map_err(|error| sqlite_error("decode conflicting sessions", &error))?;
+                Ok((SessionId::parse(session)?, parse_channel(&channel)?))
+            })
+            .collect::<Result<_>>()?;
+        Ok(UsageOverview {
+            harnesses: harnesses.into_values().collect(),
+            conflicts,
+        })
     }
 
     /// Resolves a price only inside its half-open validity interval.
@@ -2963,7 +2996,7 @@ fn refuse_newer_schema(connection: &Connection) -> Result<u32> {
             "database schema is newer than this binary; upgrade Cutokyo instead of opening best-effort",
         )
         .at_field(
-            "database_schema_version",
+            SCHEMA_VERSION_FIELD,
             format!("at most {DATABASE_SCHEMA_VERSION}"),
             version.to_string(),
         ));
@@ -5704,6 +5737,42 @@ fn load_observation_provenance(
                     .map_err(|error| serialization_error("parse provenance coverage", &error))?,
             })
         })
+}
+
+/// One row per request, with its metrics side by side.
+fn requests_sql(filter: &str) -> String {
+    format!(
+        "SELECT session_id, native_usage_key, model,
+                sum(value) FILTER (WHERE metric = 'input_tokens') AS input,
+                sum(value) FILTER (WHERE metric = 'output_tokens') AS output,
+                sum(value) FILTER (WHERE metric = 'cache_read_tokens') AS cache_read,
+                sum(value) FILTER (WHERE metric = 'cache_write_tokens') AS cache_write,
+                sum(value) FILTER (WHERE metric = 'provider_cost_micros') AS cost
+         FROM usage_values {filter}
+         GROUP BY session_id, native_usage_key, model"
+    )
+}
+
+/// Reads who used it, the model, the five metrics and the number of requests.
+fn model_usage_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, ModelUsage)> {
+    let metric = |index| {
+        row.get::<_, Option<i64>>(index)
+            .map(|value| value.map(nonnegative_i64_to_u64))
+    };
+    Ok((
+        row.get(0)?,
+        ModelUsage {
+            model: row.get(1)?,
+            requests: nonnegative_i64_to_u64(row.get(7)?),
+            totals: UsageTotals {
+                input_tokens: metric(2)?,
+                output_tokens: metric(3)?,
+                cache_read_tokens: metric(4)?,
+                cache_write_tokens: metric(5)?,
+                provider_cost_micros: metric(6)?,
+            },
+        },
+    ))
 }
 
 // --- Health ------------------------------------------------------------------------

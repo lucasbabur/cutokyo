@@ -199,7 +199,7 @@ describe("application ownership state", () => {
     const selectionIntent = await base.getOnboarding();
     expect(selectionIntent.complete).toBe(true);
     const history = await base.getDashboard();
-    expect(history.sessions.length).toBeGreaterThan(0);
+    expect(history.harnesses.length).toBeGreaterThan(0);
     const complete = vi.fn(base.completeOnboarding);
     const patch = vi.fn(base.patchSettings);
     const preferences = vi.fn(base.patchDesktopPreferences);

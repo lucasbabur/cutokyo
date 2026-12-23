@@ -1102,19 +1102,76 @@ fn a_request_a_fork_copied_counts_once_when_sessions_are_added_up() -> TestResul
             .filter_map(|model| model.totals.input_tokens)
             .sum::<u64>()
     };
-    let combined = store.combined_model_usage_for(&ids)?;
-    assert_eq!(
-        (input(&combined[&ids[0]]), input(&combined[&ids[1]])),
-        (100, 0)
-    );
-    // Without the original in view, the copy is what is left to count.
-    assert_eq!(
-        input(&store.combined_model_usage_for(&ids[1..])?[&ids[1]]),
-        100
-    );
+    let overview = store.reader().usage_overview()?;
+    assert_eq!(overview.harnesses.len(), 1);
+    assert_eq!(overview.harnesses[0].sessions, 2);
+    assert_eq!(input(&overview.harnesses[0].models), 100);
     // One session on its own still shows everything it used.
     let each = store.model_usage_for(&ids)?;
     assert_eq!((input(&each[&ids[0]]), input(&each[&ids[1]])), (100, 100));
+    Ok(())
+}
+
+#[test]
+fn the_usage_overview_adds_up_every_session_of_each_harness() -> TestResult {
+    let (_root, store) = forked_world()?;
+    let at = "2026-10-21T10:00:00Z";
+    for (session, harness, usage) in [
+        // The same request key in another harness is another request.
+        (
+            "z",
+            Harness::Codex,
+            json!({"usage_key": "req:1", "model": "gpt-a", "input_tokens": 7, "output_tokens": 0}),
+        ),
+        (
+            "w",
+            Harness::Codex,
+            json!({"usage_key": "req:2", "model": "gpt-a", "input_tokens": 3}),
+        ),
+        // Long requests are priced apart, so they stay apart.
+        (
+            "w2",
+            Harness::Codex,
+            json!({"usage_key": "req:3", "model": "gpt-a", "input_tokens": 300_000}),
+        ),
+    ] {
+        let payload = json!({"session_id": session, "usage": usage});
+        observe(&store, session, harness, "usage", at, payload)?;
+    }
+    message(&store, "o1", Harness::OpenCode, "o", "user", "hi", at)?;
+    let overview = store.reader().usage_overview()?;
+    let seen = overview
+        .harnesses
+        .iter()
+        .map(|usage| {
+            let tokens = |model: &crate::store::ModelUsage| {
+                (
+                    model.requests,
+                    model.totals.input_tokens,
+                    model.totals.output_tokens,
+                )
+            };
+            (
+                usage.harness,
+                usage.sessions,
+                usage.models.iter().map(tokens).collect::<Vec<_>>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        seen,
+        vec![
+            (Harness::ClaudeCode, 2, vec![(1, Some(100), Some(5))]),
+            (
+                Harness::Codex,
+                3,
+                vec![(2, Some(10), Some(0)), (1, Some(300_000), None)]
+            ),
+            // No usage reported: unknown, not zero.
+            (Harness::OpenCode, 1, vec![]),
+        ]
+    );
+    assert_eq!(overview.conflicts, vec![]);
     Ok(())
 }
 

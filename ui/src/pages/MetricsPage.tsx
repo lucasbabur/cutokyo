@@ -18,13 +18,7 @@ import {
   formatDateTime,
 } from "../components/Primitives.js";
 import { RouteNotice } from "../components/Notices.js";
-import {
-  formatCompact,
-  formatInteger,
-  formatMicros,
-  MICROS_PER_CENT,
-  listPrice,
-} from "../domain/reconcile.js";
+import { costText, formatCompact, formatInteger } from "../domain/reconcile.js";
 import { routeHref } from "../router.js";
 import {
   FilterBar,
@@ -684,14 +678,6 @@ function McpServers({ metrics }: { readonly metrics: SetupMetrics }) {
   );
 }
 
-/** Cost at list prices; "≥" when some of the usage has no known price. */
-function costText(project: SetupMetrics["projects"][number]): string {
-  const cost = listPrice(project.models);
-  if (cost === null) return "—";
-  if (!cost.complete && cost.micros < MICROS_PER_CENT) return "> $0.00";
-  return `${cost.complete ? "" : "≥ "}${formatMicros(cost.micros)}`;
-}
-
 function Projects({ metrics }: { readonly metrics: SetupMetrics }) {
   const names = metrics.projects.map((row) => row.project);
   const shared = (name: string | null) =>
@@ -744,7 +730,7 @@ function Projects({ metrics }: { readonly metrics: SetupMetrics }) {
                 <td className="numeric">{formatInteger(row.sessions)}</td>
                 <td className="numeric">{formatCompact(row.inputTokens)}</td>
                 <td className="numeric">{formatCompact(row.outputTokens)}</td>
-                <td className="numeric">{costText(row)}</td>
+                <td className="numeric">{costText(row.models) ?? "—"}</td>
                 <td className="numeric">{durationText(row.busySeconds)}</td>
                 <td className="numeric">
                   {durationText(row.personWaitSeconds)}

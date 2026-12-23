@@ -38,7 +38,7 @@ describe("isolated browser fixtures", () => {
   it("starts onboarding and empty history without synthetic dashboard totals", async () => {
     const client = createBrowserFixtureClient("onboarding-empty");
     expect((await client.getBootstrap()).onboardingComplete).toBe(false);
-    expect((await client.getDashboard()).sessions).toEqual([]);
+    expect((await client.getDashboard()).harnesses).toEqual([]);
     expect((await client.searchSessions(ALL)).sessions).toEqual([]);
   });
 

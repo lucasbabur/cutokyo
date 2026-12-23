@@ -111,7 +111,7 @@ export interface CompleteOnboardingRequest {
   readonly analysisEgressEnabled: false;
 }
 
-export interface UsageRecord {
+interface UsageRecord {
   readonly nativeUsageKey: string;
   readonly harness: Harness;
   readonly model: string | null;
@@ -401,9 +401,17 @@ interface SourceConflict {
   readonly reason: string;
 }
 
+/** What every stored session of one harness used. */
+export interface HarnessUsage {
+  readonly harness: Harness;
+  readonly sessions: number;
+  /** Empty when no session reported usage. */
+  readonly models: readonly ModelTokens[];
+}
+
 export interface DashboardResponse {
   readonly meta: RouteMeta;
-  readonly sessions: readonly SessionRecord[];
+  readonly harnesses: readonly HarnessUsage[];
   readonly quotas: readonly QuotaFact[];
   readonly contextBreakdown: {
     readonly instructionsTokens: number | null;
@@ -416,7 +424,6 @@ export interface DashboardResponse {
   } | null;
   readonly conflicts: readonly SourceConflict[];
   /** Every stored session; `sessions` holds only the latest 500. */
-  readonly totalSessions: number;
 }
 
 export interface SessionMatch {

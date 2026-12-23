@@ -766,6 +766,37 @@ fn doctor_reports_schema_persisted_health_and_health_file_failures()
     Ok(())
 }
 
+/// The desktop app and an npm install can differ: one migrates, the other then refuses.
+#[test]
+fn doctor_says_to_update_when_a_newer_cutokyo_migrated_the_history()
+-> Result<(), Box<dyn std::error::Error>> {
+    let world = tempfile::tempdir()?;
+    let root = world.path();
+    assert_command_succeeded(&invoke(root, &["setup"])?);
+    assert_command_succeeded(&invoke(root, &["drain"])?);
+    // SQLite keeps `user_version`, the schema number, at byte 60 of the file.
+    let database = root.join("data/cutokyo.db");
+    let mut bytes = fs::read(&database)?;
+    bytes[60..64].copy_from_slice(&9_999_u32.to_be_bytes());
+    fs::write(&database, bytes)?;
+    let output = invoke(root, &["doctor", "--json"])?;
+    assert_eq!(output.status.code(), Some(78));
+    let value = decode(&output)?;
+    let schema = value["data"]["checks"]
+        .as_array()
+        .and_then(|checks| checks.iter().find(|check| check["id"] == "schema"))
+        .ok_or("schema check")?;
+    assert_eq!(schema["status"], "fail");
+    for (field, expected) in [
+        ("message", "newer Cutokyo"),
+        ("remediation", "update this Cutokyo"),
+    ] {
+        let text = schema[field].as_str().unwrap_or_default();
+        assert!(text.contains(expected), "{schema}");
+    }
+    Ok(())
+}
+
 #[test]
 fn doctor_healthy_initialized_world_distinguishes_readiness()
 -> Result<(), Box<dyn std::error::Error>> {

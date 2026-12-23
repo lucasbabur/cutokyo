@@ -284,7 +284,11 @@ const baseDashboard: DashboardResponse = {
     ],
     generatedAt: FIXTURE_NOW,
   },
-  sessions: dashboardSessions,
+  harnesses: dashboardSessions.map(({ harness, usage }) => ({
+    harness,
+    sessions: 1,
+    models: usage,
+  })),
   quotas: [
     {
       name: "Claude 5-hour window",
@@ -324,7 +328,6 @@ const baseDashboard: DashboardResponse = {
         "Both observations carry the same native request key, so the lower-priority source remains evidence but is not added again.",
     },
   ],
-  totalSessions: dashboardSessions.length,
 };
 
 const baseInventory: InventoryResponse = {
@@ -1105,9 +1108,8 @@ export function createScenario(caseName: string | null): FixtureState {
             : [],
         generatedAt: FIXTURE_NOW,
       },
-      sessions: [],
+      harnesses: [],
       conflicts: [],
-      totalSessions: 0,
     };
   }
   if (caseName === "onboarding-empty") {

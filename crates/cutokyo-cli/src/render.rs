@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use serde_json::Value;
+use time::{OffsetDateTime, UtcOffset, format_description::well_known::Rfc3339};
 
 /// Text for one finished command.
 pub(crate) fn text(command: &str, data: &Value) -> String {
@@ -77,8 +78,16 @@ fn field<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or("unknown")
 }
 
+/// The same instant in UTC: Antigravity's times keep the offset they were written with.
+fn utc(at: &str) -> String {
+    OffsetDateTime::parse(at, &Rfc3339)
+        .ok()
+        .and_then(|time| time.to_offset(UtcOffset::UTC).format(&Rfc3339).ok())
+        .unwrap_or_else(|| at.to_owned())
+}
+
 fn push_session(out: &mut String, session: &Value) {
-    let started: String = field(session, "started_at")
+    let started: String = utc(field(session, "started_at"))
         .replace('T', " ")
         .chars()
         .take(16)
@@ -220,5 +229,15 @@ mod tests {
             text("sessions.search", &data),
             "2026-12-16 05:20 UTC  codex  proj (main)\n  Fix it\n  > …please fix it\n  s-1\n\n1 session\n"
         );
+    }
+
+    #[test]
+    fn a_session_start_with_an_offset_is_shown_in_utc() {
+        let line = |started: &str| {
+            let data = json!([{"session_id": "s", "started_at": started}]);
+            text("sessions.list", &data)
+        };
+        assert!(line("2026-12-22T22:30:00-03:00").starts_with("2026-12-23 01:30 UTC"));
+        assert!(line("2026-12-23T01:30:00Z").starts_with("2026-12-23 01:30 UTC"));
     }
 }

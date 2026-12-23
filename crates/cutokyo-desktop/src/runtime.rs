@@ -142,13 +142,11 @@ async fn apply_capture_setup(
     .map_err(|error| format!("Capture setup worker failed: {error}"))?
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "Tauri implements `CommandArg` for `State`, not `&State`"
-)]
 #[tauri::command]
-fn dashboard_query(state: tauri::State<'_, DesktopService>) -> Result<Value, String> {
-    state.dashboard()
+async fn dashboard_query(app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<DesktopService>().dashboard())
+        .await
+        .map_err(|error| format!("Overview worker failed: {error}"))?
 }
 
 #[tauri::command]
