@@ -7,6 +7,7 @@
 //! installers and common package managers write to.
 
 use std::{
+    cmp::Ordering,
     ffi::OsString,
     path::{Path, PathBuf},
 };
@@ -69,17 +70,60 @@ pub fn stable_cli_path(executable: &Path, data_dir: &Path) -> PathBuf {
     }
 }
 
-/// Copies `executable` to [`stable_cli_path`] unless it is already identical,
-/// and returns that path.
+/// Copies `executable`, a CLI of this release, to [`stable_cli_path`] and returns that
+/// path. An identical copy is left alone, and so is one from a newer release: it may be
+/// the only one that can read history a newer release migrated.
 ///
 /// # Errors
 /// Returns the I/O error when the copy cannot be read, written or renamed.
 pub fn stable_cli(executable: &Path, data_dir: &Path) -> std::io::Result<PathBuf> {
     let path = stable_cli_path(executable, data_dir);
-    if path == executable {
+    if path == executable || compare_with_this_release(&path) == Some(Ordering::Greater) {
         return Ok(path);
     }
     refresh_stable_copy(executable, &path)
+}
+
+/// Replaces the copy agents run (see [`stable_cli`]) when it is from an older release than
+/// `executable`, a CLI of this release. An update that replaces only the CLI would
+/// otherwise leave hooks and the search server on the old one. Never creates the copy, and
+/// leaves alone one whose version is unknown. Returns whether it was replaced.
+///
+/// # Errors
+/// Returns the I/O error when the copy cannot be read, written or renamed.
+pub fn refresh_older_cli(executable: &Path, data_dir: &Path) -> std::io::Result<bool> {
+    let path = stable_cli_path(executable, data_dir);
+    if path == executable || compare_with_this_release(&path) != Some(Ordering::Less) {
+        return Ok(false);
+    }
+    refresh_stable_copy(executable, &path)?;
+    Ok(true)
+}
+
+/// How the release of the CLI at `path` compares with this one, or `None` when it is
+/// absent or does not say.
+fn compare_with_this_release(path: &Path) -> Option<Ordering> {
+    use crate::adapters::claude_code::{CommandRunner as _, SystemCommandRunner};
+    if !path.is_file() {
+        return None;
+    }
+    let output = SystemCommandRunner.run(path, &["--version"]).ok()?;
+    if output.exit_code != Some(0) {
+        return None;
+    }
+    let printed = std::str::from_utf8(&output.stdout).ok()?;
+    let version = release_numbers(printed.trim().strip_prefix("cutokyo ")?)?;
+    Some(version.cmp(&release_numbers(env!("CARGO_PKG_VERSION"))?))
+}
+
+/// `major.minor.patch`, without a pre-release or build suffix.
+fn release_numbers(version: &str) -> Option<[u64; 3]> {
+    let numbers = version.split(['-', '+']).next()?;
+    let parts = numbers
+        .split('.')
+        .map(|part| part.parse().ok())
+        .collect::<Option<Vec<u64>>>()?;
+    parts.try_into().ok()
 }
 
 /// Copies `source` to `destination` atomically unless it is already identical.
@@ -194,6 +238,16 @@ mod tests {
                 .all(|directory| directory.is_dir())
         );
     }
+
+    #[test]
+    fn release_numbers_compare_as_numbers() {
+        assert!(release_numbers("0.10.0") > release_numbers("0.9.9"));
+        assert_eq!(release_numbers("1.2.3-rc.1+build"), Some([1, 2, 3]));
+        for unknown in ["", "1.2", "1.2.3.4", "1.x.3"] {
+            assert_eq!(release_numbers(unknown), None, "{unknown}");
+        }
+    }
+
     #[test]
     fn stable_cli_copy_refreshes_only_when_the_bundle_changes()
     -> Result<(), Box<dyn std::error::Error>> {

@@ -1622,6 +1622,57 @@ fn mcp_toggle_and_uninstall_manage_the_agent_registrations()
     Ok(())
 }
 
+/// Agents run `<data dir>/bin/cutokyo` where a CLI's own path is not stable.
+#[cfg(unix)]
+#[test]
+fn a_newer_cli_replaces_the_older_copy_agents_run_and_never_the_reverse()
+-> Result<(), Box<dyn std::error::Error>> {
+    use std::os::unix::fs::PermissionsExt as _;
+    let directory = tempfile::tempdir()?;
+    let root = directory.path();
+    let copy = root.join("data/bin/cutokyo");
+    let run = |arguments: &[&str]| -> Result<(), Box<dyn std::error::Error>> {
+        assert_command_succeeded(&invoke(root, arguments)?);
+        Ok(())
+    };
+    fs::create_dir_all(root.join("home"))?;
+    run(&["setup"])?;
+    run(&["drain"])?;
+    assert!(!copy.exists(), "nothing runs a copy yet");
+
+    fs::create_dir_all(copy.parent().ok_or("parent")?)?;
+    let release = |version: &str| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let script = format!("#!/bin/sh\necho '{version}'\n");
+        fs::write(&copy, &script)?;
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o755))?;
+        Ok(script.into_bytes())
+    };
+    let this = fs::read(binary())?;
+    for command in [
+        &["drain"][..],
+        &["sessions", "list"],
+        &["mcp", "serve", "--once"],
+    ] {
+        release("cutokyo 0.0.9")?;
+        run(command)?;
+        assert!(fs::read(&copy)? == this, "{command:?} left the older copy");
+    }
+    let older = release("cutokyo 0.0.9")?;
+    run(&["setup", "--dry-run"])?;
+    assert_eq!(fs::read(&copy)?, older, "a setup preview writes nothing");
+
+    let unknown = release("something else")?;
+    run(&["drain"])?;
+    assert_eq!(fs::read(&copy)?, unknown);
+
+    // `mcp enable` installs the copy, but never over a newer release.
+    let newer = release("cutokyo 9999.0.0")?;
+    run(&["drain"])?;
+    run(&["mcp", "enable"])?;
+    assert_eq!(fs::read(&copy)?, newer);
+    Ok(())
+}
+
 #[test]
 fn sync_and_inventory_read_the_named_project() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;

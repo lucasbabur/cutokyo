@@ -466,6 +466,7 @@ fn main() -> ExitCode {
         status = "started",
         "command lifecycle"
     );
+    refresh_agent_cli(&paths, cli.command.as_ref());
     let outcome = run(&app, &paths, &overrides, cli.command);
     let exit = match outcome {
         Ok(success) => {
@@ -496,12 +497,28 @@ fn main() -> ExitCode {
     exit
 }
 
-fn initialize_logging(
-    paths: &RuntimePaths,
-    json: bool,
-    command: Option<&CliCommand>,
-) -> Option<logging::LogGuard> {
-    if matches!(
+/// Keeps the `cutokyo` that agents run from staying on an older release after an update
+/// that replaced only this one. Runs first: the command may migrate history, which the
+/// older release then refuses to read.
+fn refresh_agent_cli(paths: &RuntimePaths, command: Option<&CliCommand>) {
+    if leaves_no_files(command) || matches!(command, None | Some(CliCommand::Hook)) {
+        return;
+    }
+    let refreshed = std::env::current_exe().and_then(|executable| {
+        cutokyo_core::executables::refresh_older_cli(&executable, &paths.data_dir)
+    });
+    match refreshed {
+        Ok(true) => info!(status = "refreshed", "agents run this release now"),
+        Ok(false) => {}
+        Err(error) => errln!(
+            "cutokyo: agents still run an older Cutokyo, which could not be replaced ({error}). Run `cutokyo capture-setup --harness <name>` to try again."
+        ),
+    }
+}
+
+/// Previews promise to write nothing, and helpers inside an agent's session stay quiet.
+const fn leaves_no_files(command: Option<&CliCommand>) -> bool {
+    matches!(
         command,
         Some(
             CliCommand::Setup { dry_run: true }
@@ -509,7 +526,15 @@ fn initialize_logging(
                 | CliCommand::NativeHook { .. }
                 | CliCommand::ResumeTerminal { .. }
         )
-    ) {
+    )
+}
+
+fn initialize_logging(
+    paths: &RuntimePaths,
+    json: bool,
+    command: Option<&CliCommand>,
+) -> Option<logging::LogGuard> {
+    if leaves_no_files(command) {
         return None;
     }
     match logging::initialize(paths) {
