@@ -177,6 +177,23 @@ pub(crate) fn cap_text(text: &str, max_chars: usize) -> (String, bool) {
     }
 }
 
+/// Shortens text to whole words followed by "…", which counts toward the limit.
+/// A first word that does not fit is cut on a character boundary.
+pub(crate) fn cap_words(text: &str, max_chars: usize) -> String {
+    let text = text.trim();
+    if !cap_text(text, max_chars).1 {
+        return text.to_owned();
+    }
+    let (head, _) = cap_text(text, max_chars.saturating_sub(1));
+    let ends_a_word = text[head.len()..].starts_with(char::is_whitespace);
+    let end = if ends_a_word {
+        head.len()
+    } else {
+        head.rfind(char::is_whitespace).unwrap_or(head.len())
+    };
+    format!("{}…", head[..end].trim_end())
+}
+
 /// Caps one tool input: shell commands keep inline programs whole, others stay small.
 pub(crate) fn cap_tool_input(tool_name: &str, input: &Value) -> Value {
     let max_chars = if matches!(
@@ -759,6 +776,25 @@ pub(crate) fn finish_scan(finish: Finish<'_>) -> ScanOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shortened_text_ends_at_the_last_whole_word_that_fits() {
+        for (text, expected) in [
+            ("  fits whole \n", "fits whole"),
+            ("exactly 10", "exactly 10"),
+            ("one two résumé", "one two…"),
+            // "résumé" fits only when the "…" after it does too.
+            ("ab résumé cd", "ab résumé…"),
+            ("abc résumé cd", "abc…"),
+            ("one \t\n two three", "one…"),
+            ("éééééééééééé", "ééééééééé…"),
+            ("🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀🦀", "🦀🦀🦀🦀🦀🦀🦀🦀🦀…"),
+        ] {
+            let short = cap_words(text, 10);
+            assert_eq!(short, expected);
+            assert!(short.chars().count() <= 10);
+        }
+    }
 
     #[test]
     fn shell_inputs_keep_inline_programs_that_other_inputs_cap() {

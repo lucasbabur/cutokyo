@@ -19,9 +19,10 @@ use serde_json::{Map, Value};
 
 use super::{
     Discovery, Draft, Factory, Finish, MAX_TEXT_CHARS, MAX_TOOL_CHARS, ScanContext, ScanCursor,
-    ScanOutput, SourceFile, SourceOwner, already_read, cap_text, cap_tool_input, content_text,
-    finish_scan, meta_object, mtime_seconds, open_turn, parse_timestamp, portable, project_fields,
-    read_chunk, remember_pending, sha256_hex, take_pending, turn_fields, version_in_families,
+    ScanOutput, SourceFile, SourceOwner, already_read, cap_text, cap_tool_input, cap_words,
+    content_text, finish_scan, meta_object, mtime_seconds, open_turn, parse_timestamp, portable,
+    project_fields, read_chunk, remember_pending, sha256_hex, take_pending, turn_fields,
+    version_in_families,
 };
 
 /// How Claude marks a session that T3 Code started.
@@ -409,7 +410,7 @@ impl Reader<'_> {
                 .find(|line| !line.trim().is_empty())
                 .unwrap_or("");
             self.meta
-                .insert("first_prompt".into(), cap_text(first.trim(), 120).0.into());
+                .insert("first_prompt".into(), cap_words(first, 120).into());
         }
         let mut extra = Map::new();
         extra.insert("role".into(), parts.role.into());

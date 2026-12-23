@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 use super::{
     Discovery, Draft, Factory, Finish, Line, MAX_TEXT_CHARS, MAX_TOOL_CHARS, MAX_UNSUPPORTED_LINES,
     ScanContext, ScanCursor, ScanOutput, SourceFile, SourceOwner, already_read, cap_json, cap_text,
-    cap_tool_input, content_text, finish_scan, meta_object, mtime_seconds, open_turn,
+    cap_tool_input, cap_words, content_text, finish_scan, meta_object, mtime_seconds, open_turn,
     parse_timestamp, portable, project_fields, read_chunk, sha256_hex, turn_fields,
     version_in_families,
 };
@@ -279,7 +279,7 @@ impl Reader<'_> {
                 .find(|line| !line.trim().is_empty())
                 .unwrap_or("");
             self.meta
-                .insert("first_prompt".into(), cap_text(first.trim(), 120).0.into());
+                .insert("first_prompt".into(), cap_words(first, 120).into());
         }
         let id = message_id(self.key, parts.role, parts.turn, &text);
         // A turn is reported both as a response item and as a completed item.
