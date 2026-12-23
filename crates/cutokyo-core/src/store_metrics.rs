@@ -137,7 +137,7 @@ const OUTPUT_ERROR_PHRASES: [&str; 7] = [
 ];
 /// Claude Code native IDs are global, so a forked session's copied history repeats
 /// them. Other harnesses key facts by file offset or digest, which repeat by chance.
-const FORKING_HARNESS: &str = "claude_code";
+pub(super) const FORKING_HARNESS: &str = "claude_code";
 /// A tool call's output as stored: a JSON string, so its text starts at the second
 /// character. Matching the encoded text skips a JSON parse per check, and is exact
 /// because no blocked prefix or error phrase holds a character JSON escapes.

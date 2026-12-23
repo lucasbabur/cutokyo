@@ -1185,6 +1185,42 @@ fn forked_copies_refusals_and_output_errors_are_counted_apart() -> TestResult {
     Ok(())
 }
 
+/// The Tool calls panel and the tool error rate describe the same calls.
+#[test]
+fn tool_statistics_and_samples_count_a_forked_copy_once() -> TestResult {
+    use crate::store::{ToolCallFilter, ToolCallOutcome, ToolCallSampleQuery};
+    let (_root, store) = forked_world()?;
+    let reader = store.reader();
+    let metrics = reader.setup_metrics(&october()?)?;
+    for filter in [
+        ToolCallFilter::default(),
+        ToolCallFilter {
+            from: Some(Timestamp::parse("2026-10-01T00:00:00Z")?),
+            harness: Some(Harness::ClaudeCode),
+        },
+    ] {
+        let stats = reader.tool_call_stats(&filter)?;
+        assert_eq!(
+            (stats[0].total, stats[0].failed),
+            (
+                metrics.harnesses[0].finished_tool_calls,
+                metrics.harnesses[0].failed_tool_calls
+            )
+        );
+        let page = reader.tool_call_samples(&ToolCallSampleQuery {
+            tool_name: "Bash".to_owned(),
+            outcome: ToolCallOutcome::Failed,
+            filter,
+            offset: 0,
+            limit: 50,
+        })?;
+        assert_eq!((page.total, page.samples.len()), (2, 2));
+        // The kept copy is the original's.
+        assert_eq!(page.samples[1].session_id.as_str(), "x");
+    }
+    Ok(())
+}
+
 #[test]
 fn warmup_ends_after_ten_calls_and_programs_are_new_once() -> TestResult {
     let (_root, store) = forked_world()?;
