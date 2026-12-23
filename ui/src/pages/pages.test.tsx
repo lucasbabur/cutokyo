@@ -692,6 +692,47 @@ describe("desktop route components", () => {
     expect((await base.getBootstrap()).onboardingComplete).toBe(false);
   });
 
+  it("shows a changed file unaltered and lets it wrap only between folders", async () => {
+    const base = createBrowserFixtureClient("onboarding-empty");
+    const targets = [
+      "/Users/me/my-lab (old)/.config/hooks.json (owned hook entries only)",
+      String.raw`C:\Users\me\hooks.json (owned hook entries only)`,
+    ];
+    const user = userEvent.setup();
+    renderWithClient(
+      {
+        ...base,
+        previewCaptureSetup: async (...request) => ({
+          ...(await base.previewCaptureSetup(...request)),
+          targets,
+        }),
+      },
+      <OnboardingPage mode="onboarding" onComplete={() => undefined} />,
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: "More actions for Claude Code",
+      }),
+    );
+    await user.click(
+      screen.getByRole("menuitem", { name: "Install Claude Code" }),
+    );
+    const files = within(
+      await screen.findByLabelText("Files that change"),
+    ).getAllByRole("listitem");
+    expect(files.map((file) => file.textContent)).toEqual(targets);
+    expect(
+      files.map((file) =>
+        [...file.querySelectorAll(".path-name")].map(
+          (name) => name.textContent,
+        ),
+      ),
+    ).toEqual([
+      ["/", "Users/", "me/", "my-lab (old)/", ".config/", "hooks.json"],
+      ["C:\\", "Users\\", "me\\", "hooks.json"],
+    ]);
+  });
+
   it("confirms one pending setup token once and only continues after verified capture", async () => {
     const base = createBrowserFixtureClient("onboarding-empty");
     let release: (() => void) | undefined;

@@ -49,6 +49,39 @@ fn spec(root: &Path, harness: Harness) -> std::result::Result<CaptureSetupSpec, 
     })
 }
 
+#[test]
+fn a_preview_names_every_file_by_its_full_path() -> TestResult {
+    let app = Application::new();
+    for harness in [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Antigravity,
+    ] {
+        let root = tempfile::tempdir()?;
+        let spec = spec(root.path(), harness)?;
+        let files = match harness {
+            Harness::ClaudeCode => vec![spec.roots.claude.join("settings.json")],
+            Harness::Codex => vec![
+                spec.roots.codex.join("hooks.json"),
+                spec.roots.codex.join("config.toml"),
+            ],
+            Harness::OpenCode => vec![spec.roots.opencode.join("plugins").join("cutokyo.ts")],
+            Harness::Antigravity => vec![spec.roots.antigravity.join("hooks.json")],
+        };
+        let plan = app.preview_capture_setup(spec, CaptureSetupOperation::Install)?;
+        let targets = &plan.preview.targets;
+        assert_eq!(targets.len(), files.len(), "{targets:?}");
+        for (target, file) in targets.iter().zip(files) {
+            assert!(
+                target.starts_with(&format!("{} (", file.display())),
+                "{target}"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Version 0.1.1 registered the `AppImage`'s temporary mount, which is gone after it closes.
 #[test]
 fn installed_capture_follows_a_moved_receiver() -> TestResult {

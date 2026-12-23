@@ -58,7 +58,7 @@ pub struct CaptureSetupPreview {
     pub operation: CaptureSetupOperation,
     /// Observed native executable version.
     pub version: String,
-    /// Logical targets, without config contents.
+    /// Full path of each file that changes and which part of it, without its contents.
     pub targets: Vec<String>,
     /// Planned operations in execution order.
     pub actions: Vec<String>,
@@ -488,6 +488,11 @@ fn nothing_to_repair(preview: &mut CaptureSetupPreview, installed: bool) -> bool
     true
 }
 
+/// One preview line: where Cutokyo writes, then what it touches there.
+fn target(path: &Path, part: &str) -> String {
+    format!("{} ({part})", path.display())
+}
+
 fn preview_claude(
     spec: &CaptureSetupSpec,
     preview: &mut CaptureSetupPreview,
@@ -524,9 +529,10 @@ fn preview_claude(
             "Claude Code settings are invalid. Repair settings.json before installing; no native file changed.",
         ));
     }
-    preview
-        .targets
-        .push("Claude Code user settings.json (owned hook entries only)".into());
+    preview.targets.push(target(
+        &spec.roots.claude.join("settings.json"),
+        "owned hook entries only",
+    ));
     preview.actions = plan
         .actions
         .iter()
@@ -581,14 +587,15 @@ fn preview_codex(
     if nothing_to_repair(preview, phase == Some(SetupPhase::Active)) {
         return Ok(AdapterPlan::Noop);
     }
-    preview
-        .targets
-        .push("Codex user hooks.json (owned hook entries only)".into());
+    preview.targets.push(target(
+        &spec.roots.codex.join("hooks.json"),
+        "owned hook entries only",
+    ));
     if preview.operation != CaptureSetupOperation::Uninstall && !preview.recovery_pending {
-        preview.targets.push(
-            "Codex hook trust for Cutokyo's entries only, recorded by Codex itself in config.toml"
-                .into(),
-        );
+        preview.targets.push(target(
+            &spec.roots.codex.join("config.toml"),
+            "hook trust for Cutokyo's entries only, recorded by Codex itself",
+        ));
     }
     if preview.operation == CaptureSetupOperation::Uninstall
         || (preview.operation == CaptureSetupOperation::Recover
@@ -627,6 +634,7 @@ fn preview_opencode(
     preview: &mut CaptureSetupPreview,
 ) -> Result<AdapterPlan> {
     let setup = opencode_setup(spec);
+    let plugin = target(&setup.plugin_path(), "dedicated owned file");
     let installed = setup.installed()?;
     // An edited or deleted plugin fails verification with an error.
     preview.verified = match setup.verify() {
@@ -649,9 +657,7 @@ fn preview_opencode(
         mode
     }) {
         Err(_) if installed && !preview.verified && mode != SetupMode::Uninstall => {
-            preview
-                .targets
-                .push("OpenCode auto-loaded plugins/cutokyo.ts (dedicated owned file)".into());
+            preview.targets.push(plugin);
             preview
                 .actions
                 .push("Keep a copy of the changed plugin, then install it again".into());
@@ -663,9 +669,7 @@ fn preview_opencode(
     if nothing_to_repair(preview, installed) {
         return Ok(AdapterPlan::Noop);
     }
-    preview
-        .targets
-        .push("OpenCode auto-loaded plugins/cutokyo.ts (dedicated owned file)".into());
+    preview.targets.push(plugin);
     preview.actions = plan
         .actions
         .iter()
@@ -734,9 +738,10 @@ fn preview_antigravity(
     let installed = antigravity_installed(spec)?;
     let wanted = antigravity_wanted(spec)?;
     preview.verified = antigravity_verified(spec)?;
-    preview
-        .targets
-        .push("Antigravity user hooks.json (the \"cutokyo\" hook entry only)".into());
+    preview.targets.push(target(
+        &antigravity_hooks_path(spec),
+        "the \"cutokyo\" hook entry only",
+    ));
     preview.disclosure.push_str(" Antigravity hooks capture prompts and tool calls; replies and token usage arrive from its transcripts. PreToolUse is never registered, so Cutokyo cannot block a tool call.");
     if nothing_to_repair(preview, installed.is_some()) {
         return Ok(AdapterPlan::Noop);
