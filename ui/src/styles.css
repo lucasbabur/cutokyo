@@ -2402,6 +2402,12 @@
     display: block;
   }
 
+  .path-name {
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
   .note-list {
     display: grid;
     gap: 4px;

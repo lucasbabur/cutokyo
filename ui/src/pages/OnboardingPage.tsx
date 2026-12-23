@@ -92,6 +92,22 @@ function RowMenu({
   );
 }
 
+/** A changed file. Its path wraps between folders, not at a hyphen inside a name. */
+function TargetPath({ target }: { readonly target: string }) {
+  const part = target.lastIndexOf(" (");
+  const path = part === -1 ? target : target.slice(0, part);
+  return (
+    <code>
+      {(path.match(/[^/\\]*[/\\]|[^/\\]+$/g) ?? []).map((name, index) => (
+        <span key={index} className="path-name">
+          {name}
+        </span>
+      ))}
+      {target.slice(path.length)}
+    </code>
+  );
+}
+
 export function OnboardingPage({
   mode,
   onComplete,
@@ -429,7 +445,7 @@ export function OnboardingPage({
             <ul className="note-list" aria-label="Files that change">
               {preview.targets.map((target) => (
                 <li key={target}>
-                  <code>{target}</code>
+                  <TargetPath target={target} />
                 </li>
               ))}
             </ul>
