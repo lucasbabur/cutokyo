@@ -618,7 +618,16 @@ impl ClaudeSetup {
             .as_ref()
             .is_some_and(|digest| current.content_digest().as_ref() == Some(digest))
             && current.mode() == state.config_after_mode;
-        if matches_completed_install && state.config_was_missing {
+        // A reinstall also completes over settings edited since the first install. Only
+        // the original plus our hooks may be swapped for the original file.
+        let without_hooks = parse_settings_or_empty(current.bytes().unwrap_or_default())?;
+        remove_managed_hooks(&without_hooks, state, all_owned);
+        let without_hooks = without_hooks.to_serde_value();
+        let is_original = |original: &[u8]| {
+            parse_settings_or_empty(original)
+                .is_ok_and(|original| original.to_serde_value() == without_hooks)
+        };
+        if matches_completed_install && state.config_was_missing && is_original(b"") {
             remove_file_checked(&self.config_path, &current, "Claude settings")?;
             return Ok(all_owned.len());
         }
@@ -630,6 +639,7 @@ impl ClaudeSetup {
             )?;
             if backup.content_digest() == state.backup_sha256
                 && let FileSnapshot::Regular { bytes, .. } = backup
+                && is_original(&bytes)
             {
                 atomic_write_checked(
                     &self.config_path,
@@ -1873,6 +1883,68 @@ mod tests {
         version("3.0.0")?.uninstall()?;
         assert_eq!(count("/synthetic/cutokyo")?, 0);
         assert_eq!(count(other)?, 1, "another installation's hook is not ours");
+        Ok(())
+    }
+
+    /// An update reinstalls the hooks over settings the person kept editing.
+    #[test]
+    fn uninstall_after_an_update_keeps_settings_edited_since_the_first_install()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for original in [None, Some("{\n  \"theme\": \"dark\"\n}\n")] {
+            let temporary = tempdir()?;
+            let config = config_path(temporary.path());
+            fs::create_dir_all(config.parent().ok_or("missing parent")?)?;
+            if let Some(original) = original {
+                fs::write(&config, original)?;
+            }
+            let version = |version: &str| {
+                ClaudeSetup::new(
+                    &config,
+                    temporary.path().join("state"),
+                    format!("/synthetic/cutokyo native-hook --version {version}"),
+                )
+            };
+            version("1.0.0")?.apply()?;
+            let installed = fs::read_to_string(&config)?;
+            fs::write(&config, installed.replacen('{', "{\"model\": \"opus\",", 1))?;
+            version("2.0.0")?.apply()?;
+            version("2.0.0")?.uninstall()?;
+
+            let left: serde_json::Value = serde_json::from_slice(&fs::read(&config)?)?;
+            let expected = if original.is_some() {
+                serde_json::json!({"model": "opus", "theme": "dark"})
+            } else {
+                serde_json::json!({"model": "opus"})
+            };
+            assert_eq!(left, expected);
+        }
+        Ok(())
+    }
+
+    /// Without edits, the same update still ends in the exact original file.
+    #[test]
+    fn uninstall_after_an_update_restores_an_unedited_file_exactly()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for original in [None, Some(""), Some("{ \"theme\" : \"dark\" }")] {
+            let temporary = tempdir()?;
+            let config = config_path(temporary.path());
+            fs::create_dir_all(config.parent().ok_or("missing parent")?)?;
+            if let Some(original) = original {
+                fs::write(&config, original)?;
+            }
+            for version in ["1.0.0", "2.0.0"] {
+                let setup = ClaudeSetup::new(
+                    &config,
+                    temporary.path().join("state"),
+                    format!("/synthetic/cutokyo native-hook --version {version}"),
+                )?;
+                setup.apply()?;
+                if version == "2.0.0" {
+                    setup.uninstall()?;
+                }
+            }
+            assert_eq!(fs::read_to_string(&config).ok().as_deref(), original);
+        }
         Ok(())
     }
 
