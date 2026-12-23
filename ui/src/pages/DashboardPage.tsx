@@ -321,6 +321,12 @@ function DashboardContent({
                     <h2 id="reconcile-heading">Overlapping sources</h2>
                   </div>
                 </div>
+                {data.conflictCount > data.conflicts.length ? (
+                  <p className="chart-note">
+                    Showing the newest {formatInteger(data.conflicts.length)} of{" "}
+                    {formatInteger(data.conflictCount)} sessions.
+                  </p>
+                ) : null}
                 <div className="conflict-list">
                   {data.conflicts.map((conflict) => (
                     <article key={conflict.fact}>

@@ -1171,7 +1171,27 @@ fn the_usage_overview_adds_up_every_session_of_each_harness() -> TestResult {
             (Harness::OpenCode, 1, vec![]),
         ]
     );
-    assert_eq!(overview.conflicts, vec![]);
+    assert_eq!((overview.conflicts, overview.conflict_count), (vec![], 0));
+    Ok(())
+}
+
+#[test]
+fn the_usage_overview_names_the_newest_conflicts_and_counts_the_rest() -> TestResult {
+    let (root, store) = forked_world()?;
+    for index in 0..23 {
+        let id = format!("s{index:02}");
+        let at = format!("2026-10-21T10:00:{index:02}Z");
+        message(&store, &id, Harness::Codex, &id, "user", "hi", &at)?;
+    }
+    rusqlite::Connection::open(root.path().join("history.db"))?.execute(
+        "UPDATE raw_observations SET confidence = 'conflicting' WHERE harness = 'codex'",
+        [],
+    )?;
+    let overview = store.reader().usage_overview()?;
+    assert_eq!(overview.conflict_count, 23);
+    assert_eq!(overview.conflicts.len(), 20);
+    assert_eq!(overview.conflicts[0].0.as_str(), "s22");
+    assert_eq!(overview.conflicts[19].0.as_str(), "s03");
     Ok(())
 }
 
