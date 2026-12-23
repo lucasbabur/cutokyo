@@ -272,11 +272,16 @@ describe("application ownership state", () => {
     expect(complete).not.toHaveBeenCalled();
     expect(patch).not.toHaveBeenCalled();
     expect(preferences).not.toHaveBeenCalled();
+    const settingsItem = within(
+      screen.getByRole("navigation", { name: "Primary navigation" }),
+    ).getByRole("link", { name: "Settings" });
+    expect(settingsItem.getAttribute("aria-current")).toBe("true");
     await user.click(
       screen.getByRole("button", { name: "Return to Settings" }),
     );
     await screen.findByRole("heading", { name: "Settings" });
     expect(globalThis.location.hash).toBe("#/settings");
+    expect(settingsItem.getAttribute("aria-current")).toBe("page");
   });
 
   it("keeps completed-user removal pending once, reports failure, and permits recovery without a stale verification claim", async () => {
