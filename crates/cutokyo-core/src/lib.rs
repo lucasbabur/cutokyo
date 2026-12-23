@@ -18,6 +18,7 @@ mod native_copy;
 pub mod plugin;
 pub mod proxy;
 pub mod redaction;
+mod session_markdown;
 pub mod store;
 pub mod vault;
 
@@ -33,3 +34,5 @@ mod plugin_protocol_tests;
 mod proxy_tests;
 #[cfg(test)]
 mod redaction_tests;
+#[cfg(test)]
+mod session_markdown_tests;

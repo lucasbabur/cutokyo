@@ -39,6 +39,8 @@ pub enum RedactionBoundary {
     Bundle,
     /// Explicitly consented analysis content.
     AiEgress,
+    /// Session text the user takes out of Cutokyo.
+    Export,
     /// External tool result retained locally.
     ToolOutput,
     /// Retained HTTP metadata.

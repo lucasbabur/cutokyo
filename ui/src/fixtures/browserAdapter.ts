@@ -512,6 +512,15 @@ export function createBrowserFixtureClient(
         throw new Error(`Session ${sessionId} is unavailable.`);
       return structuredClone(session);
     },
+    async getSessionMarkdown(sessionId: string) {
+      const session = await client.getSession(sessionId);
+      return [
+        `# ${session.title ?? "Untitled session"}\n`,
+        ...session.timeline.map(
+          (entry) => `## ${entry.title}\n\n> ${entry.body ?? ""}\n`,
+        ),
+      ].join("\n");
+    },
     async previewResume(sessionId: string): Promise<ResumePreview> {
       const session = await client.getSession(sessionId);
       const harnessName =

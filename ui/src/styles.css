@@ -2032,6 +2032,20 @@
     width: min(100%, 760px);
   }
 
+  .markdown-export {
+    display: block;
+    width: 100%;
+    height: min(52vh, 460px);
+    resize: none;
+    font-family: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    font-size: var(--font-size-xs);
+    line-height: 1.5;
+  }
+
+  .markdown-export + p {
+    margin-top: 10px;
+  }
+
   .modal__header {
     display: flex;
     align-items: flex-start;

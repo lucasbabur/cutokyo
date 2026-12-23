@@ -141,6 +141,17 @@ fn stored_detail_keeps_per_event_provenance_and_latest_summary() -> TestResult {
     assert_eq!(reader.bootstrap()?["writerMode"], "read_only");
     let detail = reader.session_detail("session:detail")?;
     assert_rich_detail(&detail)?;
+    let markdown = reader.session_markdown("session:detail")?;
+    assert!(markdown.contains("> Original request\n"), "{markdown}");
+    assert!(
+        markdown.contains("### Subagent: `reviewer` (failed)"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.ends_with("> Latest stored summary\n"),
+        "{markdown}"
+    );
+    assert!(reader.session_markdown("session:missing").is_err());
     let empty = reader.session_detail("session:empty")?;
     assert_eq!(empty["timeline"], json!([]));
     assert_eq!(empty["tools"], json!([]));
@@ -155,6 +166,7 @@ fn stored_detail_keeps_per_event_provenance_and_latest_summary() -> TestResult {
     let owner = DesktopService::open(paths.clone())?;
     assert_eq!(owner.bootstrap()?["writerMode"], "owner");
     assert_eq!(owner.session_detail("session:detail")?, detail);
+    assert_eq!(owner.session_markdown("session:detail")?, markdown);
     let preview = owner.preview_session_deletion("session:detail")?;
     assert_eq!(preview["rawObservations"], 7);
     assert_eq!(preview["messages"], 3);

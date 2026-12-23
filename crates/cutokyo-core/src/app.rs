@@ -23,6 +23,7 @@ use crate::{
     ingest::{IngestContract, Spool, SpoolCapReason, SpoolStatus},
     proxy::{ProxyState, ProxyStateStore},
     redaction::{RedactionError, RedactionErrorCode, Redactor},
+    session_markdown,
     store::{ReadStore, StoreContract, WriterStore, health_persistence_marker_present},
     vault::Vault,
 };
@@ -40,6 +41,7 @@ pub use crate::{
         SyncSkip,
     },
     native_copy::NativeCopy,
+    session_markdown::timeline_order,
     store::{
         BackupInfo, BackupManifest, BackupRestorePlan, CheckpointMode, CheckpointResult,
         ConnectionEvidence, DELETE_ALL_CONFIRMATION, DELETION_DISCLOSURE, DeletionReceipt,
@@ -983,6 +985,20 @@ impl QueryUseCases {
         self.store.session_detail(&SessionId::parse(session_id)?)
     }
 
+    /// Writes one session as Markdown. All recorded text passes the secret filter.
+    ///
+    /// # Errors
+    ///
+    /// Returns not-found for the selected session, capability-unavailable when the
+    /// secret filter cannot start, or a store read error.
+    pub fn session_markdown(&self, session_id: &str) -> Result<String> {
+        let detail = self
+            .session_detail(session_id)?
+            .ok_or_else(session_not_found)?;
+        let guard = Redactor::new().map_err(redaction_contract_error)?;
+        Ok(session_markdown::render(&detail, &guard))
+    }
+
     /// Builds an exact native resume plan without launching a process.
     ///
     /// # Errors
@@ -1360,6 +1376,19 @@ impl LocalCore {
         self.store.session_detail(&SessionId::parse(session_id)?)
     }
 
+    /// Writes one session as Markdown. All recorded text passes the secret filter.
+    ///
+    /// # Errors
+    ///
+    /// Returns not-found for the selected session, capability-unavailable when the
+    /// secret filter cannot start, or a store read error.
+    pub fn session_markdown(&self, session_id: &str) -> Result<String> {
+        let detail = self
+            .session_detail(session_id)?
+            .ok_or_else(session_not_found)?;
+        Ok(session_markdown::render(&detail, &self.guard))
+    }
+
     /// Builds an exact native resume plan without launching a process.
     ///
     /// # Errors
@@ -1685,6 +1714,10 @@ fn prepare_diagnostic_directory(root: &Path) -> Result<()> {
             .map_err(|_| diagnostic_export_error("set private directory permissions"))?;
     }
     Ok(())
+}
+
+fn session_not_found() -> ContractError {
+    ContractError::new(ErrorCode::NotFound, "session was not found")
 }
 
 fn redaction_contract_error(error: RedactionError) -> ContractError {

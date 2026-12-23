@@ -22,6 +22,7 @@ pub(crate) fn text(command: &str, data: &Value) -> String {
                 push_value(&mut out, &data["usage"], 1);
             }
         }
+        ("sessions.export", data) => out.push_str(field(data, "markdown")),
         ("inventory.list", data) if data["items"].is_array() => {
             let items = data["items"].as_array().map_or(&[][..], Vec::as_slice);
             for item in items {

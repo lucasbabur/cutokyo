@@ -42,7 +42,7 @@ function deferred() {
 /** Holds each preview until the test answers it. */
 function heldPreviews(
   base: CommandClient,
-  command: "previewResume" | "previewSessionDeletion",
+  command: "previewResume" | "previewSessionDeletion" | "getSessionMarkdown",
 ) {
   const answers: ReturnType<typeof deferred>[] = [];
   const client: CommandClient = {
@@ -256,6 +256,86 @@ describe("desktop route components", () => {
     expect(await within(dialog).findByText(/^Folder:/)).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(document.activeElement).toBe(resume);
+  });
+
+  it("shows the session as Markdown and copies all of it", async () => {
+    const base = createBrowserFixtureClient("search-resume");
+    const text = "# Fix the login test\n\n## User\n\n> It fails.\n";
+    const getSessionMarkdown = vi.fn(async () => text);
+    const user = userEvent.setup();
+    renderWithClient(
+      { ...base, getSessionMarkdown },
+      <SessionsPage sessionId="session-claude-73A9" />,
+    );
+    const trigger = await screen.findByRole("button", { name: "Export" });
+    await user.click(trigger);
+    const dialog = await screen.findByRole("dialog", {
+      name: "Export as Markdown",
+    });
+    const shown = await within(dialog).findByRole("textbox", {
+      name: "Session as Markdown",
+    });
+    expect((shown as HTMLTextAreaElement).value).toBe(text);
+    expect(getSessionMarkdown).toHaveBeenCalledWith("session-claude-73A9");
+
+    const copy = within(dialog).getByRole("button", { name: "Copy" });
+    const writeText = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValueOnce(new Error("Denied"));
+    await user.click(copy);
+    expect((await within(dialog).findByRole("alert")).textContent).toBe(
+      "Could not copy. Select the text and copy it.",
+    );
+    await user.click(copy);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(writeText).toHaveBeenLastCalledWith(text);
+    expect(await navigator.clipboard.readText()).toBe(text);
+    expect(document.querySelector(".success-message")?.textContent).toBe(
+      "Markdown copied.",
+    );
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("shows only the start of a very long export and copies all of it", async () => {
+    const text = "word ".repeat(50_000);
+    const user = userEvent.setup();
+    renderWithClient(
+      {
+        ...createBrowserFixtureClient("search-resume"),
+        getSessionMarkdown: async () => text,
+      },
+      <SessionsPage sessionId="session-claude-73A9" />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Export" }));
+    const shown = await screen.findByRole("textbox", {
+      name: "Session as Markdown",
+    });
+    expect((shown as HTMLTextAreaElement).value.length).toBe(200_000);
+    expect(
+      screen.getByText("Only the start is shown. Copy takes all of it."),
+    ).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await navigator.clipboard.readText()).toBe(text);
+  });
+
+  it("says why a session could not be exported", async () => {
+    const base = createBrowserFixtureClient("search-resume");
+    const user = userEvent.setup();
+    renderWithClient(
+      {
+        ...base,
+        getSessionMarkdown: async () => {
+          throw new Error("The secret filter is unavailable.");
+        },
+      },
+      <SessionsPage sessionId="session-claude-73A9" />,
+    );
+    await user.click(await screen.findByRole("button", { name: "Export" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The secret filter is unavailable.",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("keeps a failed resume explanation inside the active confirmation and retries once", async () => {
@@ -531,6 +611,8 @@ describe("desktop route components", () => {
     ["Delete session", "previewSessionDeletion", "Cancel"],
     ["Delete session", "previewSessionDeletion", "Close dialog"],
     ["Delete session", "previewSessionDeletion", "Escape"],
+    ["Export", "getSessionMarkdown", "Cancel"],
+    ["Export", "getSessionMarkdown", "Escape"],
   ] as const)(
     "keeps the %s dialog closed when %s answers after %s",
     async (action, command, close) => {
