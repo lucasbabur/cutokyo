@@ -375,6 +375,8 @@ struct CommandSuccess {
     data: Value,
     exit: u8,
     render: bool,
+    /// Extra line for people, never part of `--json`.
+    note: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -656,6 +658,7 @@ fn run(
                 data,
                 exit,
                 render: true,
+                note: None,
             })
         }
         Some(CliCommand::Bundle(arguments)) => bundle_command(app, paths, overrides, arguments),
@@ -836,11 +839,14 @@ fn session_search(
     }
     let queries = app.open_read_only(&paths.database_file)?;
     let paged = arguments.page;
+    let (limit, offset) = (arguments.limit, arguments.offset);
     let request = search_request(arguments);
     if paged {
         json_success(command, &queries.search_sessions_page(&request)?)
     } else {
-        json_success(command, &queries.search_sessions(&request)?)
+        let mut listed = json_success(command, &queries.search_sessions(&request)?)?;
+        listed.note = render::more_sessions(&listed.data, limit, offset);
+        Ok(listed)
     }
 }
 
@@ -1440,6 +1446,7 @@ fn serve_mcp(
         data: json!({"handled": u8::from(once)}),
         exit: 0,
         render: false,
+        note: None,
     })
 }
 
@@ -1854,6 +1861,7 @@ fn success(command: &'static str, data: Value) -> CommandSuccess {
         data,
         exit: 0,
         render: true,
+        note: None,
     }
 }
 
@@ -1924,6 +1932,9 @@ fn render_human(success: &CommandSuccess) {
         return;
     }
     out!("{}", render::text(success.command, &success.data));
+    if let Some(note) = &success.note {
+        out!("{note}");
+    }
 }
 
 fn render_failure(

@@ -56,6 +56,19 @@ pub(crate) fn text(command: &str, data: &Value) -> String {
     out
 }
 
+/// Line under a session list that filled its limit, where the count is not a total.
+pub(crate) fn more_sessions(data: &Value, limit: u32, offset: u32) -> Option<String> {
+    // The store reads 0 as its default and never returns more than 500.
+    let limit = if limit == 0 { 50 } else { limit.min(500) };
+    let shown = u32::try_from(data.as_array()?.len()).ok()?;
+    (shown == limit).then(|| {
+        format!(
+            "There may be more: add --offset {}.\n",
+            offset.saturating_add(shown)
+        )
+    })
+}
+
 fn count(amount: usize, noun: &str) -> String {
     format!("{amount} {noun}{}", if amount == 1 { "" } else { "s" })
 }
@@ -75,7 +88,7 @@ fn push_session(out: &mut String, session: &Value) {
         .map_or_else(String::new, |branch| format!(" ({branch})"));
     let _ = writeln!(
         out,
-        "{started}  {}  {}{branch}\n  {}",
+        "{started} UTC  {}  {}{branch}\n  {}",
         field(session, "harness"),
         field(session, "project_name"),
         session["title"].as_str().unwrap_or("Untitled session"),
@@ -161,7 +174,7 @@ fn label(key: &str) -> String {
 mod tests {
     use serde_json::json;
 
-    use super::text;
+    use super::{more_sessions, text};
 
     #[test]
     fn nested_results_read_as_plain_text() {
@@ -180,6 +193,19 @@ mod tests {
     }
 
     #[test]
+    fn a_session_list_that_fills_its_limit_says_there_may_be_more() {
+        let sessions = |amount: usize| json!(vec![json!({"session_id": "s"}); amount]);
+        assert_eq!(
+            more_sessions(&sessions(2), 2, 4).as_deref(),
+            Some("There may be more: add --offset 6.\n")
+        );
+        assert_eq!(more_sessions(&sessions(2), 50, 0), None);
+        assert!(more_sessions(&sessions(50), 0, 0).is_some());
+        assert!(more_sessions(&sessions(500), 900, 0).is_some());
+        assert_eq!(more_sessions(&json!({"total": 2}), 2, 0), None);
+    }
+
+    #[test]
     fn a_session_shows_its_match_and_the_id_other_commands_take() {
         let data = json!([{
             "session_id": "s-1", "harness": "codex", "project_name": "proj", "branch": "main",
@@ -192,7 +218,7 @@ mod tests {
         }]);
         assert_eq!(
             text("sessions.search", &data),
-            "2026-12-16 05:20  codex  proj (main)\n  Fix it\n  > …please fix it\n  s-1\n\n1 session\n"
+            "2026-12-16 05:20 UTC  codex  proj (main)\n  Fix it\n  > …please fix it\n  s-1\n\n1 session\n"
         );
     }
 }
