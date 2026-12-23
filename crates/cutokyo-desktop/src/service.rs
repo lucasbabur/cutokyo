@@ -1931,8 +1931,7 @@ impl DesktopService {
             None => None,
         };
         let mut notices = Vec::new();
-        let (unused_skills, unused_mcp_servers) = match self.application.discover_inventory(&roots)
-        {
+        let (skills, mcp_servers) = match self.application.discover_inventory(&roots) {
             Ok(live) => {
                 notices.extend(live.notices);
                 let installed = |kind: &str| {
@@ -1944,7 +1943,7 @@ impl DesktopService {
                                 && harness.is_none_or(|h| item.harnesses.contains(&h))
                         })
                         .map(|item| item.name.as_str())
-                        .collect::<Vec<_>>()
+                        .collect::<BTreeSet<_>>()
                 };
                 let used_skills = current.skills_used.keys().cloned().collect();
                 let used_servers = current
@@ -1952,9 +1951,11 @@ impl DesktopService {
                     .iter()
                     .map(|row| row.server.clone())
                     .collect();
+                let skills = installed("skill");
+                let servers = installed("mcp");
                 (
-                    Some(unused_names(installed("skill"), &used_skills)),
-                    Some(unused_names(installed("mcp"), &used_servers)),
+                    Some((skills.len(), unused_names(skills, &used_skills))),
+                    Some((servers.len(), unused_names(servers, &used_servers))),
                 )
             }
             Err(error) => {
@@ -1968,8 +1969,10 @@ impl DesktopService {
             "meta": route_meta(if notices.is_empty() { "complete" } else { "partial" }, &notices)?,
             "current": current,
             "previous": previous,
-            "unusedSkills": unused_skills,
-            "unusedMcpServers": unused_mcp_servers,
+            "installedSkills": skills.as_ref().map(|(installed, _)| installed),
+            "unusedSkills": skills.as_ref().map(|(_, unused)| unused),
+            "installedMcpServers": mcp_servers.as_ref().map(|(installed, _)| installed),
+            "unusedMcpServers": mcp_servers.as_ref().map(|(_, unused)| unused),
         }))
     }
 
@@ -3076,6 +3079,8 @@ mod tests {
         assert_eq!(all["current"]["mcpServers"][0]["server"], "ephra-tools");
         assert_eq!(all["unusedSkills"], json!(["fleet"]));
         assert_eq!(all["unusedMcpServers"], json!(["notes"]));
+        assert_eq!(all["installedSkills"], 2);
+        assert_eq!(all["installedMcpServers"], 2);
         let week = service.setup_metrics(&ToolCallFilters {
             date_range: "7d".to_owned(),
             ..ToolCallFilters::default()

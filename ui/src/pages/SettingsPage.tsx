@@ -28,6 +28,7 @@ import {
   PageHeader,
   StatusPill,
   SuccessMessage,
+  useToast,
 } from "../components/Primitives.js";
 
 const DESKTOP_SETTINGS_CONFLICT =
@@ -53,7 +54,7 @@ export function SettingsPage({
   const previewGeneration = useRef(0);
   const proxyMutation = useRef(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useToast();
   const [error, setError] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateStatus | null>(null);
   const [appearanceUnconfirmed, setAppearanceUnconfirmed] = useState(false);

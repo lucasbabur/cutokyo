@@ -13,6 +13,7 @@ import {
   PageHeader,
   StatusPill,
   SuccessMessage,
+  useToast,
   formatBytes,
   formatDateTime,
 } from "../components/Primitives.js";
@@ -41,7 +42,7 @@ export function HealthPage({
   const [busyDimension, setBusyDimension] = useState<string | null>(null);
   const [doctor, setDoctor] = useState<DoctorReport | "loading" | null>(null);
   const [bundle, setBundle] = useState<BundlePreview | "loading" | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useToast();
   const [error, setError] = useState<string | null>(null);
   const [bundleError, setBundleError] = useState<string | null>(null);
   const [bundleBusy, setBundleBusy] = useState(false);
