@@ -939,7 +939,14 @@ struct CallTally {
     session_calls: HashMap<String, u64>,
 }
 
-/// Every call of the window in session order, with the facts `read_calls` tallies.
+/// Whether a session made a call in the window.
+pub(super) const CALLED_IN_WINDOW_SQL: &str = "EXISTS (
+    SELECT 1 FROM tool_calls w WHERE w.session_id = s.session_id
+        AND w.started_at_epoch >= ?1 AND w.started_at_epoch < ?2)";
+
+/// Every call of the window in session order, with the facts `read_calls` tallies. The
+/// calls those sessions made before the window come too, marked: they say how far into
+/// its session a call is.
 fn calls_sql() -> String {
     format!(
             "SELECT s.harness, s.session_id, s.project_id, t.native_tool_call_id, t.tool_name,
@@ -953,16 +960,42 @@ fn calls_sql() -> String {
                          THEN json_extract(t.input_json, '$.name') END,
                     CASE WHEN s.harness <> 'claude_code' AND instr(t.input_json, 'SKILL.md') > 0
                          THEN t.input_json END,
-                    t.started_at_epoch, t.started_at
+                    t.started_at_epoch, t.started_at, t.started_at_epoch < ?1
              FROM sessions s CROSS JOIN tool_calls t
-             WHERE t.session_id = s.session_id AND t.started_at_epoch >= ?1 AND t.started_at_epoch < ?2
-               AND (?3 IS NULL OR s.harness = ?3)
+             WHERE t.session_id = s.session_id AND t.started_at_epoch < ?2
+               AND (?3 IS NULL OR s.harness = ?3) AND {CALLED_IN_WINDOW_SQL}
              ORDER BY s.started_at_epoch, s.session_id, t.started_at_epoch, t.tool_call_id",
             blocked = blocked_sql(),
             output_error = output_error_sql(),
             shell = shell_tools_sql(),
             kind = failure_kind_sql(),
         )
+}
+
+/// How far into its session the walk over calls is.
+#[derive(Default)]
+struct SessionPlace {
+    session: String,
+    finished: usize,
+    programs: BTreeSet<String>,
+}
+
+impl SessionPlace {
+    /// Moves past one finished call. Returns whether it was among the session's first
+    /// and, for a shell call, whether its program was new to the session.
+    fn advance(&mut self, session: &str, program: Option<&String>) -> (bool, Option<bool>) {
+        if self.session != session {
+            *self = Self {
+                session: session.to_owned(),
+                ..Self::default()
+            };
+        }
+        self.finished += 1;
+        (
+            self.finished <= WARMUP_CALLS,
+            program.map(|program| self.programs.insert(program.clone())),
+        )
+    }
 }
 
 /// Walks every call in session order: outcome counts and the warm-up curve per
@@ -981,9 +1014,7 @@ fn read_calls(
         .map_err(|error| sqlite_error("query metrics calls", &error))?;
     let mut tally = CallTally::default();
     let mut forks = Forks::default();
-    let mut session = String::new();
-    let mut position = 0_usize;
-    let mut programs = BTreeSet::<String>::new();
+    let mut place = SessionPlace::default();
     while let Some(row) = rows
         .next()
         .map_err(|error| sqlite_error("read metrics calls", &error))?
@@ -1007,6 +1038,14 @@ fn read_calls(
         let opencode_skill = row.get::<_, Option<String>>(13).map_err(field)?;
         let skill_read = row.get::<_, Option<String>>(14).map_err(field)?;
         let failed = state == "failed";
+        let finished = failed || state == "succeeded";
+        let program = command.as_deref().and_then(command_program);
+        if row.get::<_, bool>(17).map_err(field)? {
+            if finished {
+                place.advance(&session_id, program.as_ref());
+            }
+            continue;
+        }
         let read = skill_read.as_deref().map(skills_read).unwrap_or_default();
         for skill in skill.into_iter().chain(opencode_skill).chain(read) {
             *tally.skills.entry(skill).or_default() += 1;
@@ -1021,16 +1060,10 @@ fn read_calls(
             let entry = tally.servers.entry(server).or_default();
             entry.record(&state, blocked, at);
         }
-        if !failed && state != "succeeded" {
+        if !finished {
             continue;
         }
-        if session_id != session {
-            session = session_id;
-            position = 0;
-            programs.clear();
-        }
-        let program = command.as_deref().and_then(command_program);
-        let first_use = program.clone().map(|program| programs.insert(program));
+        let (early, first_use) = place.advance(&session_id, program.as_ref());
         if let Some(program) = program
             && failed
             && !blocked
@@ -1050,9 +1083,7 @@ fn read_calls(
                 .or_insert_with(|| (0, tool.clone(), output.unwrap_or_default()))
                 .0 += 1;
         }
-        *tally.session_calls.entry(session.clone()).or_default() += 1;
-        let early = position < WARMUP_CALLS;
-        position += 1;
+        *tally.session_calls.entry(session_id).or_default() += 1;
         let entry = harnesses.entry(harness).or_default();
         entry.finished_tool_calls += 1;
         entry.failed_tool_calls += u64::from(failed);
