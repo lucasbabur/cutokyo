@@ -789,6 +789,7 @@ export const fixtureSetupMetrics: {
     projects: [
       {
         project: "cutokyo-community",
+        projectPath: null,
         sessions: 31,
         inputTokens: 1_107_922_166,
         outputTokens: 2_104_923,
@@ -810,6 +811,7 @@ export const fixtureSetupMetrics: {
       },
       {
         project: "ephra",
+        projectPath: null,
         sessions: 9,
         inputTokens: 137_288_907,
         outputTokens: 412_778,
@@ -840,6 +842,7 @@ export const fixtureSetupMetrics: {
       },
       {
         project: null,
+        projectPath: null,
         sessions: 4,
         inputTokens: 2_120_000,
         outputTokens: 18_400,

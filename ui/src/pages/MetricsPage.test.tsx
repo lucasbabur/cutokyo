@@ -129,6 +129,42 @@ describe("metrics", () => {
     await waitFor(() => expect(screen.queryByText(/^Previous:/)).toBeNull());
   });
 
+  it("tells projects with one name apart and never shows a small cost as zero", async () => {
+    const fixture = createBrowserFixtureClient(null);
+    const error = vi.spyOn(console, "error");
+    show({
+      ...fixture,
+      async getSetupMetrics(filters) {
+        const response = await fixture.getSetupMetrics(filters);
+        const base = response.current.projects[0]!;
+        const api = (projectPath: string, model: string) => ({
+          ...base,
+          project: "api",
+          projectPath,
+          models: [
+            { ...base.models[0]!, inputTokens: 100, cacheReadTokens: 0 },
+            { ...base.models[0]!, model, inputTokens: 1, cacheReadTokens: 0 },
+          ].map((row) => ({ ...row, cacheWriteTokens: 0, outputTokens: 1 })),
+        });
+        const projects = [
+          { ...base, projectPath: "/work/web" },
+          api("/work/one/api", "claude-opus-5-5"),
+          api("/work/two/api", "unlisted-model"),
+        ];
+        return { ...response, current: { ...response.current, projects } };
+      },
+    });
+    const table = await screen.findByRole("region", { name: "Projects" });
+    const one = within(table).getByRole("row", { name: /\/work\/one\/api/ });
+    expect(within(one).getByText("<$0.01")).toBeTruthy();
+    const two = within(table).getByRole("row", { name: /\/work\/two\/api/ });
+    expect(within(two).getByText("> $0.00")).toBeTruthy();
+    // A name of its own needs no folder.
+    expect(within(table).queryByText("/work/web")).toBeNull();
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it("shows an empty state without history", async () => {
     show(createBrowserFixtureClient("empty-history"));
     expect(await screen.findByText("No activity")).toBeTruthy();

@@ -22,6 +22,7 @@ import {
   formatCompact,
   formatInteger,
   formatMicros,
+  MICROS_PER_CENT,
   listPrice,
 } from "../domain/reconcile.js";
 import { routeHref } from "../router.js";
@@ -687,10 +688,14 @@ function McpServers({ metrics }: { readonly metrics: SetupMetrics }) {
 function costText(project: SetupMetrics["projects"][number]): string {
   const cost = listPrice(project.models);
   if (cost === null) return "—";
+  if (!cost.complete && cost.micros < MICROS_PER_CENT) return "> $0.00";
   return `${cost.complete ? "" : "≥ "}${formatMicros(cost.micros)}`;
 }
 
 function Projects({ metrics }: { readonly metrics: SetupMetrics }) {
+  const names = metrics.projects.map((row) => row.project);
+  const shared = (name: string | null) =>
+    names.indexOf(name) !== names.lastIndexOf(name);
   return (
     <section className="panel panel--span-2" aria-labelledby="projects-heading">
       <div className="panel__header">
@@ -729,8 +734,13 @@ function Projects({ metrics }: { readonly metrics: SetupMetrics }) {
           </thead>
           <tbody>
             {metrics.projects.map((row) => (
-              <tr key={row.project ?? ""}>
-                <th scope="row">{row.project ?? "No project"}</th>
+              <tr key={`${row.project ?? ""}\n${row.projectPath ?? ""}`}>
+                <th scope="row">
+                  {row.project ?? "No project"}
+                  {shared(row.project) && row.projectPath !== null ? (
+                    <span className="metrics-path">{row.projectPath}</span>
+                  ) : null}
+                </th>
                 <td className="numeric">{formatInteger(row.sessions)}</td>
                 <td className="numeric">{formatCompact(row.inputTokens)}</td>
                 <td className="numeric">{formatCompact(row.outputTokens)}</td>

@@ -4,6 +4,7 @@ import type { SessionRecord, UsageRecord } from "../contracts.js";
 import { dashboardSessions } from "../fixtures/scenarios.js";
 import {
   estimateCost,
+  formatMicros,
   listPrice,
   quotaPercent,
   reconcileUsage,
@@ -137,6 +138,14 @@ describe("usage reconciliation", () => {
     );
     expect(estimateCost([sessionWithUsage(unpriced)])).toBeNull();
     expect(estimateCost([])).toBe(0);
+  });
+
+  it("never writes a cost under a cent as zero", () => {
+    expect(formatMicros(0)).toBe("$0.00");
+    expect(formatMicros(1_575)).toBe("<$0.01");
+    expect(formatMicros(9_999)).toBe("<$0.01");
+    expect(formatMicros(10_000)).toBe("$0.01");
+    expect(formatMicros(null)).toBe("Unknown");
   });
 
   it("renders a quota meter only when limit and remaining are both established", () => {

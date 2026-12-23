@@ -337,6 +337,9 @@ impl ServerTally {
 pub struct ProjectUsage {
     /// Project name or path; `None` for sessions without a project.
     pub project: Option<String>,
+    /// Folder of the project, when known; it tells apart projects that share a name.
+    #[serde(default)]
+    pub project_path: Option<String>,
     /// Sessions with usage in the window.
     pub sessions: u64,
     /// Total input tokens.
@@ -1245,6 +1248,7 @@ pub(super) fn price_tier_sql(input: &str) -> String {
 #[derive(Default)]
 struct ProjectTokens {
     name: Option<String>,
+    path: Option<String>,
     sessions: BTreeSet<String>,
     /// By model and list-price tier.
     models: BTreeMap<(Option<String>, usize), ModelTokens>,
@@ -1275,6 +1279,7 @@ impl ProjectTokens {
         let models = self.models.into_values().collect::<Vec<_>>();
         ProjectUsage {
             project: self.name,
+            project_path: self.path,
             sessions: self.sessions.len() as u64,
             input_tokens: models.iter().map(|model| model.input_tokens).sum(),
             output_tokens: models.iter().map(|model| model.output_tokens).sum(),
@@ -1311,7 +1316,7 @@ fn read_usage(
     let mut statement = transaction
         .prepare(
             "SELECT s.harness, s.session_id, s.project_id, coalesce(p.name, p.path, s.project_id),
-                    v.native_usage_key, v.metric, v.value, s.title, v.model
+                    v.native_usage_key, v.metric, v.value, s.title, v.model, p.path
              FROM sessions s CROSS JOIN usage_values v
              LEFT JOIN projects p ON p.project_id = s.project_id
              WHERE v.session_id = s.session_id
@@ -1362,6 +1367,7 @@ fn read_usage(
             let id = row.get::<_, Option<String>>(2).map_err(field)?;
             let project = projects.entry(id.clone()).or_default();
             project.name = row.get(3).map_err(field)?;
+            project.path = row.get(9).map_err(field)?;
             project.sessions.insert(session_id.clone());
             session = (harness.clone(), session_id.clone(), id);
         }
