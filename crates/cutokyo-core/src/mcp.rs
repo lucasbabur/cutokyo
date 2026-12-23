@@ -94,7 +94,7 @@ pub struct SessionSearchInput {
     pub project: Option<String>,
     /// Optional exact branch.
     pub branch: Option<String>,
-    /// Optional exact harness (`claude_code`, `codex`, or `opencode`).
+    /// Optional exact harness (`claude_code`, `codex`, `opencode`, or `antigravity`).
     pub harness: Option<String>,
     /// Optional app the session was started in (`terminal`, `t3_code` or `claude_desktop`).
     pub opened_in: Option<String>,
@@ -125,7 +125,7 @@ pub struct SessionIdInput {
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct InventoryInput {
-    /// Optional exact harness (`claude_code`, `codex`, or `opencode`).
+    /// Optional exact harness (`claude_code`, `codex`, `opencode`, or `antigravity`).
     pub harness: Option<String>,
 }
 
@@ -133,7 +133,7 @@ pub struct InventoryInput {
 #[derive(Clone, Debug, Default, Deserialize, JsonSchema, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetupMetricsInput {
-    /// Optional exact harness (`claude_code`, `codex`, or `opencode`).
+    /// Optional exact harness (`claude_code`, `codex`, `opencode`, or `antigravity`).
     pub harness: Option<String>,
     /// Window length in days ending now. Omitted uses 7; zero reads all history.
     pub days: Option<u32>,
@@ -166,7 +166,7 @@ pub struct SetupMetricsOutput {
 pub struct InlineProgramsInput {
     /// Window length in days ending now. Omitted uses 7; zero reads all history.
     pub days: Option<u32>,
-    /// Optional exact harness (`claude_code`, `codex`, or `opencode`).
+    /// Optional exact harness (`claude_code`, `codex`, `opencode`, or `antigravity`).
     pub harness: Option<String>,
     /// Optional exact project identity, name, or path.
     pub project: Option<String>,

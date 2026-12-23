@@ -107,8 +107,10 @@ const FAILURE_KINDS: [(&str, &[&str]); 11] = [
 /// Kind of a failure no phrase matched.
 const OTHER_FAILURE: &str = "other";
 
-/// Native names of shell-execution tools.
-pub(super) const SHELL_TOOLS: [&str; 3] = ["Bash", "shell", "bash"];
+/// Native names of shell-execution tools: Claude Code, Codex, `OpenCode`, Antigravity.
+pub(super) const SHELL_TOOLS: [&str; 5] = ["Bash", "PowerShell", "shell", "bash", "run_command"];
+/// Input fields that hold a shell command, across harnesses.
+pub(super) const COMMAND_FIELDS: [&str; 2] = ["command", "CommandLine"];
 /// Failed-call outputs written when a rule, hook, the person or worktree isolation
 /// refused the call, so the agent made no mistake.
 const BLOCKED_PREFIXES: [&str; 7] = [
@@ -147,7 +149,8 @@ const OUTPUT_TEXT_SQL: &str =
 /// The command a shell tool call ran.
 pub(super) const COMMAND_SQL: &str = "CASE json_type(t.input_json, '$.command')
     WHEN 'array' THEN json_extract(t.input_json, '$.command[#-1]')
-    ELSE json_extract(t.input_json, '$.command') END";
+    ELSE coalesce(json_extract(t.input_json, '$.command'),
+                  json_extract(t.input_json, '$.CommandLine')) END";
 /// Openings of a person correcting the agent, lowercased, in English and Portuguese.
 const CORRECTION_PREFIXES: [&str; 16] = [
     "no,",
@@ -501,7 +504,16 @@ fn is_correction(text: &str) -> bool {
 }
 
 /// Steps skipped when another step follows them.
-const SETUP_STEPS: [&str; 6] = ["cd", "sleep", "export", "set", "pushd", "source"];
+const SETUP_STEPS: [&str; 8] = [
+    "cd",
+    "sleep",
+    "export",
+    "set",
+    "pushd",
+    "source",
+    "Set-Location",
+    "Start-Sleep",
+];
 /// Programs that finish at once, so a command that also runs another program spends
 /// its time on that one.
 const QUICK_PROGRAMS: [&str; 33] = [
@@ -526,6 +538,9 @@ enum Skipping {
 
 fn is_assignment(token: &str) -> bool {
     token.split_once('=').is_some_and(|(name, _)| {
+        // PowerShell writes `$env:NAME='x'`.
+        let name = name.strip_prefix("$env:").unwrap_or(name);
+        let name = name.strip_prefix('$').unwrap_or(name);
         !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     })
 }
@@ -554,10 +569,10 @@ fn first_program(command: &str, skipped: &[&str]) -> Option<String> {
     let tokens = shlex::split(&steps)
         .unwrap_or_else(|| steps.split_whitespace().map(str::to_owned).collect());
     let mut skipping = Skipping::Nothing;
-    for raw in &tokens {
+    for (index, raw) in tokens.iter().enumerate() {
         let ends_step = raw.ends_with(';');
         let token = raw.trim_end_matches(';');
-        let separator = token.is_empty() || matches!(token, "&&" | "||" | ";" | "|");
+        let separator = token.is_empty() || matches!(token, "&&" | "||" | ";" | "|" | "&");
         match skipping {
             Skipping::SetupStep => {
                 if ends_step || separator {
@@ -581,7 +596,12 @@ fn first_program(command: &str, skipped: &[&str]) -> Option<String> {
         if separator || is_assignment(token) {
             continue;
         }
-        let program = token.rsplit('/').next().unwrap_or(token);
+        // PowerShell also spaces the sign: `$name = value;`.
+        if token.starts_with('$') && tokens.get(index + 1).is_some_and(|next| next == "=") {
+            skipping = Skipping::SetupStep;
+            continue;
+        }
+        let program = token.rsplit(['/', '\\']).next().unwrap_or(token);
         if SETUP_STEPS.contains(&program) || skipped.contains(&program) {
             if !ends_step {
                 skipping = Skipping::SetupStep;

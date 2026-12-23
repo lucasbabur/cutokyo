@@ -117,10 +117,10 @@ fn is_polling(command: &str, seconds: u64) -> bool {
     let has = |names: &[&str]| words.iter().any(|word| names.contains(word));
     let slept = words
         .windows(2)
-        .filter(|pair| pair[0] == "sleep")
+        .filter(|pair| matches!(pair[0], "sleep" | "Start-Sleep"))
         .filter_map(|pair| sleep_seconds(pair[1]))
         .sum::<u64>();
-    (has(&["until", "while", "for"]) && has(&["sleep"]))
+    (has(&["until", "while", "for"]) && has(&["sleep", "Start-Sleep"]))
         || (has(&["gh"]) && has(&["watch", "--watch"]))
         || (slept > 0 && slept.saturating_mul(2) >= seconds)
 }

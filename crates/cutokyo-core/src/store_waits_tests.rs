@@ -116,7 +116,7 @@ fn turn_time_splits_by_what_the_agent_waited_for() -> TestResult {
     )?;
     call(&store, "c7", "Read", "", "", ("13:00", "13:05"))?;
     // Only the first 30 seconds fall inside the turn.
-    call(&store, "c8", "Bash", "make", "", ("19:30", "21:00"))?;
+    call(&store, "c8", "PowerShell", "make", "", ("19:30", "21:00"))?;
     call(
         &store,
         "c9",
@@ -150,7 +150,7 @@ fn turn_time_splits_by_what_the_agent_waited_for() -> TestResult {
             },
             SlowProgram {
                 program: "make".to_owned(),
-                tool_name: "Bash".to_owned(),
+                tool_name: "PowerShell".to_owned(),
                 calls: 1,
                 seconds: 90,
                 longest_seconds: 90,
@@ -166,6 +166,7 @@ fn polling_is_a_command_that_mostly_waits() {
     assert!(is_polling("gh run watch 12 --repo a/b", 300));
     assert!(is_polling("gh pr checks 7 --watch", 300));
     assert!(is_polling("sleep 1m && tail log", 61));
+    assert!(is_polling("Start-Sleep 60; Get-Content log", 61));
     assert!(!is_polling("npm start & sleep 2; npm test", 90));
     assert!(!is_polling("cargo test", 90));
     assert!(!is_polling("for f in *; do wc $f; done", 3));

@@ -179,7 +179,10 @@ pub(crate) fn cap_text(text: &str, max_chars: usize) -> (String, bool) {
 
 /// Caps one tool input: shell commands keep inline programs whole, others stay small.
 pub(crate) fn cap_tool_input(tool_name: &str, input: &Value) -> Value {
-    let max_chars = if matches!(tool_name, "Bash" | "shell" | "bash" | "run_command") {
+    let max_chars = if matches!(
+        tool_name,
+        "Bash" | "PowerShell" | "shell" | "bash" | "run_command"
+    ) {
         MAX_SHELL_INPUT_CHARS
     } else {
         MAX_TOOL_CHARS
@@ -761,7 +764,7 @@ mod tests {
     fn shell_inputs_keep_inline_programs_that_other_inputs_cap() {
         let script = format!("python3 - <<'EOF'\n{}\nEOF", "print(1)\n".repeat(1_000));
         let input = json!({ "command": script });
-        for shell in ["Bash", "shell", "bash"] {
+        for shell in ["Bash", "PowerShell", "shell", "bash"] {
             assert_eq!(cap_tool_input(shell, &input), input);
         }
         assert_eq!(cap_tool_input("Read", &input)["truncated"], true);

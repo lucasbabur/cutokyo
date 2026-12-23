@@ -12,20 +12,32 @@ use super::{
 };
 
 /// Native names of file-reading tools.
-const READ_TOOLS: [&str; 3] = ["Read", "read", "read_file"];
+const READ_TOOLS: [&str; 4] = ["Read", "read", "read_file", "view_file"];
 /// Native names of file-changing tools.
-const EDIT_TOOLS: [&str; 8] = [
+const EDIT_TOOLS: [&str; 11] = [
     "Edit",
     "MultiEdit",
     "NotebookEdit",
     "Write",
     "edit",
     "edit_file",
+    "multi_replace_file_content",
+    "replace_file_content",
     "write",
     "write_file",
+    "write_to_file",
 ];
 /// Input fields that name the file, across harnesses.
-const PATH_FIELDS: [&str; 4] = ["file_path", "filePath", "Path", "notebook_path"];
+const PATH_FIELDS: [&str; 6] = [
+    "file_path",
+    "filePath",
+    "Path",
+    "notebook_path",
+    "AbsolutePath",
+    "TargetFile",
+];
+/// Input fields where Antigravity describes a call in words that change every time.
+const LABEL_FIELDS: [&str; 2] = ["toolSummary", "toolAction"];
 
 /// Images an agent looks at are mostly screenshots saved over the last one, so reading
 /// the same path again shows something new.
@@ -115,10 +127,11 @@ pub(super) fn read_file_reads(
             session = session_id;
             seen.clear();
         }
-        let path = serde_json::from_str(&input)
-            .ok()
-            .as_ref()
-            .and_then(input_path);
+        let mut input = serde_json::from_str::<Value>(&input).unwrap_or_default();
+        if let Some(fields) = input.as_object_mut() {
+            fields.retain(|field, _| !LABEL_FIELDS.contains(&field.as_str()));
+        }
+        let path = input_path(&input);
         if READ_TOOLS.contains(&tool.as_str()) && path.as_deref().is_some_and(is_image) {
             continue;
         }
@@ -126,7 +139,8 @@ pub(super) fn read_file_reads(
         if READ_TOOLS.contains(&tool.as_str()) {
             tally.reads += 1;
             if let Some(path) = path {
-                tally.repeated += u64::from(!seen.entry(path).or_default().insert(input));
+                tally.repeated +=
+                    u64::from(!seen.entry(path).or_default().insert(input.to_string()));
             }
         } else if let Some(path) = path {
             seen.remove(&path);
