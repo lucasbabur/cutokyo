@@ -186,6 +186,12 @@ impl Reader<'_> {
         project_fields(text_of(&self.meta, "cwd"), &mut payload);
         if let Some(branch) = text_of(&self.meta, "branch") {
             payload.insert("branch".into(), branch.into());
+            // The session keeps its first branch; a later one only feeds the filter.
+            if let Some(current) = text_of(&self.meta, "current_branch")
+                && current != branch
+            {
+                payload.insert("message_branch".into(), current.into());
+            }
         }
         if let Some(started) = text_of(&self.meta, "started_at") {
             payload.insert("session_started_at".into(), started.into());
@@ -259,10 +265,12 @@ impl Reader<'_> {
         }
         if let Some(branch) = value.get("gitBranch").and_then(Value::as_str)
             && !branch.is_empty()
-            && !self.meta.contains_key("branch")
         {
+            let branch = cap_text(branch, 200).0;
             self.meta
-                .insert("branch".into(), cap_text(branch, 200).0.into());
+                .entry("branch")
+                .or_insert_with(|| branch.clone().into());
+            self.meta.insert("current_branch".into(), branch.into());
         }
         if !self.meta.contains_key("opened_in")
             && let Some(app) = match value.get("entrypoint").and_then(Value::as_str) {

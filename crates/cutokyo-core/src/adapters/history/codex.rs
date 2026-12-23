@@ -834,6 +834,11 @@ fn read_header(meta: &mut Map<String, Value>, payload: &Value, line: &Value) {
     {
         meta.insert("cwd".into(), cwd.into());
     }
+    if let Some(branch) = payload.pointer("/git/branch").and_then(Value::as_str)
+        && !branch.is_empty()
+    {
+        meta.insert("branch".into(), cap_text(branch, 200).0.into());
+    }
     let started = payload
         .get("timestamp")
         .and_then(Value::as_str)
@@ -873,6 +878,9 @@ fn base(meta: &Map<String, Value>, key: &str) -> Map<String, Value> {
     let mut payload = Map::new();
     payload.insert("session_id".into(), key.into());
     project_fields(meta.get("cwd").and_then(Value::as_str), &mut payload);
+    if let Some(branch) = meta.get("branch").and_then(Value::as_str) {
+        payload.insert("branch".into(), branch.into());
+    }
     if let Some(started) = meta.get("started_at").and_then(Value::as_str) {
         payload.insert("session_started_at".into(), started.into());
     }
