@@ -789,7 +789,10 @@ fn restore_window_size(app: &tauri::App, data_dir: &Path) -> tauri::Result<()> {
         )
         .to_logical(scale);
         let (width, height) = saved.within((least.width, least.height), (most.width, most.height));
-        if inner.to_logical::<u32>(scale) != tauri::LogicalSize::new(width, height) {
+        // On Linux, `inner_size` may count a title bar that `set_size` does not.
+        if cfg!(target_os = "linux")
+            || inner.to_logical::<u32>(scale) != tauri::LogicalSize::new(width, height)
+        {
             let size = tauri::LogicalSize::new(width, height);
             window.set_size(size)?;
             // `center` would still use the old size on macOS, which resizes later.
@@ -806,14 +809,51 @@ fn restore_window_size(app: &tauri::App, data_dir: &Path) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The size that `set_size` needs to give this window again, or `None` in full screen.
+#[cfg(not(target_os = "linux"))]
+fn size_to_reopen_with(
+    window: &tauri::Window,
+    reported: tauri::PhysicalSize<u32>,
+) -> tauri::Result<Option<tauri::LogicalSize<u32>>> {
+    if window.is_fullscreen()? {
+        return Ok(None);
+    }
+    Ok(Some(reported.to_logical(window.scale_factor()?)))
+}
+
+/// The size that `set_size` needs to give this window again, or `None` in full screen.
+///
+/// GTK answers both. On Wayland it draws the shadow and the title bar itself, and the
+/// reported size counts them, so the window would grow each time it opens.
+/// `is_fullscreen` does not see the full screen that the desktop sets.
+#[cfg(target_os = "linux")]
+fn size_to_reopen_with(
+    window: &tauri::Window,
+    _reported: tauri::PhysicalSize<u32>,
+) -> tauri::Result<Option<tauri::LogicalSize<u32>>> {
+    use gtk::prelude::{GtkWindowExt, WidgetExt};
+
+    let window = window.gtk_window()?;
+    if window
+        .window()
+        .is_some_and(|window| window.state().contains(gtk::gdk::WindowState::FULLSCREEN))
+    {
+        return Ok(None);
+    }
+    let (width, height) = window.size();
+    Ok(Some(tauri::LogicalSize::new(width, height).cast()))
+}
+
 /// Keeps the window's size in memory while it is resized.
 fn note_window_size(window: &tauri::Window, size: tauri::PhysicalSize<u32>) -> tauri::Result<()> {
     // Full screen and the empty size of a minimized window are not sizes to reopen with.
-    if size.width == 0 || window.is_fullscreen()? || window.is_minimized()? {
+    if size.width == 0 || window.is_minimized()? {
         return Ok(());
     }
+    let Some(size) = size_to_reopen_with(window, size)? else {
+        return Ok(());
+    };
     let maximized = window.is_maximized()?;
-    let size = size.to_logical::<u32>(window.scale_factor()?);
     let last = window.state::<LastWindowSize>();
     let mut last = last.lock();
     match last.as_mut() {
