@@ -141,6 +141,18 @@ fn stored_detail_keeps_per_event_provenance_and_latest_summary() -> TestResult {
     assert_eq!(reader.bootstrap()?["writerMode"], "read_only");
     let detail = reader.session_detail("session:detail")?;
     assert_rich_detail(&detail)?;
+    let markdown = reader.session_markdown("session:detail")?;
+    assert!(markdown.contains("> Original request\n"), "{markdown}");
+    assert!(
+        markdown.contains("### Subagent: `reviewer` (failed)"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.ends_with("> Latest stored summary\n"),
+        "{markdown}"
+    );
+    assert!(reader.session_markdown("session:missing").is_err());
+    assert_answers_while_exporting(&reader)?;
     let empty = reader.session_detail("session:empty")?;
     assert_eq!(empty["timeline"], json!([]));
     assert_eq!(empty["tools"], json!([]));
@@ -155,6 +167,8 @@ fn stored_detail_keeps_per_event_provenance_and_latest_summary() -> TestResult {
     let owner = DesktopService::open(paths.clone())?;
     assert_eq!(owner.bootstrap()?["writerMode"], "owner");
     assert_eq!(owner.session_detail("session:detail")?, detail);
+    assert_eq!(owner.session_markdown("session:detail")?, markdown);
+    assert_answers_while_exporting(&owner)?;
     let preview = owner.preview_session_deletion("session:detail")?;
     assert_eq!(preview["rawObservations"], 7);
     assert_eq!(preview["messages"], 3);
@@ -181,6 +195,21 @@ fn stored_detail_keeps_per_event_provenance_and_latest_summary() -> TestResult {
         .find(|entry| entry["id"] == "message:neighbor")
         .ok_or("missing neighbor message")?;
     assert_eq!(neighbor_message["body"], "Neighbor only");
+    Ok(())
+}
+
+/// Another query must answer while an export is still being written.
+fn assert_answers_while_exporting(service: &DesktopService) -> TestResult {
+    std::thread::scope(|scope| {
+        service.export_session("session:detail", |_| {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            scope.spawn(move || sender.send(service.session_detail("session:neighbor")));
+            receiver
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .map_err(|_| "the export kept another query waiting".to_owned())?
+                .map(|_| String::new())
+        })
+    })?;
     Ok(())
 }
 

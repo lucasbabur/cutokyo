@@ -21,7 +21,7 @@ use std::{
 use clap::{Args, CommandFactory as _, Parser, Subcommand, error::ErrorKind};
 use cutokyo_core::app::{
     Application, DoctorOutcome, HistoryImportOptions, HistoryRefresh, HistoryRoots, LockOwner,
-    RetentionOverride, RuntimePaths, SessionSearch, SettingsOverrides,
+    RetentionOverride, RuntimePaths, SessionSearch, SettingsOverrides, session_markdown,
 };
 use cutokyo_domain::{
     CaptureChannel, Confidence, ContractError, Coverage, CoverageState, ErrorCode, Harness,
@@ -217,6 +217,8 @@ enum SessionsCommand {
     Search(Box<SearchArgs>),
     /// Show one exact session and attributable usage.
     Show { session_id: String },
+    /// Print one session as Markdown, with its secrets filtered out.
+    Export { session_id: String },
     /// Preview or explicitly execute the exact native resume target.
     Resume {
         session_id: String,
@@ -897,6 +899,17 @@ fn sessions(
             json_success(
                 "sessions.show",
                 &json!({"session": session, "usage": usage}),
+            )
+        }
+        SessionsCommand::Export { session_id } => {
+            let queries = app.open_read_only(&paths.database_file)?;
+            let detail = queries
+                .session_detail(&session_id)?
+                .ok_or_else(|| ContractError::new(ErrorCode::NotFound, "session was not found"))?;
+            let markdown = session_markdown(&detail)?;
+            json_success(
+                "sessions.export",
+                &json!({"session_id": session_id, "markdown": markdown}),
             )
         }
         SessionsCommand::Resume {

@@ -23,6 +23,7 @@ use crate::{
     ingest::{IngestContract, Spool, SpoolCapReason, SpoolStatus},
     proxy::{ProxyState, ProxyStateStore},
     redaction::{RedactionError, RedactionErrorCode, Redactor},
+    session_markdown,
     store::{ReadStore, StoreContract, WriterStore, health_persistence_marker_present},
     vault::Vault,
 };
@@ -40,6 +41,7 @@ pub use crate::{
         SyncSkip,
     },
     native_copy::NativeCopy,
+    session_markdown::timeline_order,
     store::{
         BackupInfo, BackupManifest, BackupRestorePlan, CheckpointMode, CheckpointResult,
         ConnectionEvidence, DELETE_ALL_CONFIRMATION, DELETION_DISCLOSURE, DeletionReceipt,
@@ -1734,6 +1736,19 @@ fn prepare_diagnostic_directory(root: &Path) -> Result<()> {
             .map_err(|_| diagnostic_export_error("set private directory permissions"))?;
     }
     Ok(())
+}
+
+/// Writes one session as Markdown. All recorded text passes the secret filter.
+///
+/// Filtering a very long session takes seconds. It needs only the session already
+/// read, so a caller that shares its core can release it first.
+///
+/// # Errors
+///
+/// Returns capability-unavailable when the secret filter cannot start.
+pub fn session_markdown(detail: &SessionDetail) -> Result<String> {
+    let guard = Redactor::new().map_err(redaction_contract_error)?;
+    Ok(session_markdown::render(detail, &guard))
 }
 
 fn redaction_contract_error(error: RedactionError) -> ContractError {

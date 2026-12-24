@@ -788,6 +788,8 @@ export interface CommandClient {
     request: ToolCallSampleRequest,
   ): Promise<ToolCallSamplesResponse>;
   getSetupMetrics(filters: ToolCallFilters): Promise<SetupMetricsResponse>;
+  /** The session as Markdown, with its secrets filtered out. */
+  getSessionMarkdown(sessionId: string): Promise<string>;
   previewResume(sessionId: string): Promise<ResumePreview>;
   resumeSession(sessionId: string): Promise<ActionReceipt>;
   previewSessionDeletion(sessionId: string): Promise<SessionDeletionPreview>;

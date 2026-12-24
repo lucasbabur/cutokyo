@@ -470,6 +470,86 @@ fn sessions_can_be_listed_by_every_app_they_are_opened_in() -> Result<(), Box<dy
 }
 
 #[test]
+fn a_session_is_exported_as_markdown_without_its_api_key() -> Result<(), Box<dyn std::error::Error>>
+{
+    let root = tempfile::tempdir()?;
+    let key = ["ghp_R7mK2pQ9x", "B4nL6vT8wY1sH3jD5gF0c3c2qPK"].concat();
+    let id = "5a1f0c9e-1111-4222-8333-944455556666";
+    let folder = root
+        .path()
+        .join("home")
+        .join(".claude")
+        .join("projects")
+        .join("-synthetic-app");
+    fs::create_dir_all(&folder)?;
+    let line = |kind: &str, uuid: &str, second: u8, content: Value| {
+        json!({
+            "type": kind, "uuid": uuid, "sessionId": id, "cwd": "/synthetic/app",
+            "version": "2.1.0", "timestamp": format!("2026-12-16T05:20:{second:02}.000Z"),
+            "message": {"id": format!("msg_{uuid}"), "model": "synthetic", "role": kind, "content": content},
+        })
+        .to_string()
+    };
+    let lines = [
+        line("user", "u1", 1, json!(format!("Log in with {key}"))),
+        line(
+            "assistant",
+            "a1",
+            2,
+            json!([{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": format!("GH_TOKEN={key} gh auth status")}}]),
+        ),
+        line(
+            "user",
+            "u2",
+            3,
+            json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": format!("Logged in, token {key}")}]),
+        ),
+        line(
+            "assistant",
+            "a2",
+            4,
+            json!([{"type": "text", "text": "You are logged in."}]),
+        ),
+    ];
+    fs::write(folder.join(format!("{id}.jsonl")), lines.join("\n") + "\n")?;
+    assert!(invoke(root.path(), &["setup"])?.status.success());
+    assert!(
+        invoke(root.path(), &["history", "import"])?
+            .status
+            .success()
+    );
+    let sessions = decode(&invoke(root.path(), &["sessions", "list", "--json"])?)?;
+    let session = sessions["data"][0]["session_id"]
+        .as_str()
+        .ok_or("no session was imported")?;
+
+    let output = invoke(root.path(), &["sessions", "export", session])?;
+    assert!(output.status.success(), "{output:?}");
+    let markdown = String::from_utf8(output.stdout)?;
+    assert!(!markdown.contains(&key), "{markdown}");
+    assert!(markdown.starts_with("# Log in with "), "{markdown}");
+    for expected in [
+        format!("> Log in with {REDACTION_MARKER}\n"),
+        "### Tool: `Bash` (succeeded)".to_owned(),
+        format!("Result:\n\n```text\nLogged in, token {REDACTION_MARKER}\n```\n"),
+        "> You are logged in.\n".to_owned(),
+    ] {
+        assert!(markdown.contains(&expected), "{expected}\n{markdown}");
+    }
+    let structured = decode(&invoke(
+        root.path(),
+        &["sessions", "export", session, "--json"],
+    )?)?;
+    assert_eq!(structured["command"], "sessions.export");
+    assert_eq!(structured["data"]["markdown"], markdown);
+
+    let missing = invoke(root.path(), &["sessions", "export", "session:missing"])?;
+    assert_eq!(missing.status.code(), Some(69));
+    assert!(missing.stdout.is_empty());
+    Ok(())
+}
+
+#[test]
 fn a_reader_that_closes_the_pipe_is_not_a_crash() -> Result<(), Box<dyn std::error::Error>> {
     let root = tempfile::tempdir()?;
     assert!(invoke(root.path(), &["setup"])?.status.success());
