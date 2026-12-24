@@ -2137,7 +2137,8 @@ pub(crate) fn search_mcp_data_dirs(roots: &InventoryRoots) -> Vec<PathBuf> {
         .collect()
 }
 /// Sets (or, with `None`, removes) the node at `keys`, after recording the original
-/// bytes under `recovery`. Returns whether the file changed. Callers hold the lock.
+/// bytes under `recovery`. A removal also takes back the sections and the file that
+/// adding the node created. Returns whether the file changed. Callers hold the lock.
 fn ensure_node(
     path: &Path,
     keys: &[&str],
@@ -2151,15 +2152,106 @@ fn ensure_node(
     let bytes = before
         .clone()
         .unwrap_or_else(|| if toml { Vec::new() } else { b"{}".to_vec() });
-    let current = config_value(path, &bytes)?;
+    let value = config_value(path, &bytes)?;
     let keys: Vec<String> = keys.iter().map(|k| (*k).to_owned()).collect();
-    if current.pointer(&format!("/{}", keys.join("/"))) == wanted {
+    let current = value.pointer(&format!("/{}", keys.join("/")));
+    if current == wanted {
         return Ok(false);
     }
-    let next = mutate_node(path, &bytes, &keys, None, wanted)?;
+    let next = match (wanted, current) {
+        (None, Some(entry)) => match before_node(recovery, operation, path, &keys) {
+            Some(original) => without_node(path, &bytes, &keys, entry, original)?,
+            None => Some(mutate_node(path, &bytes, &keys, None, None)?),
+        },
+        _ => Some(mutate_node(path, &bytes, &keys, None, wanted)?),
+    };
     record_recovery(recovery, operation, path, before.as_deref())?;
-    atomic_write(path, &next, before.as_deref())?;
+    match (next, before) {
+        (Some(next), before) => atomic_write(path, &next, before.as_deref())?,
+        (None, Some(before)) => remove_unchanged(path, &before)?,
+        (None, None) => {}
+    }
     Ok(true)
+}
+/// A configuration file from before Cutokyo added its node.
+enum Original {
+    Missing,
+    File(Vec<u8>),
+}
+/// What `path` held the last time `operation` changed it while the node was not there, or
+/// `None` when no record says so.
+fn before_node(recovery: &Path, operation: &str, path: &Path, keys: &[String]) -> Option<Original> {
+    let pointer = format!("/{}", keys.join("/"));
+    fs::read_dir(recovery)
+        .ok()?
+        .filter_map(|entry| {
+            let dir = entry.ok()?.path();
+            let intent = dir.join("intent.json");
+            let changed = fs::metadata(&intent).ok()?.modified().ok()?;
+            let record: Value = serde_json::from_slice(&read_file(&intent).ok()?).ok()?;
+            if record["operation"] != operation || record["path"] != json!(path) {
+                return None;
+            }
+            let original = if record["existed"].as_bool()? {
+                let bytes = read_file(&dir.join("source")).ok()?;
+                if config_value(path, &bytes).ok()?.pointer(&pointer).is_some() {
+                    return None;
+                }
+                Original::File(bytes)
+            } else {
+                Original::Missing
+            };
+            Some((changed, original))
+        })
+        .max_by_key(|(changed, _)| *changed)
+        .map(|(_, original)| original)
+}
+/// `bytes` without the node, given the `original` from before it was added. `None` means
+/// that nothing is left of a file that did not exist then.
+fn without_node(
+    path: &Path,
+    bytes: &[u8],
+    keys: &[String],
+    entry: &Value,
+    original: Original,
+) -> InventoryResult<Option<Vec<u8>>> {
+    let (created, original) = match original {
+        Original::Missing => (true, Vec::new()),
+        Original::File(bytes) => (false, bytes),
+    };
+    // Nothing else changed since: the file goes back byte for byte.
+    if mutate_node(path, &original, keys, None, Some(entry)).is_ok_and(|with| with == bytes) {
+        return Ok((!created).then_some(original));
+    }
+    let earlier = config_value(path, &original)?;
+    let mut next = mutate_node(path, bytes, keys, None, None)?;
+    for depth in (1..keys.len()).rev() {
+        let section = format!("/{}", keys[..depth].join("/"));
+        let empty = config_value(path, &next)?
+            .pointer(&section)
+            .and_then(Value::as_object)
+            .is_some_and(serde_json::Map::is_empty);
+        if !empty || earlier.pointer(&section).is_some() {
+            break;
+        }
+        let shorter = mutate_node(path, &next, &keys[..depth], None, None)?;
+        // An empty section holds no value, so these can only be a comment someone wrote.
+        let comments = |b: &[u8]| b.iter().filter(|c| matches!(c, b'#' | b'/')).count();
+        if comments(&shorter) != comments(&next) {
+            break;
+        }
+        next = shorter;
+    }
+    let blank = text(&next)?.split_whitespace().collect::<String>();
+    Ok((!created || !matches!(blank.as_str(), "" | "{}")).then_some(next))
+}
+/// Deletes a file that still holds exactly `previous`.
+fn remove_unchanged(path: &Path, previous: &[u8]) -> InventoryResult<()> {
+    if read_file(path)? != previous {
+        return Err("Configuration changed during write preparation; no files changed".into());
+    }
+    fs::remove_file(path).map_err(|_| "Cannot remove the configuration file Cutokyo created")?;
+    sync_directory(path.parent().ok_or("Inventory destination has no parent")?)
 }
 /// Sets or removes one Cutokyo-owned node under the recovery directory's lock.
 pub(crate) fn replace_owned_node(
