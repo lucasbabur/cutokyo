@@ -117,7 +117,7 @@ fn compare_with_this_release(path: &Path) -> Option<Ordering> {
 }
 
 /// `major.minor.patch`, without a pre-release or build suffix.
-fn release_numbers(version: &str) -> Option<[u64; 3]> {
+pub(crate) fn release_numbers(version: &str) -> Option<[u64; 3]> {
     let numbers = version.split(['-', '+']).next()?;
     let parts = numbers
         .split('.')

@@ -285,6 +285,22 @@ describe("session search", () => {
     );
   });
 
+  it("opens each page of results at its first row", async () => {
+    const { view } = setup();
+    // The app shell owns the scroll area around the page.
+    view.container.id = "main-content";
+    await screen.findByText("1–1 of 101");
+    for (const [button, shown] of [
+      ["Next page", "51–51 of 101"],
+      ["Previous page", "1–1 of 101"],
+    ] as const) {
+      view.container.scrollTop = 900;
+      fireEvent.click(screen.getByRole("button", { name: button }));
+      expect(await screen.findByText(shown)).toBeTruthy();
+      expect(view.container.scrollTop).toBe(0);
+    }
+  });
+
   it("restores query, filters, sort and page after the exact detail/back link", async () => {
     const { view, tree, search } = setup();
     await screen.findByText("101 sessions");

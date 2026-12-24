@@ -7,7 +7,7 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 
 import { useCommands, useCommandResource } from "../commands/context.js";
 import {
@@ -33,6 +33,7 @@ import {
   ErrorState,
   LoadingState,
   SuccessMessage,
+  useToast,
 } from "../components/Primitives.js";
 import { LITERAL_TEXT } from "../domain/literalText.js";
 import { RouteNotice } from "../components/Notices.js";
@@ -124,12 +125,7 @@ export function InventoryPage() {
   const [installRequest, setInstallRequest] = useState<InstallRequest | null>(
     null,
   );
-  const [receipt, setReceipt] = useState<string | null>(null);
-  useEffect(() => {
-    if (receipt === null) return;
-    const timer = globalThis.setTimeout(() => setReceipt(null), 6000);
-    return () => globalThis.clearTimeout(timer);
-  }, [receipt]);
+  const [receipt, setReceipt] = useToast();
   const [toggleError, setToggleError] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
   const [toggling, setToggling] = useState<ReadonlySet<string>>(new Set());

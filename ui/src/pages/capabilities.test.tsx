@@ -8,7 +8,7 @@ import { createBrowserFixtureClient } from "../fixtures/browserAdapter.js";
 import { SettingsPage } from "./SettingsPage.js";
 
 describe("unavailable native capabilities", () => {
-  it("does not offer automatic updates or a dead check when metadata is absent", async () => {
+  it("does not offer automatic updates but still checks by hand when metadata is absent", async () => {
     const base = createBrowserFixtureClient("native-capabilities-unavailable");
     const check = vi.fn(base.checkForUpdates);
     const patch = vi.fn(base.patchDesktopPreferences);
@@ -34,9 +34,10 @@ describe("unavailable native capabilities", () => {
       ).disabled,
     ).toBe(true);
     const button = screen.getByRole("button", { name: "Check now" });
-    expect((button as HTMLButtonElement).disabled).toBe(true);
-    await userEvent.click(button);
     expect(check).not.toHaveBeenCalled();
+    await userEvent.click(button);
+    await screen.findByText("Version 0.2.0 is available.");
+    expect(check).toHaveBeenCalledTimes(1);
     expect(patch).not.toHaveBeenCalled();
   });
 });

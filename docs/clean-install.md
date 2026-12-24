@@ -104,6 +104,13 @@ On Linux and macOS, hooks and the search server run a copy of the CLI at
 as `doctor`, replaces an older copy. Restart open agents so their search server starts
 from it.
 
+That first command also registers the `cutokyo-search` MCP server in Claude Code, Codex,
+OpenCode and Antigravity, whichever are installed, as `setup` does and as the desktop app
+does each time it starts. It is skipped after `cutokyo mcp disable` or `cutokyo uninstall`,
+and when your agents already search another data directory. With `--data-dir`,
+`--config-file` or their environment variables, run `cutokyo mcp enable` once; updates
+then keep it registered there.
+
 Database migrations are forward-only. A newer binary may migrate an older
 schema; an old binary refuses a newer schema rather than opening it best-effort.
 Derived projection version changes rebuild derived data. Every released spool

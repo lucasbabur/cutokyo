@@ -2060,44 +2060,44 @@ pub(crate) fn reconcile_search_mcp(
         Ok(lock) => lock,
         Err(e) => return vec![e],
     };
+    for (harness, path, keys) in search_mcp_targets(roots) {
+        let entry = if harness == Harness::OpenCode {
+            json!({"type": "local", "command": command})
+        } else {
+            json!({"command": program, "args": args})
+        };
+        if let Err(e) = ensure_node(
+            &path,
+            &keys,
+            enabled.then_some(&entry),
+            recovery,
+            "search-mcp",
+        ) {
+            let agent = match harness {
+                Harness::ClaudeCode => "Claude Code",
+                Harness::Codex => "Codex",
+                Harness::Antigravity => "Antigravity",
+                Harness::OpenCode => "OpenCode",
+            };
+            notices.push(format!("{agent}: {e}"));
+        }
+    }
+    notices
+}
+/// The file and node that hold the search entry of each detected agent.
+fn search_mcp_targets(roots: &InventoryRoots) -> Vec<(Harness, PathBuf, Vec<&'static str>)> {
+    let mut targets = Vec::new();
     let claude = roots.home.join(".claude.json");
     if roots.claude.is_dir() || claude.exists() {
-        let entry = json!({"command": program, "args": args});
-        if let Err(e) = ensure_node(
-            &claude,
-            &["mcpServers", SEARCH_MCP],
-            enabled.then_some(&entry),
-            recovery,
-            "search-mcp",
-        ) {
-            notices.push(format!("Claude Code: {e}"));
-        }
+        targets.push((Harness::ClaudeCode, claude, vec!["mcpServers", SEARCH_MCP]));
     }
     if roots.codex.is_dir() {
-        let entry = json!({"command": program, "args": args});
         let path = roots.codex.join("config.toml");
-        if let Err(e) = ensure_node(
-            &path,
-            &["mcp_servers", SEARCH_MCP],
-            enabled.then_some(&entry),
-            recovery,
-            "search-mcp",
-        ) {
-            notices.push(format!("Codex: {e}"));
-        }
+        targets.push((Harness::Codex, path, vec!["mcp_servers", SEARCH_MCP]));
     }
     if roots.antigravity.is_dir() {
-        let entry = json!({"command": program, "args": args});
         let path = roots.antigravity.join("mcp_config.json");
-        if let Err(e) = ensure_node(
-            &path,
-            &["mcpServers", SEARCH_MCP],
-            enabled.then_some(&entry),
-            recovery,
-            "search-mcp",
-        ) {
-            notices.push(format!("Antigravity: {e}"));
-        }
+        targets.push((Harness::Antigravity, path, vec!["mcpServers", SEARCH_MCP]));
     }
     if roots.opencode.is_dir() || roots.opencode_config.is_some() {
         let path = roots.opencode_config.clone().unwrap_or_else(|| {
@@ -2108,26 +2108,33 @@ pub(crate) fn reconcile_search_mcp(
                 roots.opencode.join("opencode.json")
             }
         });
-        let entry = json!({"type": "local", "command": command});
         let v2 = read_file(&path)
             .and_then(|bytes| json_value(&bytes))
             .is_ok_and(|v| v.pointer("/mcp/servers").is_some_and(Value::is_object));
-        let keys: &[&str] = if v2 {
-            &["mcp", "servers", SEARCH_MCP]
+        let keys = if v2 {
+            vec!["mcp", "servers", SEARCH_MCP]
         } else {
-            &["mcp", SEARCH_MCP]
+            vec!["mcp", SEARCH_MCP]
         };
-        if let Err(e) = ensure_node(
-            &path,
-            keys,
-            enabled.then_some(&entry),
-            recovery,
-            "search-mcp",
-        ) {
-            notices.push(format!("OpenCode: {e}"));
-        }
+        targets.push((Harness::OpenCode, path, keys));
     }
-    notices
+    targets
+}
+/// The data directories that registered search entries name. An entry without one, such
+/// as `npx cutokyo mcp serve`, uses the default and is left out, as is an unreadable file.
+pub(crate) fn search_mcp_data_dirs(roots: &InventoryRoots) -> Vec<PathBuf> {
+    search_mcp_targets(roots)
+        .into_iter()
+        .filter_map(|(_, path, keys)| {
+            let entry = read_owned_node(&path, &keys).ok()??;
+            let words = entry
+                .get("args")
+                .or_else(|| entry.get("command"))?
+                .as_array()?;
+            let flag = words.iter().position(|word| word == "--data-dir")?;
+            Some(PathBuf::from(words.get(flag + 1)?.as_str()?))
+        })
+        .collect()
 }
 /// Sets (or, with `None`, removes) the node at `keys`, after recording the original
 /// bytes under `recovery`. Returns whether the file changed. Callers hold the lock.

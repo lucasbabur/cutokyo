@@ -2402,6 +2402,12 @@
     display: block;
   }
 
+  .path-name {
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
   .note-list {
     display: grid;
     gap: 4px;
@@ -3204,6 +3210,10 @@
     gap: 10px;
     border-top: 1px solid var(--border);
     padding: 12px 0;
+  }
+
+  .update-result .button {
+    margin-left: auto;
   }
 
   .update-result strong,
@@ -4772,8 +4782,26 @@
     align-self: flex-end;
   }
 
+  /* Shades an edge only while columns continue past it: the covers scroll with
+     the table, the shades stay. macOS hides the scrollbar until you scroll. */
   .tool-table-scroll {
+    --shade: color-mix(in srgb, var(--text-muted) 45%, transparent);
     overflow-x: auto;
+    background:
+      linear-gradient(to right, var(--surface-card) 40%, transparent) 0 0 / 32px
+        100% no-repeat local,
+      linear-gradient(to left, var(--surface-card) 40%, transparent) 100% 0 /
+        32px 100% no-repeat local,
+      linear-gradient(to right, var(--shade), transparent) 0 0 / 12px 100%
+        no-repeat,
+      linear-gradient(to left, var(--shade), transparent) 100% 0 / 12px 100%
+        no-repeat;
+  }
+
+  @media (max-width: 980px) {
+    .tool-table-scroll > .data-table :is(th, td) {
+      padding-inline: 3px;
+    }
   }
 
   .tool-table th[scope="row"] {

@@ -35,6 +35,55 @@ async function recheck(user: ReturnType<typeof userEvent.setup>) {
   );
 }
 
+describe("update check", () => {
+  it("never runs by itself, on any page, whatever the saved choice", async () => {
+    globalThis.location.hash = "#/";
+    const base = createBrowserFixtureClient("populated-dashboard");
+    const settings = await base.getSettings();
+    const checkForUpdates = vi.fn(base.checkForUpdates);
+    const user = userEvent.setup();
+    render(
+      <CommandProvider
+        client={{
+          ...base,
+          checkForUpdates,
+          getSettings: async () => ({
+            ...settings,
+            updater_choice: "automatic",
+          }),
+        }}
+      >
+        <AnnouncementProvider>
+          <App />
+        </AnnouncementProvider>
+      </CommandProvider>,
+    );
+    const navigation = await screen.findByRole("navigation", {
+      name: "Primary navigation",
+    });
+    // Settings goes last, so its button is on screen for the click below.
+    const links = within(navigation).getAllByRole("link");
+    const settingsLink = within(navigation).getByRole("link", {
+      name: "Settings",
+    });
+    for (const link of [
+      ...links.filter((item) => item !== settingsLink),
+      settingsLink,
+    ]) {
+      await user.click(link);
+      await waitFor(() =>
+        expect(link.getAttribute("aria-current")).toBe("page"),
+      );
+      await screen.findByRole("heading", { level: 1 });
+      fireEvent.focus(globalThis.window);
+    }
+    const button = await screen.findByRole("button", { name: "Check now" });
+    expect(checkForUpdates).not.toHaveBeenCalled();
+    await user.click(button);
+    await waitFor(() => expect(checkForUpdates).toHaveBeenCalledTimes(1));
+  });
+});
+
 describe("application ownership state", () => {
   it("shows desktop decode warnings once and rechecks repaired preferences without clearing other notices", async () => {
     globalThis.location.hash = "#/onboarding";
@@ -272,11 +321,16 @@ describe("application ownership state", () => {
     expect(complete).not.toHaveBeenCalled();
     expect(patch).not.toHaveBeenCalled();
     expect(preferences).not.toHaveBeenCalled();
+    const settingsItem = within(
+      screen.getByRole("navigation", { name: "Primary navigation" }),
+    ).getByRole("link", { name: "Settings" });
+    expect(settingsItem.getAttribute("aria-current")).toBe("true");
     await user.click(
       screen.getByRole("button", { name: "Return to Settings" }),
     );
     await screen.findByRole("heading", { name: "Settings" });
     expect(globalThis.location.hash).toBe("#/settings");
+    expect(settingsItem.getAttribute("aria-current")).toBe("page");
   });
 
   it("keeps completed-user removal pending once, reports failure, and permits recovery without a stale verification claim", async () => {

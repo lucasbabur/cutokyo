@@ -50,6 +50,7 @@ pub use crate::{
         SqlQueryResult, ToolCallFilter, ToolCallOutcome, ToolCallSample, ToolCallSamplePage,
         ToolCallSampleQuery, ToolCallStat, UsageOverview, UsageTotals, unused_names,
     },
+    updates::{UpdateCheck, UpdateCheckError},
     vault::{PASSKEY_MIN_CHARS, VaultStatus},
 };
 
@@ -418,6 +419,32 @@ impl Application {
         crate::inventory_management::check(roots, target)
     }
 
+    /// Asks GitHub whether a version newer than `installed` was released.
+    ///
+    /// This is a network request, so call it only when the person asks. It blocks until
+    /// GitHub answers or ten seconds pass, and downloads nothing.
+    ///
+    /// # Errors
+    /// Fails when GitHub is unreachable, limits requests or names no release version.
+    pub fn check_for_update(
+        &self,
+        installed: &str,
+    ) -> std::result::Result<UpdateCheck, UpdateCheckError> {
+        crate::updates::check(installed)
+    }
+
+    /// Opens the page of the latest release in the default browser.
+    ///
+    /// The address is fixed, so neither the caller nor GitHub's answer can choose it.
+    ///
+    /// # Errors
+    /// Fails with the address to visit when no browser opens.
+    pub fn open_release_page(&self) -> std::result::Result<(), String> {
+        use crate::updates::RELEASE_PAGE;
+        crate::adapters::browser::open_page(RELEASE_PAGE)
+            .map_err(|_| format!("The browser did not open. Visit {RELEASE_PAGE}"))
+    }
+
     /// Reads an opaque discovered source and its exact revision.
     ///
     /// # Errors
@@ -520,6 +547,28 @@ impl Application {
         enabled: bool,
     ) -> Vec<String> {
         crate::inventory_management::reconcile_search_mcp(roots, recovery, command, enabled)
+    }
+
+    /// The data directories that the agents' search entries name now.
+    #[must_use]
+    pub fn search_mcp_data_dirs(&self, roots: &InventoryRoots) -> Vec<PathBuf> {
+        crate::inventory_management::search_mcp_data_dirs(roots)
+    }
+
+    /// Whether Cutokyo has yet to register its search server for this release. Only
+    /// `setup` starts on a machine without Cutokyo or after an uninstall.
+    #[must_use]
+    pub fn search_registration_due(&self, paths: &RuntimePaths, setup: bool) -> bool {
+        config::search_registration_due(paths, setup)
+    }
+
+    /// Records that this release registered its search server, or that it was uninstalled.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error when the record cannot be written.
+    pub fn record_search_registration(&self, paths: &RuntimePaths, registered: bool) -> Result<()> {
+        config::record_search_registration(paths, registered)
     }
 
     /// Returns a serializable contract snapshot for frontend and doctor wiring.

@@ -1,5 +1,5 @@
 import { CalendarClock, Database } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { useCommands, useCommandResource } from "../commands/context.js";
 import type { RetentionPreview, SessionFilters } from "../contracts.js";
@@ -17,6 +17,7 @@ import {
   Modal,
   PageHeader,
   SuccessMessage,
+  useToast,
   formatDateTime,
 } from "../components/Primitives.js";
 
@@ -47,12 +48,7 @@ export function DataControlsPage() {
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const [encryptionRevision, setEncryptionRevision] = useState(0);
-  const [message, setMessage] = useState<string | null>(null);
-  useEffect(() => {
-    if (message === null) return;
-    const timer = globalThis.setTimeout(() => setMessage(null), 6000);
-    return () => globalThis.clearTimeout(timer);
-  }, [message]);
+  const [message, setMessage] = useToast();
   const [error, setError] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
   const running = useRef(false);
