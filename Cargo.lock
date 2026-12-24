@@ -1332,6 +1332,7 @@ dependencies = [
  "cutokyo-domain",
  "dunce",
  "fs4",
+ "gtk",
  "serde",
  "serde_json",
  "tauri",

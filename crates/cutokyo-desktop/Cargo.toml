@@ -10,7 +10,7 @@ publish = false
 
 [features]
 default = ["desktop-runtime", "custom-protocol"]
-desktop-runtime = ["dep:tauri", "tauri/wry"]
+desktop-runtime = ["dep:gtk", "dep:tauri", "tauri/wry"]
 custom-protocol = ["tauri/custom-protocol"]
 native-e2e = [
   "desktop-runtime",
@@ -29,6 +29,10 @@ uuid = { workspace = true, features = ["v4"] }
 tauri = { version = "=2.11.5", default-features = false, optional = true, features = [] }
 tauri-plugin-wdio = { version = "=1.4.0", optional = true }
 tauri-plugin-wdio-webdriver = { version = "=1.4.0", optional = true }
+
+# The version `tauri` uses, to ask the window for the size that `set_size` takes.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { version = "0.18", optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
