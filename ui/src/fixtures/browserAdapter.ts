@@ -860,12 +860,15 @@ export function createBrowserFixtureClient(
     async checkForUpdates(): Promise<UpdateStatus> {
       await wait(90);
       return {
-        state: "current",
+        state: "available",
         currentVersion: "0.1.0-test",
-        availableVersion: null,
+        availableVersion: "0.2.0",
         checkedAt: FIXTURE_NOW,
-        detail: "No signed update is available on the selected channel.",
+        detail: "Version 0.2.0 is available.",
       };
+    },
+    async openReleasePage(): Promise<void> {
+      await wait();
     },
     fixtureAudit() {
       return {

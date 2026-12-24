@@ -31,6 +31,7 @@ age.workspace = true
 keyring.workspace = true
 rmcp.workspace = true
 reqwest.workspace = true
+semver.workspace = true
 schemars.workspace = true
 unicode-normalization = "=0.1.25"
 tokio.workspace = true
@@ -40,6 +41,7 @@ directories.workspace = true
 toml.workspace = true
 tempfile.workspace = true
 which = "=8.0.6"
+open = { version = "=5.4.5", features = ["shellexecute-on-windows"] }
 shlex = "=2.0.1"
 dunce = "=1.0.5"
 

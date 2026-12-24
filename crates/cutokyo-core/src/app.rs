@@ -50,6 +50,7 @@ pub use crate::{
         SqlQueryResult, ToolCallFilter, ToolCallOutcome, ToolCallSample, ToolCallSamplePage,
         ToolCallSampleQuery, ToolCallStat, UsageOverview, UsageTotals, unused_names,
     },
+    updates::{UpdateCheck, UpdateCheckError},
     vault::{PASSKEY_MIN_CHARS, VaultStatus},
 };
 
@@ -416,6 +417,32 @@ impl Application {
         target: &McpCheckTarget,
     ) -> std::result::Result<Vec<McpCheck>, String> {
         crate::inventory_management::check(roots, target)
+    }
+
+    /// Asks GitHub whether a version newer than `installed` was released.
+    ///
+    /// This is a network request, so call it only when the person asks. It blocks until
+    /// GitHub answers or ten seconds pass, and downloads nothing.
+    ///
+    /// # Errors
+    /// Fails when GitHub is unreachable, limits requests or names no release version.
+    pub fn check_for_update(
+        &self,
+        installed: &str,
+    ) -> std::result::Result<UpdateCheck, UpdateCheckError> {
+        crate::updates::check(installed)
+    }
+
+    /// Opens the page of the latest release in the default browser.
+    ///
+    /// The address is fixed, so neither the caller nor GitHub's answer can choose it.
+    ///
+    /// # Errors
+    /// Fails with the address to visit when no browser opens.
+    pub fn open_release_page(&self) -> std::result::Result<(), String> {
+        use crate::updates::RELEASE_PAGE;
+        crate::adapters::browser::open_page(RELEASE_PAGE)
+            .map_err(|_| format!("The browser did not open. Visit {RELEASE_PAGE}"))
     }
 
     /// Reads an opaque discovered source and its exact revision.

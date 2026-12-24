@@ -601,8 +601,17 @@ fn patch_desktop_preferences(
 }
 
 #[tauri::command]
-fn check_for_updates() -> Result<Value, String> {
-    DesktopService::check_for_updates()
+async fn check_for_updates(app: tauri::AppHandle) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<DesktopService>().check_for_updates())
+        .await
+        .map_err(|error| format!("Update check worker failed: {error}"))?
+}
+
+#[tauri::command]
+async fn open_release_page(app: tauri::AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<DesktopService>().open_release_page())
+        .await
+        .map_err(|error| format!("Release page worker failed: {error}"))?
 }
 
 /// Resolves the data and config paths, redirected into the test root for native E2E runs.
@@ -836,6 +845,7 @@ pub(crate) fn run() -> Result<(), String> {
             patch_settings,
             patch_desktop_preferences,
             check_for_updates,
+            open_release_page,
         ])
         .run(context)
         .map_err(|error| format!("Cutokyo desktop failed: {error}"))

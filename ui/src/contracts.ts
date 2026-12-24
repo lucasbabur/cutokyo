@@ -864,5 +864,8 @@ export interface CommandClient {
       >
     >,
   ): Promise<DesktopSettings>;
+  /** Asks GitHub for the latest release. Call it only when the person asks. */
   checkForUpdates(): Promise<UpdateStatus>;
+  /** Opens the latest release in the browser. */
+  openReleasePage(): Promise<void>;
 }

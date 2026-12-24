@@ -105,9 +105,58 @@ describe("settings feedback", () => {
     await screen.findByRole("alert");
     await user.click(button);
     await waitFor(() => expect(check).toHaveBeenCalledTimes(2));
-    await screen.findByText(/^Current \d/);
+    await screen.findByText(/^Installed \d/);
     expect(screen.queryByRole("alert")).toBeNull();
   });
+});
+
+describe("update check", () => {
+  it("opens the release page only when a newer version was found", async () => {
+    const user = userEvent.setup();
+    const client = createBrowserFixtureClient(null);
+    const open = vi.spyOn(client, "openReleasePage");
+    renderSettings(client);
+    const check = await screen.findByRole("button", { name: "Check now" });
+    await user.click(check);
+    await screen.findByText("Version 0.2.0 is available.");
+    expect(open).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "View release" }));
+    expect(open).toHaveBeenCalledTimes(1);
+
+    open.mockRejectedValueOnce(new Error("The browser did not open."));
+    await user.click(screen.getByRole("button", { name: "View release" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "The browser did not open.",
+    );
+  });
+
+  it.each([
+    ["current", "You have the latest version."],
+    [
+      "unavailable",
+      "GitHub did not answer. Check your connection and try again.",
+    ],
+  ] as const)(
+    "offers no release when the answer is %s",
+    async (state, detail) => {
+      const user = userEvent.setup();
+      const client = createBrowserFixtureClient(null);
+      vi.spyOn(client, "checkForUpdates").mockResolvedValue({
+        state,
+        currentVersion: "0.5.2",
+        availableVersion: null,
+        checkedAt: null,
+        detail,
+      });
+      renderSettings(client);
+      await user.click(
+        await screen.findByRole("button", { name: "Check now" }),
+      );
+      await screen.findByText(detail);
+      expect(screen.getByText("Installed 0.5.2")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "View release" })).toBeNull();
+    },
+  );
 });
 
 describe("Claude MCP file", () => {
