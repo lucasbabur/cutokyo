@@ -21,7 +21,7 @@ use std::{
 use clap::{Args, CommandFactory as _, Parser, Subcommand, error::ErrorKind};
 use cutokyo_core::app::{
     Application, DoctorOutcome, HistoryImportOptions, HistoryRefresh, HistoryRoots, LockOwner,
-    RetentionOverride, RuntimePaths, SessionSearch, SettingsOverrides,
+    RetentionOverride, RuntimePaths, SessionSearch, SettingsOverrides, session_markdown,
 };
 use cutokyo_domain::{
     CaptureChannel, Confidence, ContractError, Coverage, CoverageState, ErrorCode, Harness,
@@ -903,7 +903,10 @@ fn sessions(
         }
         SessionsCommand::Export { session_id } => {
             let queries = app.open_read_only(&paths.database_file)?;
-            let markdown = queries.session_markdown(&session_id)?;
+            let detail = queries
+                .session_detail(&session_id)?
+                .ok_or_else(|| ContractError::new(ErrorCode::NotFound, "session was not found"))?;
+            let markdown = session_markdown(&detail)?;
             json_success(
                 "sessions.export",
                 &json!({"session_id": session_id, "markdown": markdown}),

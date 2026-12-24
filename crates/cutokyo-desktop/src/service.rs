@@ -12,7 +12,8 @@ use cutokyo_core::{
         HistoryImportOptions, HistoryImportReport, HistoryRoots, LocalCore, LockOwner,
         MetricsWindow, ModelUsage, QueryUseCases, RetentionPlan, SearchMode, SearchPage,
         SearchQuery, SearchResult, SearchSort, SessionDetail, ToolCallFilter, ToolCallOutcome,
-        ToolCallSampleQuery, UpdateCheck, UpdateCheckError, timeline_order, unused_names,
+        ToolCallSampleQuery, UpdateCheck, UpdateCheckError, session_markdown, timeline_order,
+        unused_names,
     },
     config::{RuntimePaths, SettingsOverrides},
 };
@@ -292,14 +293,6 @@ impl DesktopCore {
             Self::ReadOnly(core) => core
                 .session_detail(session_id.as_str())
                 .map_err(contract_error),
-            Self::Unavailable(message) => Err(message.clone()),
-        }
-    }
-
-    fn session_markdown(&self, session_id: &str) -> Result<String, String> {
-        match self {
-            Self::Owner(core) => core.session_markdown(session_id).map_err(contract_error),
-            Self::ReadOnly(core) => core.session_markdown(session_id).map_err(contract_error),
             Self::Unavailable(message) => Err(message.clone()),
         }
     }
@@ -999,12 +992,15 @@ impl DesktopService {
         }))
     }
 
-    pub(crate) fn session_detail(&self, session_id: &str) -> Result<Value, String> {
+    fn stored_session(&self, session_id: &str) -> Result<SessionDetail, String> {
         let id = SessionId::parse(session_id.to_owned()).map_err(contract_error)?;
-        let detail = self
-            .core()?
+        self.core()?
             .session_detail(&id)?
-            .ok_or_else(|| format!("Session {id} was not found in local history."))?;
+            .ok_or_else(|| format!("Session {id} was not found in local history."))
+    }
+
+    pub(crate) fn session_detail(&self, session_id: &str) -> Result<Value, String> {
+        let detail = self.stored_session(session_id)?;
         let mut value = self.session_value(&detail.session)?;
         // List routes intentionally avoid loading transcripts. Only an exact
         // detail request expands the stored evidence through the app boundary.
@@ -1031,7 +1027,20 @@ impl DesktopService {
     }
 
     pub(crate) fn session_markdown(&self, session_id: &str) -> Result<String, String> {
-        self.core()?.session_markdown(session_id)
+        self.export_session(session_id, |detail| {
+            session_markdown(detail).map_err(contract_error)
+        })
+    }
+
+    /// Reads the session under the core lock and writes it after the release: filtering a
+    /// very long session takes seconds, and every other query waits for that lock.
+    fn export_session(
+        &self,
+        session_id: &str,
+        write: impl FnOnce(&SessionDetail) -> Result<String, String>,
+    ) -> Result<String, String> {
+        let detail = self.stored_session(session_id)?;
+        write(&detail)
     }
 
     pub(crate) fn preview_resume(&self, session_id: &str) -> Result<Value, String> {
