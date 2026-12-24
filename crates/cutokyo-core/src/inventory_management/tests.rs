@@ -1631,11 +1631,7 @@ fn search_mcp_is_registered_in_every_detected_agent_and_removed_cleanly()
     let open = json_value(&fs::read(r.opencode.join("opencode.jsonc"))?)?;
     assert!(open["mcp"]["servers"].get("cutokyo-search").is_none());
     assert_eq!(open["mcp"]["servers"]["other"]["command"], json!(["o"]));
-    assert!(
-        json_value(&fs::read(r.home.join(".claude.json"))?)?["mcpServers"]
-            .get("cutokyo-search")
-            .is_none()
-    );
+    assert!(!r.home.join(".claude.json").exists());
 
     // Agents that are not installed are never touched, and symlinked configs are refused.
     let other = tempfile::tempdir()?;
@@ -1659,6 +1655,101 @@ fn search_mcp_is_registered_in_every_detected_agent_and_removed_cleanly()
 }
 
 #[test]
+fn turning_search_off_puts_every_file_back_as_it_was() -> Result<(), Box<dyn std::error::Error>> {
+    let command = |program: &str| [program, "mcp", "serve"].map(str::to_owned);
+    // What each agent's file held before Cutokyo; `None` means there was no file.
+    let cases: [(&str, Option<&str>); 9] = [
+        (".claude.json", None),
+        (".claude.json", Some("{\"theme\":\"dark\"}")),
+        (".claude.json", Some("{\n  \"mcpServers\": {}\n}\n")),
+        (".gemini/config/mcp_config.json", None),
+        (".gemini/config/mcp_config.json", Some("")),
+        (".codex/config.toml", None),
+        (".codex/config.toml", Some("# mine\nmodel = \"x\"\n")),
+        (".config/opencode/opencode.json", None),
+        (
+            ".config/opencode/opencode.jsonc",
+            Some("{\n  // keep\n  \"model\": \"m\",\n}\n"),
+        ),
+    ];
+    for (file, original) in cases {
+        let temp = tempfile::tempdir()?;
+        let r = roots(temp.path());
+        let recovery = temp.path().join("recovery");
+        let path = file
+            .split('/')
+            .fold(temp.path().into(), |p: PathBuf, part| p.join(part));
+        let directory = if file == ".claude.json" {
+            r.claude.clone()
+        } else {
+            path.parent().ok_or("no parent")?.to_owned()
+        };
+        fs::create_dir_all(directory)?;
+        if let Some(original) = original {
+            write(&path, original.as_bytes())?;
+        }
+        // Twice, the second time with an update that moved the program in between.
+        for programs in [&["/a/cutokyo"][..], &["/a/cutokyo", "/b/cutokyo"]] {
+            for program in programs {
+                let notices = reconcile_search_mcp(&r, &recovery, &command(program), true);
+                assert!(notices.is_empty(), "{file}: {notices:?}");
+                assert!(fs::read_to_string(&path)?.contains(program), "{file}");
+            }
+            let notices = reconcile_search_mcp(&r, &recovery, &command("/a/cutokyo"), false);
+            assert!(notices.is_empty(), "{file}: {notices:?}");
+            let after = path
+                .exists()
+                .then(|| fs::read_to_string(&path))
+                .transpose()?;
+            assert_eq!(after.as_deref(), original, "{file}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn turning_search_off_keeps_what_was_written_after_it_was_turned_on()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let r = roots(temp.path());
+    let recovery = temp.path().join("recovery");
+    let command = ["/a/cutokyo", "mcp", "serve"].map(str::to_owned);
+    fs::create_dir_all(&r.claude)?;
+    fs::create_dir_all(&r.codex)?;
+    fs::create_dir_all(&r.antigravity)?;
+    assert!(reconcile_search_mcp(&r, &recovery, &command, true).is_empty());
+
+    // Claude Code rewrites its own file, and a person adds a server and a comment.
+    let claude = r.home.join(".claude.json");
+    let mut value = json_value(&fs::read(&claude)?)?;
+    value["numStartups"] = json!(3);
+    fs::write(&claude, value.to_string())?;
+    let codex = r.codex.join("config.toml");
+    let text = fs::read_to_string(&codex)?;
+    fs::write(&codex, format!("# mine\n{text}"))?;
+    let antigravity = r.antigravity.join("mcp_config.json");
+    let mut value = json_value(&fs::read(&antigravity)?)?;
+    value["mcpServers"]["notes"] = json!({"command": "n"});
+    fs::write(&antigravity, value.to_string())?;
+
+    assert!(reconcile_search_mcp(&r, &recovery, &command, false).is_empty());
+    assert_eq!(json_value(&fs::read(&claude)?)?, json!({"numStartups": 3}));
+    assert!(fs::read_to_string(&codex)?.contains("# mine"));
+    assert_eq!(
+        json_value(&fs::read(&antigravity)?)?,
+        json!({"mcpServers": {"notes": {"command": "n"}}})
+    );
+
+    // Without a record of the file from before, only the entry goes.
+    let unknown = br#"{"mcpServers":{"cutokyo-search":{"command":"npx","args":["cutokyo"]}}}"#;
+    fs::write(&claude, unknown)?;
+    let elsewhere = temp.path().join("other-recovery");
+    assert!(reconcile_search_mcp(&r, &elsewhere, &command, false).is_empty());
+    assert_eq!(json_value(&fs::read(&claude)?)?, json!({"mcpServers": {}}));
+    Ok(())
+}
+
+#[test]
 fn search_mcp_registers_into_the_empty_file_antigravity_creates()
 -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;
@@ -1678,11 +1769,7 @@ fn search_mcp_registers_into_the_empty_file_antigravity_creates()
         json!(["mcp", "serve"])
     );
     assert!(reconcile_search_mcp(&r, &recovery, &command, false).is_empty());
-    assert!(
-        json_value(&fs::read(&config)?)?["mcpServers"]
-            .get("cutokyo-search")
-            .is_none()
-    );
+    assert!(fs::read(&config)?.is_empty());
     Ok(())
 }
 

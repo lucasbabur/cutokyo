@@ -263,8 +263,8 @@ health and data controls. See [desktop workflows](docs/desktop-workflows.md).
 ## Let your agents use it
 
 The desktop app and `cutokyo setup` add the MCP server to every agent you have, and an
-update adds it to new ones. `cutokyo mcp disable` turns it off. To add it to one agent
-without installing Cutokyo, you only need Node.js:
+update adds it to new ones. `cutokyo mcp disable` turns it off and takes back what adding
+it created. To add it to one agent without installing Cutokyo, you only need Node.js:
 
 ```bash
 claude mcp add --scope user cutokyo-search -- npx -y cutokyo mcp serve   # Claude Code
