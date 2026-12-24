@@ -123,6 +123,8 @@ export function createTauriCommandClient(): CommandClient {
       command<ToolCallSamplesResponse>("tool_call_samples", {
         request: { ...request, filters: withTodayStart(request.filters) },
       }),
+    getSessionMarkdown: (sessionId: string) =>
+      command<string>("session_markdown", { sessionId }),
     previewResume: (sessionId: string) =>
       command<ResumePreview>("preview_resume", { sessionId }),
     resumeSession: (sessionId: string) =>

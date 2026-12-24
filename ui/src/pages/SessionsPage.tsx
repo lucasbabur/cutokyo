@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CalendarDays,
   ExternalLink,
+  FileText,
   Filter,
   GitBranch,
   Search,
@@ -559,6 +560,9 @@ function SessionRow({ session }: { readonly session: SessionRecord }) {
   );
 }
 
+/** A text box with several megabytes freezes the window. */
+const SHOWN_MARKDOWN_CHARS = 200_000;
+
 function SessionDetail({ sessionId }: { readonly sessionId: string }) {
   const commands = useCommands();
   const resource = useCommandResource(
@@ -570,6 +574,9 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
   const [deletion, setDeletion] = useState<
     SessionDeletionPreview | "loading" | null
   >(null);
+  const [markdown, setMarkdown] = useState<{
+    readonly text: string | null;
+  } | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<string | null>(null);
@@ -621,6 +628,39 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
     } finally {
       resumeInFlight.current = false;
       setActionBusy(false);
+    }
+  };
+  const closeMarkdown = () => {
+    previewRequest.current += 1;
+    setMarkdown(null);
+    setActionError(null);
+  };
+  const openMarkdown = async () => {
+    setReceipt(null);
+    setActionError(null);
+    setMarkdown({ text: null });
+    const request = ++previewRequest.current;
+    try {
+      const text = await commands.getSessionMarkdown(sessionId);
+      if (request === previewRequest.current) setMarkdown({ text });
+    } catch (reason) {
+      if (request !== previewRequest.current) return;
+      setMarkdown(null);
+      setActionError(reason instanceof Error ? reason.message : String(reason));
+    }
+  };
+  const copyMarkdown = async (text: string) => {
+    try {
+      await globalThis.navigator.clipboard.writeText(text);
+      closeMarkdown();
+      setReceipt("Markdown copied.");
+      announce("Markdown copied.");
+    } catch {
+      setActionError(
+        text.length > SHOWN_MARKDOWN_CHARS
+          ? "Could not copy."
+          : "Could not copy. Select the text and copy it.",
+      );
     }
   };
   const closeDeletion = () => {
@@ -688,13 +728,19 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
             <Button onClick={() => void openResume()}>
               <ExternalLink aria-hidden="true" /> Resume
             </Button>
+            <Button onClick={() => void openMarkdown()}>
+              <FileText aria-hidden="true" /> Export
+            </Button>
             <Button variant="danger" onClick={() => void openDeletion()}>
               <Trash2 aria-hidden="true" /> Delete session
             </Button>
           </>
         }
       />
-      {actionError === null || resume !== null || deletion !== null ? null : (
+      {actionError === null ||
+      resume !== null ||
+      deletion !== null ||
+      markdown !== null ? null : (
         <p className="form-error" role="alert">
           {actionError}
         </p>
@@ -856,6 +902,52 @@ function SessionDetail({ sessionId }: { readonly sessionId: string }) {
                 </p>
               ) : null}
               {resume.canResume ? null : <p>{resume.unavailableReason}</p>}
+            </>
+          )}
+        </Modal>
+      )}
+
+      {markdown === null ? null : (
+        <Modal
+          title="Export as Markdown"
+          size="wide"
+          onClose={closeMarkdown}
+          footer={
+            <>
+              <Button onClick={closeMarkdown}>Cancel</Button>
+              <Button
+                variant="primary"
+                disabled={markdown.text === null}
+                onClick={() => {
+                  if (markdown.text !== null) void copyMarkdown(markdown.text);
+                }}
+              >
+                <Copy aria-hidden="true" /> Copy
+              </Button>
+            </>
+          }
+        >
+          {actionError === null ? null : (
+            <p className="form-error" role="alert">
+              {actionError}
+            </p>
+          )}
+          {markdown.text === null ? (
+            <LoadingState label="Checking" />
+          ) : (
+            <>
+              <textarea
+                className="markdown-export"
+                aria-label="Session as Markdown"
+                readOnly
+                spellCheck={false}
+                value={markdown.text.slice(0, SHOWN_MARKDOWN_CHARS)}
+              />
+              {markdown.text.length > SHOWN_MARKDOWN_CHARS ? (
+                <p className="dialog-line">
+                  Only the start is shown. Copy takes all of it.
+                </p>
+              ) : null}
             </>
           )}
         </Modal>

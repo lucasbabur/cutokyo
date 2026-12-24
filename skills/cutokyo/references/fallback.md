@@ -16,6 +16,8 @@ whole server can also be disconnected. Both cases use the same history directly.
    - `sessions search --harness codex --sort newest --limit 5` lists recent
      sessions. Add `--query "<words>"` to search.
    - `sessions show <session_id>` gives metadata and usage under `data`.
+   - `sessions export <session_id>` gives the whole conversation as Markdown under
+     `data.markdown`.
    - `inventory list` gives `data.items[]` with `kind` (`skill`, `hook`, `mcp`,
      `plugin`, `instruction`), `name`, `harnesses` and `scope` (`user` or
      `project`).

@@ -193,6 +193,7 @@ contract, `69` unavailable, `70` internal, `78` unhealthy).
 ```bash
 cutokyo sessions search "migration" --project my-project
 cutokyo sessions show SESSION_ID
+cutokyo sessions export SESSION_ID > session.md
 cutokyo sessions resume SESSION_ID --execute
 
 cutokyo inventory list
@@ -209,6 +210,7 @@ cutokyo doctor --json
 ```bash
 cutokyo sessions search "migration" --project my-project --json
 cutokyo sessions show SESSION_ID
+cutokyo sessions export SESSION_ID            # Markdown, secrets filtered out
 cutokyo sessions resume SESSION_ID            # exact command preview
 cutokyo sessions resume SESSION_ID --execute  # acknowledged visible-terminal startup
 

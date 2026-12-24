@@ -12,7 +12,8 @@ use cutokyo_core::{
         HistoryImportOptions, HistoryImportReport, HistoryRoots, LocalCore, LockOwner,
         MetricsWindow, ModelUsage, QueryUseCases, RetentionPlan, SearchMode, SearchPage,
         SearchQuery, SearchResult, SearchSort, SessionDetail, ToolCallFilter, ToolCallOutcome,
-        ToolCallSampleQuery, UpdateCheck, UpdateCheckError, unused_names,
+        ToolCallSampleQuery, UpdateCheck, UpdateCheckError, session_markdown, timeline_order,
+        unused_names,
     },
     config::{RuntimePaths, SettingsOverrides},
 };
@@ -991,12 +992,15 @@ impl DesktopService {
         }))
     }
 
-    pub(crate) fn session_detail(&self, session_id: &str) -> Result<Value, String> {
+    fn stored_session(&self, session_id: &str) -> Result<SessionDetail, String> {
         let id = SessionId::parse(session_id.to_owned()).map_err(contract_error)?;
-        let detail = self
-            .core()?
+        self.core()?
             .session_detail(&id)?
-            .ok_or_else(|| format!("Session {id} was not found in local history."))?;
+            .ok_or_else(|| format!("Session {id} was not found in local history."))
+    }
+
+    pub(crate) fn session_detail(&self, session_id: &str) -> Result<Value, String> {
+        let detail = self.stored_session(session_id)?;
         let mut value = self.session_value(&detail.session)?;
         // List routes intentionally avoid loading transcripts. Only an exact
         // detail request expands the stored evidence through the app boundary.
@@ -1020,6 +1024,23 @@ impl DesktopService {
         ));
         value["timeline"] = detail_timeline(&detail);
         Ok(value)
+    }
+
+    pub(crate) fn session_markdown(&self, session_id: &str) -> Result<String, String> {
+        self.export_session(session_id, |detail| {
+            session_markdown(detail).map_err(contract_error)
+        })
+    }
+
+    /// Reads the session under the core lock and writes it after the release: filtering a
+    /// very long session takes seconds, and every other query waits for that lock.
+    fn export_session(
+        &self,
+        session_id: &str,
+        write: impl FnOnce(&SessionDetail) -> Result<String, String>,
+    ) -> Result<String, String> {
+        let detail = self.stored_session(session_id)?;
+        write(&detail)
     }
 
     pub(crate) fn preview_resume(&self, session_id: &str) -> Result<Value, String> {
@@ -2269,21 +2290,8 @@ fn detail_timeline(detail: &SessionDetail) -> Value {
             "provenance": attribution_value(&summary.attribution),
         })));
     }
-    entries.sort_by_key(|(at, entry)| timeline_order(at, entry["kind"].as_str()));
+    entries.sort_by_key(|(at, entry)| timeline_order(at, entry["kind"] == "user"));
     Value::Array(entries.into_iter().map(|(_, entry)| entry).collect())
-}
-
-/// Sources stamp events at different precision (a hook in milliseconds, a
-/// transcript in whole seconds), so a second-only tool reads as `.000` and would
-/// sort before the millisecond prompt that started it. Order by second, put a
-/// user prompt first within its second, then by full precision; the sort is
-/// stable, so remaining ties keep stored (capture) order.
-fn timeline_order(at: &Timestamp, kind: Option<&str>) -> (i64, bool, i128) {
-    (
-        at.unix_timestamp(),
-        kind != Some("user"),
-        at.unix_timestamp_nanos(),
-    )
 }
 
 fn attribution_value(attribution: &Attribution) -> Value {
@@ -3542,32 +3550,6 @@ mod tests {
             .and_then(|checks| checks.iter().find(|check| check["name"] == "integrity"))
             .ok_or("integrity check missing")?;
         assert_eq!(integrity["state"], "healthy", "{report}");
-        Ok(())
-    }
-
-    #[test]
-    fn timeline_puts_a_prompt_before_its_second_only_tools()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let prompt = Timestamp::parse("2026-12-11T04:41:35.355Z")?;
-        let tool = Timestamp::parse("2026-12-11T04:41:35Z")?;
-        let later = Timestamp::parse("2026-12-11T04:41:35.900Z")?;
-        let next = Timestamp::parse("2026-12-11T04:41:36Z")?;
-        let mut keys = [
-            timeline_order(&next, Some("assistant")),
-            timeline_order(&later, Some("assistant")),
-            timeline_order(&tool, Some("tool")),
-            timeline_order(&prompt, Some("user")),
-        ];
-        keys.sort_unstable();
-        assert_eq!(
-            keys,
-            [
-                timeline_order(&prompt, Some("user")),
-                timeline_order(&tool, Some("tool")),
-                timeline_order(&later, Some("assistant")),
-                timeline_order(&next, Some("assistant")),
-            ]
-        );
         Ok(())
     }
 

@@ -204,6 +204,15 @@ fn session_detail(
 }
 
 #[tauri::command]
+async fn session_markdown(app: tauri::AppHandle, session_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<DesktopService>().session_markdown(&session_id)
+    })
+    .await
+    .map_err(|error| format!("Session export worker failed: {error}"))?
+}
+
+#[tauri::command]
 async fn preview_resume(app: tauri::AppHandle, session_id: String) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<DesktopService>().preview_resume(&session_id)
@@ -810,6 +819,7 @@ pub(crate) fn run() -> Result<(), String> {
             dashboard_query,
             search_sessions,
             session_detail,
+            session_markdown,
             tool_call_stats,
             tool_call_samples,
             setup_metrics,
