@@ -15,6 +15,7 @@ import {
   useEffect,
   useId,
   useRef,
+  useState,
 } from "react";
 
 import type { Coverage, HealthState, Provenance } from "../contracts.js";
@@ -372,6 +373,19 @@ export function Disclosure({ children }: PropsWithChildren) {
       <p>{children}</p>
     </div>
   );
+}
+
+const TOAST_MS = 6000;
+
+/** A confirmation that leaves by itself, so it never stays over a control. */
+export function useToast() {
+  const [message, setMessage] = useState<string | null>(null);
+  useEffect(() => {
+    if (message === null) return;
+    const timer = globalThis.setTimeout(() => setMessage(null), TOAST_MS);
+    return () => globalThis.clearTimeout(timer);
+  }, [message]);
+  return [message, setMessage] as const;
 }
 
 export function SuccessMessage({ children }: PropsWithChildren) {

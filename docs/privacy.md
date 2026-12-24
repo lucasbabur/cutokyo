@@ -22,6 +22,12 @@ Checking MCP servers is the person's own action. It starts each configured comma
 or contacts each configured address, with the headers already in that agent's
 configuration, and sends no history. Nothing checks servers in the background.
 
+Checking for updates is also the person's own action. **Check now** in Settings asks
+GitHub's public API for the latest release and compares it on this device. The request
+carries no account, identifier, history or installed version; GitHub still sees the
+network address, as with any visit. Nothing checks in the background, and nothing is
+downloaded or installed.
+
 Native capture is preferred. A proxy is an explicit fallback for facts that a
 native source cannot establish. Proxy capture requires its own content preview
 and consent. Controls live in Settings.

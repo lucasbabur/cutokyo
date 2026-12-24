@@ -14,6 +14,7 @@ import {
   useRef,
 } from "react";
 
+import { useCommands } from "../commands/context.js";
 import type { BootstrapResponse, RoutePath } from "../contracts.js";
 import { navigate, routeHref } from "../router.js";
 import { BrandMark } from "./BrandMark.js";
@@ -131,6 +132,18 @@ function useSearchShortcut(enabled: boolean): RefObject<boolean> {
   return requested;
 }
 
+/** The menu bar's Settings item opens Settings, unless a dialog waits for an answer. */
+function useSettingsMenu(enabled: boolean): void {
+  const commands = useCommands();
+  useEffect(() => {
+    if (!enabled) return;
+    return commands.onOpenSettings(() => {
+      if (document.querySelector('[aria-modal="true"]') === null)
+        navigate("/settings");
+    });
+  }, [commands, enabled]);
+}
+
 export function AppShell({
   bootstrap,
   currentPath,
@@ -144,9 +157,9 @@ export function AppShell({
   readonly recheckingStatus?: boolean;
 }>) {
   const locked = useHistoryLocked();
-  const searchRequested = useSearchShortcut(
-    bootstrap.onboardingComplete && !locked,
-  );
+  const usable = bootstrap.onboardingComplete && !locked;
+  const searchRequested = useSearchShortcut(usable);
+  useSettingsMenu(usable);
   const renderedPath = useRef(currentPath);
   useEffect(() => {
     // The first load keeps natural tab order; only route changes move focus.
@@ -201,7 +214,10 @@ export function AppShell({
             <nav className="primary-nav" aria-label="Primary navigation">
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
-                const active = item.path === currentPath;
+                // Capture is managed from Settings and has no item of its own.
+                const inside =
+                  item.path === "/settings" && currentPath === "/onboarding";
+                const active = inside || item.path === currentPath;
                 return (
                   <a
                     key={item.path}
@@ -211,7 +227,7 @@ export function AppShell({
                         ? "primary-nav__item is-active"
                         : "primary-nav__item"
                     }
-                    aria-current={active ? "page" : undefined}
+                    aria-current={inside ? "true" : active ? "page" : undefined}
                   >
                     <Icon aria-hidden="true" />
                     <span className="primary-nav__label">

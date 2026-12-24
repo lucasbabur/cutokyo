@@ -243,7 +243,8 @@ describe("Native truthful capabilities and private exports", () => {
         await $('select[aria-label="Updater behavior"]').isEnabled(),
         false,
       );
-      assert.equal(await $("button=Check now").isEnabled(), false);
+      // Enabled, but never clicked here: a click would ask GitHub.
+      assert.equal(await $("button=Check now").isEnabled(), true);
       assert.equal(await $("button=Enable proxy").isExisting(), false);
       assert.equal(await $("a=Guards").isExisting(), false);
     });

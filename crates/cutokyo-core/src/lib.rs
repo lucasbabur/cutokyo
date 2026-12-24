@@ -20,6 +20,7 @@ pub mod proxy;
 pub mod redaction;
 mod session_markdown;
 pub mod store;
+mod updates;
 pub mod vault;
 
 #[cfg(test)]

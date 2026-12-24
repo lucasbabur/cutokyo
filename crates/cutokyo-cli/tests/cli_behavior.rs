@@ -1784,6 +1784,163 @@ fn a_newer_cli_replaces_the_older_copy_agents_run_and_never_the_reverse()
     Ok(())
 }
 
+/// Default paths, which is where an update registers search; the whole home is a sandbox.
+#[cfg(unix)]
+fn invoke_on_default_paths(
+    home: &Path,
+    arguments: &[&str],
+) -> Result<Output, Box<dyn std::error::Error>> {
+    Ok(Command::new(binary())
+        .current_dir(home)
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("XDG_DATA_HOME", home.join(".local/share"))
+        .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
+        .env("CODEX_HOME", home.join(".codex"))
+        .env("OPENCODE_CONFIG_DIR", home.join(".config/opencode"))
+        .env_remove("OPENCODE_CONFIG")
+        .env_remove("CUTOKYO_CONFIG_FILE")
+        .env_remove("CUTOKYO_DATA_DIR")
+        .args(arguments)
+        .output()?)
+}
+
+#[cfg(unix)]
+#[test]
+fn the_first_command_after_an_update_registers_search_in_every_agent()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let home = &directory.path().canonicalize()?;
+    for folder in [".claude", ".codex", ".gemini/config", ".config/opencode"] {
+        fs::create_dir_all(home.join(folder))?;
+    }
+    let configs = [
+        ".claude.json",
+        ".codex/config.toml",
+        ".gemini/config/mcp_config.json",
+        ".config/opencode/opencode.json",
+    ]
+    .map(|file| home.join(file));
+    let registered = || {
+        configs
+            .iter()
+            .filter(|file| {
+                fs::read_to_string(file).is_ok_and(|text| text.contains("cutokyo-search"))
+            })
+            .count()
+    };
+    let run = |arguments: &[&str]| -> Result<Output, Box<dyn std::error::Error>> {
+        let output = invoke_on_default_paths(home, arguments)?;
+        assert_command_succeeded(&output);
+        Ok(output)
+    };
+
+    run(&["version"])?;
+    assert_eq!(registered(), 0, "nothing is installed yet");
+    let preview = decode(&run(&["setup", "--dry-run", "--json"])?)?;
+    assert_eq!(
+        preview["data"]["actions"][3],
+        json!({"action": "register_search_server", "target": "detected_agents", "would_change": true})
+    );
+    assert_eq!(registered(), 0, "a preview writes nothing");
+    let setup = run(&["setup", "--json"])?;
+    assert!(setup.stderr.is_empty(), "--json stays quiet");
+    assert_eq!(registered(), 4);
+
+    run(&["mcp", "disable"])?;
+    assert_eq!(registered(), 0);
+    let mut folders = vec![home.clone()];
+    let mut record = None;
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.ends_with("search-mcp-release") {
+                record = Some(path);
+            }
+        }
+    }
+    let record = record.ok_or("release record")?;
+
+    fs::write(&record, "0.0.9")?;
+    run(&["version"])?;
+    assert_eq!(registered(), 0, "an update respects the setting");
+    run(&["mcp", "enable"])?;
+    assert_eq!(registered(), 4);
+
+    run(&["mcp", "disable"])?;
+    run(&["config", "set", "search_mcp_enabled", "true"])?;
+    fs::write(&record, "0.0.9")?;
+    run(&["config", "set", "search_mcp_enabled", "false"])?;
+    assert_eq!(registered(), 0, "the command itself turned search off");
+    run(&["mcp", "enable"])?;
+
+    // One release registers once, so an entry removed by hand stays removed until an update.
+    fs::write(&configs[0], "{}")?;
+    run(&["version"])?;
+    assert_eq!(registered(), 3);
+    fs::write(&record, "9999.0.0")?;
+    run(&["version"])?;
+    assert_eq!(registered(), 3, "an older release leaves a newer one alone");
+    fs::write(&record, "0.0.9")?;
+    run(&["version"])?;
+    assert_eq!(registered(), 4);
+    assert_eq!(fs::read_to_string(&record)?, env!("CARGO_PKG_VERSION"));
+
+    // An agent whose file cannot be read is reported and tried again; the others register.
+    fs::write(&record, "0.0.9")?;
+    fs::write(&configs[0], "{broken")?;
+    fs::remove_file(&configs[1])?;
+    let output = run(&["version"])?;
+    assert!(String::from_utf8(output.stderr)?.contains("Claude Code"));
+    assert_eq!(registered(), 3);
+    fs::write(&configs[0], "{}")?;
+    run(&["version"])?;
+    assert_eq!(registered(), 4);
+
+    run(&["uninstall"])?;
+    run(&["version"])?;
+    assert_eq!(registered(), 0, "an uninstall is not undone");
+    run(&["setup"])?;
+    assert_eq!(registered(), 4, "setting up again is");
+    Ok(())
+}
+
+/// `invoke` runs on chosen paths, like a test, a second history or a wrapper script.
+#[cfg(unix)]
+#[test]
+fn an_update_registers_search_only_for_the_history_agents_already_use()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let root = &directory.path().canonicalize()?;
+    let home = root.join("home");
+    let claude = home.join(".claude.json");
+    let codex = home.join(".codex/config.toml");
+    fs::create_dir_all(home.join(".claude"))?;
+    let run = |arguments: &[&str]| -> Result<(), Box<dyn std::error::Error>> {
+        assert_command_succeeded(&invoke(root, arguments)?);
+        Ok(())
+    };
+    run(&["setup"])?;
+    run(&["version"])?;
+    assert!(!claude.exists(), "no agent uses these paths");
+
+    run(&["mcp", "enable"])?;
+    let entry = fs::read_to_string(&claude)?;
+    fs::create_dir_all(home.join(".codex"))?;
+    fs::write(root.join("data/search-mcp-release"), "0.0.9")?;
+    run(&["version"])?;
+    assert!(fs::read_to_string(&codex)?.contains("cutokyo-search"));
+    assert_eq!(fs::read_to_string(&claude)?, entry);
+
+    // The default history does not take over agents that use this one.
+    assert_command_succeeded(&invoke_on_default_paths(&home, &["setup"])?);
+    assert_command_succeeded(&invoke_on_default_paths(&home, &["version"])?);
+    assert_eq!(fs::read_to_string(&claude)?, entry);
+    Ok(())
+}
+
 #[test]
 fn sync_and_inventory_read_the_named_project() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;

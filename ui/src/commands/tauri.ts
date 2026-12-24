@@ -50,6 +50,23 @@ function command<T>(name: string, args?: Record<string, unknown>): Promise<T> {
   return invoke<T>(name, args);
 }
 
+/** Calls `listener` on each `event` from the app; returns an unsubscribe. */
+function subscribe(event: string, listener: () => void): () => void {
+  let stop: (() => void) | null = null;
+  let stopped = false;
+  // A window without event permission simply never hears from the app.
+  listen(event, () => listener())
+    .then((unlisten) => {
+      if (stopped) unlisten();
+      else stop = unlisten;
+    })
+    .catch(() => undefined);
+  return () => {
+    stopped = true;
+    stop?.();
+  };
+}
+
 function withTodayStart(filters: ToolCallFilters): ToolCallFilters {
   return {
     ...filters,
@@ -164,21 +181,8 @@ export function createTauriCommandClient(): CommandClient {
         revision,
         enabled,
       }),
-    onHistoryImported: (listener) => {
-      let stop: (() => void) | null = null;
-      let stopped = false;
-      // A window without event permission simply never refreshes on its own.
-      listen("history-imported", () => listener())
-        .then((unlisten) => {
-          if (stopped) unlisten();
-          else stop = unlisten;
-        })
-        .catch(() => undefined);
-      return () => {
-        stopped = true;
-        stop?.();
-      };
-    },
+    onHistoryImported: (listener) => subscribe("history-imported", listener),
+    onOpenSettings: (listener) => subscribe("open-settings", listener),
     onWindowClose: (ask) => {
       const window = getCurrentWindow();
       const stop = window.onCloseRequested((event) => {
@@ -205,5 +209,6 @@ export function createTauriCommandClient(): CommandClient {
     patchDesktopPreferences: (patch) =>
       command<DesktopSettings>("patch_desktop_preferences", { patch }),
     checkForUpdates: () => command<UpdateStatus>("check_for_updates"),
+    openReleasePage: () => command<void>("open_release_page"),
   };
 }

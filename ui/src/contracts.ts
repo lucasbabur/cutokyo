@@ -381,6 +381,9 @@ export interface SetupMetricsResponse {
   /** Null when the installed inventory could not be read. */
   readonly unusedSkills: readonly string[] | null;
   readonly unusedMcpServers: readonly string[] | null;
+  /** How many enabled names the unused ones were picked from. */
+  readonly installedSkills: number | null;
+  readonly installedMcpServers: number | null;
 }
 
 export interface QuotaFact {
@@ -833,6 +836,8 @@ export interface CommandClient {
   getPluginVerification(itemId: string): Promise<PluginVerification>;
   /** Calls `listener` whenever a background import stores new history; returns an unsubscribe. */
   onHistoryImported(listener: () => void): () => void;
+  /** Calls `listener` when the menu bar asks for Settings; returns an unsubscribe. */
+  onOpenSettings(listener: () => void): () => void;
   /**
    * Keeps the window open when the user closes it and calls `ask` with the
    * function that closes it. Returns the release.
@@ -861,5 +866,8 @@ export interface CommandClient {
       >
     >,
   ): Promise<DesktopSettings>;
+  /** Asks GitHub for the latest release. Call it only when the person asks. */
   checkForUpdates(): Promise<UpdateStatus>;
+  /** Opens the latest release in the browser. */
+  openReleasePage(): Promise<void>;
 }

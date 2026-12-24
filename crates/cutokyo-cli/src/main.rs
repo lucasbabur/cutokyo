@@ -478,7 +478,18 @@ fn main() -> ExitCode {
         "command lifecycle"
     );
     refresh_agent_cli(&paths, cli.command.as_ref());
+    // Decided before the command runs, which may itself create or finish the installation.
+    let registers_search = may_register_search(cli.command.as_ref())
+        && search_registration_due(
+            &app,
+            &paths,
+            &overrides,
+            matches!(cli.command, Some(CliCommand::Setup { .. })),
+        );
     let outcome = run(&app, &paths, &overrides, cli.command);
+    if registers_search && outcome.is_ok() {
+        register_search(&app, &paths, &overrides, cli.json);
+    }
     let exit = match outcome {
         Ok(success) => {
             info!(
@@ -524,6 +535,80 @@ fn refresh_agent_cli(paths: &RuntimePaths, command: Option<&CliCommand>) {
         Err(error) => errln!(
             "cutokyo: agents still run an older Cutokyo, which could not be replaced ({error}). Run `cutokyo capture-setup --harness <name>` to try again."
         ),
+    }
+}
+
+/// Whether these paths hold the history agents should search. Each agent holds one search
+/// entry, so a test or a second history must not take it over: the history the entries
+/// already name wins, and before there are any, the default one.
+fn agents_search_here(app: &Application, paths: &RuntimePaths) -> bool {
+    let Ok(roots) = inventory_roots() else {
+        return false;
+    };
+    let named = app.search_mcp_data_dirs(&roots);
+    if !named.is_empty() {
+        return named.iter().all(|directory| *directory == paths.data_dir);
+    }
+    ["CUTOKYO_CONFIG_FILE", "CUTOKYO_DATA_DIR"]
+        .iter()
+        .all(|name| std::env::var_os(name).is_none())
+        && app.runtime_paths(None, None).is_ok_and(|default| {
+            default.config_file == paths.config_file && default.data_dir == paths.data_dir
+        })
+}
+
+fn search_registration_due(
+    app: &Application,
+    paths: &RuntimePaths,
+    overrides: &SettingsOverrides,
+    setup: bool,
+) -> bool {
+    app.search_registration_due(paths, setup)
+        && agents_search_here(app, paths)
+        && app
+            .resolve_settings(paths, overrides)
+            .is_ok_and(|resolved| resolved.settings.search_mcp_enabled)
+}
+
+/// `mcp` and `uninstall` manage the registration themselves, and agents run `hook` and
+/// `mcp serve`.
+const fn may_register_search(command: Option<&CliCommand>) -> bool {
+    !leaves_no_files(command)
+        && !matches!(
+            command,
+            None | Some(CliCommand::Hook | CliCommand::Uninstall | CliCommand::Mcp { .. })
+        )
+}
+
+/// The first command of a new release registers Cutokyo search in every detected agent,
+/// as the desktop app does when it starts. A failure never fails the command: it is
+/// reported and tried again by the next one.
+fn register_search(
+    app: &Application,
+    paths: &RuntimePaths,
+    overrides: &SettingsOverrides,
+    json: bool,
+) {
+    // Asked again because the command may have turned Agent search off.
+    if !search_registration_due(app, paths, overrides, true) {
+        return;
+    }
+    let problem = match reconcile_search_mcp(app, paths, true) {
+        Ok(notices) if notices.is_empty() => None,
+        Ok(notices) => Some(notices.join("; ")),
+        Err(error) => Some(error.message),
+    };
+    if let Some(problem) = problem {
+        errln!(
+            "cutokyo: search could not be registered in every agent ({problem}). The next command tries again; `cutokyo mcp disable` turns it off."
+        );
+    } else {
+        info!(status = "registered", "agents have Cutokyo search");
+        if !json {
+            errln!(
+                "cutokyo: your agents can search your history. Restart open ones; `cutokyo mcp disable` turns it off."
+            );
+        }
     }
 }
 
@@ -651,7 +736,7 @@ fn run(
                 "product_readiness": "not_checked"
             }),
         )),
-        Some(CliCommand::Setup { dry_run }) => json_success("setup", &app.setup(paths, dry_run)?),
+        Some(CliCommand::Setup { dry_run }) => setup(app, paths, overrides, dry_run),
         Some(CliCommand::Uninstall) => uninstall(app, paths),
         Some(CliCommand::Sessions { command }) => sessions(app, paths, command),
         Some(CliCommand::History { command }) => history(app, paths, command),
@@ -1290,12 +1375,33 @@ fn reconcile_search_mcp(
         "serve".into(),
     ]
     .map(|part| part.to_string_lossy().into_owned());
-    Ok(app.reconcile_search_mcp(
+    let notices = app.reconcile_search_mcp(
         &inventory_roots()?,
         &paths.data_dir.join("inventory-recovery"),
         &command,
         enabled,
-    ))
+    );
+    if enabled && notices.is_empty() {
+        app.record_search_registration(paths, true)?;
+    }
+    Ok(notices)
+}
+
+fn setup(
+    app: &Application,
+    paths: &RuntimePaths,
+    overrides: &SettingsOverrides,
+    dry_run: bool,
+) -> Result<CommandSuccess, ContractError> {
+    let would_change = search_registration_due(app, paths, overrides, true);
+    let mut plan = app.setup(paths, dry_run)?;
+    // `main` does this once the command has succeeded.
+    plan.actions.push(cutokyo_core::app::SetupAction {
+        action: "register_search_server".to_owned(),
+        target: "detected_agents".to_owned(),
+        would_change,
+    });
+    json_success("setup", &plan)
 }
 
 /// Removes everything Cutokyo installed into the agents before its own setup
@@ -1321,6 +1427,7 @@ fn uninstall(app: &Application, paths: &RuntimePaths) -> Result<CommandSuccess, 
         capture.insert(key.to_owned(), outcome);
     }
     let search_mcp_notices = reconcile_search_mcp(app, paths, false)?;
+    app.record_search_registration(paths, false)?;
     let receipt = app.uninstall(paths)?;
     json_success(
         "uninstall",

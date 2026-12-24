@@ -12,7 +12,7 @@ use cutokyo_core::{
         HistoryImportOptions, HistoryImportReport, HistoryRoots, LocalCore, LockOwner,
         MetricsWindow, ModelUsage, QueryUseCases, RetentionPlan, SearchMode, SearchPage,
         SearchQuery, SearchResult, SearchSort, SessionDetail, ToolCallFilter, ToolCallOutcome,
-        ToolCallSampleQuery, timeline_order, unused_names,
+        ToolCallSampleQuery, UpdateCheck, UpdateCheckError, timeline_order, unused_names,
     },
     config::{RuntimePaths, SettingsOverrides},
 };
@@ -1838,14 +1838,13 @@ impl DesktopService {
         Ok(settings_value(&state.persisted, &shared))
     }
 
-    pub(crate) fn check_for_updates() -> Result<Value, String> {
-        Ok(json!({
-            "state": "unavailable",
-            "currentVersion": APP_VERSION,
-            "availableVersion": Value::Null,
-            "checkedAt": now_string()?,
-            "detail": "Updater metadata is not configured in this local build. No network request was made.",
-        }))
+    /// Makes one network request; only the "Check now" button may lead here.
+    pub(crate) fn check_for_updates(&self) -> Result<Value, String> {
+        update_status(&self.application.check_for_update(APP_VERSION))
+    }
+
+    pub(crate) fn open_release_page(&self) -> Result<(), String> {
+        self.application.open_release_page()
     }
 
     pub(crate) fn tool_call_stats(&self, filters: &ToolCallFilters) -> Result<Value, String> {
@@ -1943,8 +1942,7 @@ impl DesktopService {
             None => None,
         };
         let mut notices = Vec::new();
-        let (unused_skills, unused_mcp_servers) = match self.application.discover_inventory(&roots)
-        {
+        let (skills, mcp_servers) = match self.application.discover_inventory(&roots) {
             Ok(live) => {
                 notices.extend(live.notices);
                 let installed = |kind: &str| {
@@ -1956,7 +1954,7 @@ impl DesktopService {
                                 && harness.is_none_or(|h| item.harnesses.contains(&h))
                         })
                         .map(|item| item.name.as_str())
-                        .collect::<Vec<_>>()
+                        .collect::<BTreeSet<_>>()
                 };
                 let used_skills = current.skills_used.keys().cloned().collect();
                 let used_servers = current
@@ -1964,9 +1962,11 @@ impl DesktopService {
                     .iter()
                     .map(|row| row.server.clone())
                     .collect();
+                let skills = installed("skill");
+                let servers = installed("mcp");
                 (
-                    Some(unused_names(installed("skill"), &used_skills)),
-                    Some(unused_names(installed("mcp"), &used_servers)),
+                    Some((skills.len(), unused_names(skills, &used_skills))),
+                    Some((servers.len(), unused_names(servers, &used_servers))),
                 )
             }
             Err(error) => {
@@ -1980,8 +1980,10 @@ impl DesktopService {
             "meta": route_meta(if notices.is_empty() { "complete" } else { "partial" }, &notices)?,
             "current": current,
             "previous": previous,
-            "unusedSkills": unused_skills,
-            "unusedMcpServers": unused_mcp_servers,
+            "installedSkills": skills.as_ref().map(|(installed, _)| installed),
+            "unusedSkills": skills.as_ref().map(|(_, unused)| unused),
+            "installedMcpServers": mcp_servers.as_ref().map(|(installed, _)| installed),
+            "unusedMcpServers": mcp_servers.as_ref().map(|(_, unused)| unused),
         }))
     }
 
@@ -2347,6 +2349,30 @@ fn deletion_receipt_value(receipt: &DeletionReceipt) -> Value {
         "ftsRows": receipt.fts_rows,
         "disclosure": receipt.disclosure,
     })
+}
+
+fn update_status(check: &Result<UpdateCheck, UpdateCheckError>) -> Result<Value, String> {
+    let (state, available, detail) = match check {
+        Ok(UpdateCheck::Current) => ("current", None, "You have the latest version.".to_owned()),
+        Ok(UpdateCheck::Available(version)) => (
+            "available",
+            Some(version),
+            format!("Version {version} is available."),
+        ),
+        Ok(UpdateCheck::Ahead(version)) => (
+            "current",
+            None,
+            format!("Your version is newer than the latest release, {version}."),
+        ),
+        Err(error) => ("unavailable", None, error.to_string()),
+    };
+    Ok(json!({
+        "state": state,
+        "currentVersion": APP_VERSION,
+        "availableVersion": available,
+        "checkedAt": now_string()?,
+        "detail": detail,
+    }))
 }
 
 fn settings_value(state: &PersistedDesktopState, settings: &Settings) -> Value {
@@ -3075,6 +3101,8 @@ mod tests {
         assert_eq!(all["current"]["mcpServers"][0]["server"], "ephra-tools");
         assert_eq!(all["unusedSkills"], json!(["fleet"]));
         assert_eq!(all["unusedMcpServers"], json!(["notes"]));
+        assert_eq!(all["installedSkills"], 2);
+        assert_eq!(all["installedMcpServers"], 2);
         let week = service.setup_metrics(&ToolCallFilters {
             date_range: "7d".to_owned(),
             ..ToolCallFilters::default()
@@ -3436,7 +3464,7 @@ mod tests {
     }
 
     #[test]
-    fn desktop_capabilities_report_unavailable_updates_truthfully() -> Result<(), String> {
+    fn desktop_capabilities_report_unavailable_updates_truthfully() {
         let capabilities = DesktopService::capabilities();
         assert_eq!(
             capabilities,
@@ -3445,14 +3473,62 @@ mod tests {
             })
         );
         assert!(capabilities.get("guards").is_none());
-        let update = DesktopService::check_for_updates()?;
-        assert_eq!(update["state"], "unavailable");
-        assert_eq!(update["availableVersion"], Value::Null);
         let runtime = include_str!("runtime.rs");
         assert!(runtime.contains("fn desktop_capabilities()"));
         assert!(runtime.contains("            desktop_capabilities,"));
         assert!(!runtime.contains("guard_coverage"));
+    }
+
+    #[test]
+    fn an_update_check_reports_a_version_only_when_it_is_newer() -> Result<(), String> {
+        for (result, state, available, detail) in [
+            (
+                Ok(UpdateCheck::Available("99.10.0".to_owned())),
+                "available",
+                json!("99.10.0"),
+                "Version 99.10.0 is available.",
+            ),
+            (
+                Ok(UpdateCheck::Current),
+                "current",
+                Value::Null,
+                "You have the latest version.",
+            ),
+            (
+                Ok(UpdateCheck::Ahead("0.1.0".to_owned())),
+                "current",
+                Value::Null,
+                "Your version is newer than the latest release, 0.1.0.",
+            ),
+            (
+                Err(UpdateCheckError::Unreachable),
+                "unavailable",
+                Value::Null,
+                "GitHub did not answer. Check your connection and try again.",
+            ),
+        ] {
+            let status = update_status(&result)?;
+            assert_eq!(status["state"], state);
+            assert_eq!(status["currentVersion"], APP_VERSION);
+            assert_eq!(status["availableVersion"], available);
+            assert_eq!(status["detail"], detail);
+        }
         Ok(())
+    }
+
+    #[test]
+    fn only_the_check_command_asks_for_updates() {
+        let service = include_str!("service.rs");
+        let service = service.split("\nmod tests {").next().unwrap_or_default();
+        assert_eq!(service.matches(".check_for_update(").count(), 1);
+        assert_eq!(service.matches(".check_for_updates()").count(), 0);
+        let runtime = include_str!("runtime.rs");
+        assert_eq!(runtime.matches(".check_for_updates()").count(), 1);
+        let command = runtime
+            .split("async fn check_for_updates(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}").next());
+        assert!(command.is_some_and(|body| body.contains(".check_for_updates()")));
     }
 
     #[test]

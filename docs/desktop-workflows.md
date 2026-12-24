@@ -96,6 +96,8 @@ and confirm a verified restore without copying a digest. Read the scope and
 recovery details in [Local backups and restore](backup-and-restore.md).
 
 **Health** offers scoped retries and a previewed local diagnostic report.
+**Settings** checks for a newer release when you click **Check now** and links to its
+page. Installing it stays manual.
 Unavailable updater or proxy services disclose the reason rather
 than implying a working provider or listener. The guardrails feature is not
 included; local redaction, explicit egress consent, and file/database integrity

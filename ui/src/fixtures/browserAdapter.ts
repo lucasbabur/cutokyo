@@ -459,14 +459,17 @@ export function createBrowserFixtureClient(
               ),
             };
       const current = scoped(fixtureSetupMetrics.current);
+      const installed = (kind: "skill" | "mcp") => [
+        ...new Set(
+          state.inventory.items
+            .filter((item) => item.kind === kind)
+            .map((item) => item.name),
+        ),
+      ];
       const unused = (kind: "skill" | "mcp", used: readonly string[]) =>
-        [
-          ...new Set(
-            state.inventory.items
-              .filter((item) => item.kind === kind && !used.includes(item.name))
-              .map((item) => item.name),
-          ),
-        ].sort();
+        installed(kind)
+          .filter((name) => !used.includes(name))
+          .sort();
       return {
         meta: { freshness: "complete", notices: [], generatedAt: FIXTURE_NOW },
         current,
@@ -479,6 +482,8 @@ export function createBrowserFixtureClient(
           "mcp",
           current.mcpServers.map((row) => row.server),
         ),
+        installedSkills: installed("skill").length,
+        installedMcpServers: installed("mcp").length,
       };
     },
     async getToolCallSamples(request) {
@@ -647,6 +652,7 @@ export function createBrowserFixtureClient(
       previews.clear();
     }),
     onWindowClose: () => () => undefined,
+    onOpenSettings: () => () => undefined,
     onHistoryImported(listener) {
       historyListeners.add(listener);
       return () => historyListeners.delete(listener);
@@ -863,12 +869,15 @@ export function createBrowserFixtureClient(
     async checkForUpdates(): Promise<UpdateStatus> {
       await wait(90);
       return {
-        state: "current",
+        state: "available",
         currentVersion: "0.1.0-test",
-        availableVersion: null,
+        availableVersion: "0.2.0",
         checkedAt: FIXTURE_NOW,
-        detail: "No signed update is available on the selected channel.",
+        detail: "Version 0.2.0 is available.",
       };
+    },
+    async openReleasePage(): Promise<void> {
+      await wait();
     },
     fixtureAudit() {
       return {
