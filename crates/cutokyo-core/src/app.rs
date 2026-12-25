@@ -1,6 +1,7 @@
 //! Application-service contracts and the sole sibling composition boundary.
 
 use std::{
+    collections::BTreeMap,
     fs,
     io::Write as _,
     path::{Path, PathBuf},
@@ -1246,6 +1247,7 @@ impl LocalCore {
         let mut inserted = 0_u64;
         let mut duplicates = 0_u64;
         let mut quarantined = 0_u64;
+        let mut owners = BTreeMap::new();
         for (index, entry) in pending.iter().enumerate() {
             if index > 0 && index % batch == 0 {
                 between();
@@ -1263,8 +1265,8 @@ impl LocalCore {
             }
             let rejected = match read.and_then(capture_setup::project_native_spool) {
                 Ok(observation) => match self
-                    .store
-                    .ingest_observation(&entry.entry_key, &observation)
+                    .attribute_subagent(observation, &mut owners)
+                    .and_then(|event| self.store.ingest_observation(&entry.entry_key, &event))
                 {
                     Ok(outcome) => {
                         self.spool.delete_fully_ingested(entry)?;
@@ -1311,6 +1313,36 @@ impl LocalCore {
             quarantined,
             status,
         })
+    }
+
+    /// `OpenCode` names a subagent's parent only in its session events, which come before
+    /// the rest. What the subagent does stays evidence of the session that started it, so
+    /// it is not listed as a session and goes away when that one is deleted.
+    /// `owners` holds the answers of this pass, so a session is looked up once.
+    fn attribute_subagent(
+        &self,
+        mut observation: RawObservation,
+        owners: &mut BTreeMap<String, Option<String>>,
+    ) -> Result<RawObservation> {
+        if observation.harness != Harness::OpenCode || observation.source.native.resume_id.is_none()
+        {
+            return Ok(observation);
+        }
+        let session = &observation.source.native.session_key;
+        let parent = crate::adapters::opencode::subagent_parent(&observation.payload);
+        let owner = match owners.get(session) {
+            Some(known) if known.is_some() || parent.is_none() => known.clone(),
+            _ => {
+                let owner = self.store.opencode_subagent_owner(session, parent)?;
+                owners.insert(session.clone(), owner.clone());
+                owner
+            }
+        };
+        if let (Some(owner), Some(payload)) = (owner, observation.payload.as_object_mut()) {
+            payload.insert("session_id".into(), owner.into());
+            payload.insert("project_session".into(), false.into());
+        }
+        Ok(observation)
     }
 
     /// Returns the shared query-only façade rather than a store handle.

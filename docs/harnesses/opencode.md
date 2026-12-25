@@ -62,6 +62,8 @@ independent evidence dimensions.
 | Final turn | Plugin wake-up plus exact-session local API | Complete only after stabilization | Known idle, terminal assistant message, and two identical canonical message-record snapshots |
 | Exact resume | Native CLI | Complete when exact target exists | `opencode --session <exact-native-id>` with no reconstruction or nearby fallback |
 | Usage | Local server | Partial | Tokens/cost in native records; no provider quota authority |
+| Subagent token usage | `opencode.db` rows of the session whose `parent_id` is set | Imported only | Counts in the session that started it, at any depth |
+| Subagent prompt, replies and tool calls | Plugin events after `session.created` names a `parentID` | Not listed | Live events are kept as evidence of the session that started it; the text is not imported |
 | Plugins, hooks, skills, MCPs | Config/state plus runtime evidence | Partial | Installed, configured, and loaded are separate evidence states |
 | Connected accounts | Local server `/provider` | Partial | Only bounded IDs in `connected`; no auth or credential material |
 | Context-component breakdown | None | Unavailable | Unknown, never zero |
@@ -188,6 +190,12 @@ or malformed targets return an actionable capability-unavailable error. There is
   `finalization-snapshots.json` are generated from exact documented/package-declared
   shapes plus explicit synthetic IDs. They are not claimed as observed traffic.
 - `unknown-plugin-generation.json` is an adversarial future-drift fixture.
+
+`fixtures/harness/opencode/v1.19.6` holds one real run of 2026-12-25 whose agent started
+one subagent: its database rows and the plugin events. A subagent started by another
+subagent was not recorded; that test extends the recorded rows. When capture is turned on
+in the middle of a subagent's run, its events are listed as a session until one names the
+parent.
 
 Core tests feed the versioned page fixtures into shape negotiation; fake-harness tests
 exercise pagination, durable events, lifecycle lag, unknown drift, exact resume, and a

@@ -1,0 +1,39 @@
+{
+  "fixture_manifest_version": 1,
+  "harness": "codex",
+  "observed_executable_version": "0.180.0",
+  "observed_executable_path_sentinel": "<PRIVATE_EXECUTABLE_PATH_SENTINEL>",
+  "capture_date": "2026-12-25",
+  "entries": [
+    {
+      "path": "observed-sanitized/rollout-session.jsonl",
+      "origin": "locally_observed_sanitized",
+      "source": "rollout of one codex exec run that started one subagent; isolated HOME",
+      "source_url": "https://developers.openai.com/codex/",
+      "version": "0.180.0",
+      "redactions": [
+        "thread, turn and session IDs -> 01a00000-0000-7000-8000-0000000000…, numbered",
+        "tool call and item IDs -> numbered",
+        "working folder -> /work/orchard, home directory -> /home/user",
+        "account and creator IDs, response IDs and message IDs omitted",
+        "base, developer and environment instructions, tool definitions, tool arguments and encrypted text -> <REMOVED> or omitted",
+        "records Cutokyo does not read keep only their type"
+      ]
+    },
+    {
+      "path": "observed-sanitized/rollout-subagent.jsonl",
+      "origin": "locally_observed_sanitized",
+      "source": "rollout of the subagent of the same run; its second session_meta is the copy of the parent's that Codex writes",
+      "source_url": "https://developers.openai.com/codex/",
+      "version": "0.180.0",
+      "redactions": [
+        "thread, turn and session IDs -> 01a00000-0000-7000-8000-0000000000…, numbered",
+        "tool call and item IDs -> numbered",
+        "working folder -> /work/orchard, home directory -> /home/user",
+        "account and creator IDs, response IDs and message IDs omitted",
+        "base, developer and environment instructions, tool definitions, tool arguments and encrypted text -> <REMOVED> or omitted",
+        "records Cutokyo does not read keep only their type"
+      ]
+    }
+  ]
+}

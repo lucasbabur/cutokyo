@@ -80,6 +80,13 @@ fn invalid(field: &str, expected: &str) -> ContractError {
     .at_field(field, expected, "different value; content withheld")
 }
 
+/// The conversation that started this one, when the payload comes from a subagent.
+#[must_use]
+pub fn subagent_owner(payload: &Value) -> Option<&str> {
+    let conversation = text(payload, "conversationId")?;
+    text(payload, "rootConversationId").filter(|root| portable(root) && *root != conversation)
+}
+
 fn portable(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 256
@@ -190,6 +197,12 @@ pub fn capture_hook(
 #[must_use]
 pub fn project_hook(payload: &Value) -> Map<String, Value> {
     let mut projection = Map::new();
+    if let Some(owner) = subagent_owner(payload) {
+        // Kept as evidence of the conversation that started it, and deleted with it.
+        projection.insert("session_id".into(), owner.into());
+        projection.insert("project_session".into(), false.into());
+        return projection;
+    }
     let Some(conversation) = text(payload, "conversationId").filter(|id| portable(id)) else {
         return projection;
     };

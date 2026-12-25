@@ -210,7 +210,7 @@ pub struct HarnessImportReport {
     pub unchanged: u64,
     /// Sources not reached because the budget ended; a later run continues.
     pub pending: u64,
-    /// Subordinate agent sources deliberately not listed.
+    /// Subagent sources that are not listed as sessions.
     pub skipped_subagent: u64,
     /// Sources skipped because the user deleted that session.
     pub skipped_deleted: u64,
@@ -310,19 +310,30 @@ fn antigravity_index(
         return (BTreeMap::new(), Vec::new());
     }
     match crate::store::antigravity_conversations(&path) {
-        Ok(rows) => (
-            rows.into_iter()
+        Ok(rows) => {
+            let parents = rows
+                .iter()
+                .map(|row| {
+                    let parent = (!row.parent_id.is_empty()).then(|| row.parent_id.clone());
+                    (row.id.clone(), parent)
+                })
+                .collect::<BTreeMap<_, _>>();
+            let index = rows
+                .into_iter()
                 .map(|row| {
                     let conversation = antigravity_history::Conversation {
                         workspace: antigravity_history::first_workspace(&row.workspace_uris),
                         subagent: !row.parent_id.is_empty(),
+                        usage_owner: (!row.parent_id.is_empty())
+                            .then(|| history::top_level(&parents, &row.id))
+                            .flatten(),
                         title: row.title,
                     };
                     (row.id, conversation)
                 })
-                .collect(),
-            Vec::new(),
-        ),
+                .collect();
+            (index, Vec::new())
+        }
         Err(error) => (
             BTreeMap::new(),
             vec![format!(
@@ -707,21 +718,34 @@ impl LocalCore {
         let event_rows = database.event_message_rows().unwrap_or(0);
         let states = self.store.history_sources(harness)?;
         let sessions = database.sessions()?;
+        let parents = sessions
+            .iter()
+            .map(|row| (row.id.clone(), row.parent_id.clone()))
+            .collect::<BTreeMap<_, _>>();
         report.discovered = sessions.len() as u64;
         let mut bytes_total = 0_u64;
         for row in sessions {
-            let state = states.get(&format!("opencode:{}", row.id));
+            let subagent = row.parent_id.is_some();
+            let owner = subagent.then(|| history::top_level(&parents, &row.id));
+            let key = format!("opencode:{}", row.id);
+            // A subagent without a cursor was only marked, by live capture or by a version
+            // that did not read its usage.
+            let state = states
+                .get(&key)
+                .filter(|state| !subagent || state.meta.get("part_time").is_some());
             let source = SourceFile {
-                key: format!("opencode:{}", row.id),
+                key,
                 path: path.clone(),
-                native_session_key: row.id.clone(),
+                // Deleting a session also stops its subagents.
+                native_session_key: owner.clone().flatten().unwrap_or_else(|| row.id.clone()),
                 size: row.row_count,
                 mtime: row.time_updated,
                 owner: SourceOwner::Agent,
             };
-            let skip = if row.parent_id.is_some() {
+            let skip = if owner == Some(None) {
+                // The session that started it is gone, so its usage has nowhere to go.
                 Some(HistorySourceStatus::SkippedSubagent)
-            } else if policy.is_tombstoned(harness, &row.id)
+            } else if policy.is_tombstoned(harness, &source.native_session_key)
                 || (state.is_none() && policy.predates_delete_all(row.time_updated / 1_000))
             {
                 Some(HistorySourceStatus::SkippedDeleted)
@@ -734,9 +758,10 @@ impl LocalCore {
                 } else {
                     report.skipped_deleted += 1;
                 }
-                self.mark(&source, harness, state, status)?;
+                self.mark(&source, harness, states.get(&source.key), status)?;
                 continue;
             }
+            report.skipped_subagent += u64::from(subagent);
             if state.is_some_and(|state| {
                 !matches!(
                     state.status,
@@ -760,16 +785,7 @@ impl LocalCore {
                 budget_bytes: 0,
                 max_observations: BATCH_OBSERVATIONS,
             };
-            let input = opencode_history::SessionInput {
-                id: row.id.clone(),
-                parent_id: row.parent_id.clone(),
-                directory: row.directory.clone(),
-                title: row.title.clone(),
-                version: row.version.clone(),
-                time_created: row.time_created,
-                time_updated: row.time_updated,
-                row_count: row.row_count,
-            };
+            let input = opencode_input(row, owner.flatten());
             let mut session = OpenCodeSession {
                 database: &database,
                 source: &source,
@@ -1021,6 +1037,22 @@ fn cursor_of(state: &HistorySourceState) -> ScanCursor {
         observations: state.observations,
         malformed_lines: state.malformed_lines,
         meta: state.meta.clone(),
+    }
+}
+
+fn opencode_input(
+    row: crate::store::OpenCodeSessionRow,
+    usage_owner: Option<String>,
+) -> opencode_history::SessionInput {
+    opencode_history::SessionInput {
+        id: row.id,
+        usage_owner,
+        directory: row.directory,
+        title: row.title,
+        version: row.version,
+        time_created: row.time_created,
+        time_updated: row.time_updated,
+        row_count: row.row_count,
     }
 }
 

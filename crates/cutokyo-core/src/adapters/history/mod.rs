@@ -361,6 +361,22 @@ impl Factory {
     }
 }
 
+/// The top-level session above a subagent, however deep it was started. `parents` maps
+/// every known session to the one that started it. `None` when a link is missing or loops.
+pub(crate) fn top_level(
+    parents: &BTreeMap<String, Option<String>>,
+    session: &str,
+) -> Option<String> {
+    let mut current = session;
+    for _ in 0..=parents.len() {
+        match parents.get(current)? {
+            Some(parent) => current = parent,
+            None => return Some(current.to_owned()),
+        }
+    }
+    None
+}
+
 /// Stamps final coverage onto every observation of a scan.
 pub(crate) fn apply_coverage(observations: &mut [RawObservation], coverage: &Coverage) {
     for observation in observations {

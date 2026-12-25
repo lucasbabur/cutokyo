@@ -1,0 +1,64 @@
+{
+  "fixture_manifest_version": 1,
+  "harness": "antigravity",
+  "observed_executable_version": "1.6.4",
+  "observed_executable_path_sentinel": "<PRIVATE_EXECUTABLE_PATH_SENTINEL>",
+  "capture_date": "2026-12-25",
+  "entries": [
+    {
+      "path": "observed-sanitized/transcript-session.jsonl",
+      "origin": "locally_observed_sanitized",
+      "source": "transcript_full.jsonl of one headless agy run that started one subagent; isolated HOME",
+      "source_url": "https://antigravity.google/",
+      "version": "1.6.4",
+      "redactions": [
+        "conversation IDs -> 00000000-0000-4000-8000-0000000000a1 (session) and …a2 (subagent)",
+        "tool call IDs -> call_000…",
+        "working folder -> /work/orchard, home directory -> /home/user",
+        "UTC offset -> +00:00, clock digits unchanged",
+        "thinking and metadata after the user request omitted",
+        "system message text -> <REMOVED>"
+      ]
+    },
+    {
+      "path": "observed-sanitized/transcript-subagent.jsonl",
+      "origin": "locally_observed_sanitized",
+      "source": "transcript_full.jsonl of the subagent of the same run",
+      "source_url": "https://antigravity.google/",
+      "version": "1.6.4",
+      "redactions": [
+        "conversation IDs -> 00000000-0000-4000-8000-0000000000a1 (session) and …a2 (subagent)",
+        "tool call IDs -> call_000…",
+        "working folder -> /work/orchard, home directory -> /home/user",
+        "UTC offset -> +00:00, clock digits unchanged",
+        "thinking omitted",
+        "system message text -> <REMOVED>"
+      ]
+    },
+    {
+      "path": "observed-sanitized/conversation-index.jsonl",
+      "origin": "locally_observed_sanitized",
+      "source": "both rows of conversation_summaries.db after the same run",
+      "source_url": "https://antigravity.google/",
+      "version": "1.6.4",
+      "redactions": [
+        "conversation IDs -> 00000000-0000-4000-8000-0000000000a1 (session) and …a2 (subagent)",
+        "working folder -> /work/orchard, home directory -> /home/user",
+        "other columns omitted"
+      ]
+    },
+    {
+      "path": "observed-sanitized/subagent-hooks.jsonl",
+      "origin": "locally_observed_sanitized",
+      "source": "command-hook payloads Cutokyo received during the same run, in delivery order",
+      "source_url": "https://antigravity.google/",
+      "version": "1.6.4",
+      "redactions": [
+        "conversation IDs -> 00000000-0000-4000-8000-0000000000a1 (session) and …a2 (subagent)",
+        "tool call IDs -> call_000…",
+        "working folder -> /work/orchard, home directory -> /home/user",
+        "UTC offset -> +00:00, clock digits unchanged"
+      ]
+    }
+  ]
+}

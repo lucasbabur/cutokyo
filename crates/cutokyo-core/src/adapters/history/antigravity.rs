@@ -8,7 +8,9 @@
 //! order). Titles, working folders and subagent links live in the sibling
 //! `conversation_summaries.db`, which the application reads and hands over as an
 //! index. A tool call is named by its result step, the same `stepIdx` that `agy`'s
-//! `PostToolUse` hook reports, so live capture and import describe one call.
+//! `PostToolUse` hook reports, so live capture and import describe one call. A subagent
+//! is a conversation of its own that is not listed: only its usage is read, attributed to
+//! the conversation that started it.
 
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -40,9 +42,12 @@ pub struct Conversation {
     pub workspace: Option<String>,
     /// A subagent conversation started by another one.
     pub subagent: bool,
+    /// For a subagent, the top-level conversation its usage belongs to.
+    pub usage_owner: Option<String>,
 }
 
-/// Enumerates conversation transcripts, leaving out subagent conversations.
+/// Enumerates conversation transcripts. A subagent's transcript carries the conversation
+/// that started it as its session, and is left out when that conversation is gone.
 #[must_use]
 pub fn discover(root: &Path, index: &BTreeMap<String, Conversation>) -> Discovery {
     let brain = root.join("brain");
@@ -59,12 +64,15 @@ pub fn discover(root: &Path, index: &BTreeMap<String, Conversation>) -> Discover
         if cutokyo_domain::NativeSessionId::parse(id.clone()).is_err() {
             continue;
         }
-        if index
-            .get(&id)
-            .is_some_and(|conversation| conversation.subagent)
-        {
+        let mut session = id.clone();
+        if let Some(conversation) = index.get(&id).filter(|entry| entry.subagent) {
             subagents += 1;
-            continue;
+            match &conversation.usage_owner {
+                Some(owner) if brain.join(owner).join(TRANSCRIPT).is_file() => {
+                    session.clone_from(owner);
+                }
+                _ => continue,
+            }
         }
         let path = entry.path().join(TRANSCRIPT);
         let Ok(metadata) = fs::symlink_metadata(&path) else {
@@ -75,7 +83,7 @@ pub fn discover(root: &Path, index: &BTreeMap<String, Conversation>) -> Discover
         }
         discovery.sources.push(SourceFile {
             key: format!("antigravity:{id}"),
-            native_session_key: id,
+            native_session_key: session,
             size: metadata.len(),
             mtime: mtime_seconds(&metadata),
             path,
@@ -84,7 +92,7 @@ pub fn discover(root: &Path, index: &BTreeMap<String, Conversation>) -> Discover
     }
     if subagents > 0 {
         discovery.notes.push(format!(
-            "{subagents} Antigravity subagent conversations are not listed"
+            "{subagents} Antigravity subagent conversations are not listed; their tokens count in the conversation that started them"
         ));
     }
     discovery
@@ -151,6 +159,8 @@ fn result_body(content: &str) -> &str {
 
 struct Reader<'a> {
     key: &'a str,
+    /// The subagent conversation being read, whose usage belongs to `key`.
+    subagent: Option<&'a str>,
     factory: Factory,
     ctx: &'a ScanContext,
     meta: Map<String, Value>,
@@ -209,6 +219,8 @@ impl Reader<'_> {
                 parsed.filter(|value| value.get("step_index").is_some_and(Value::is_u64))
             {
                 self.absorb(&step)?;
+            } else if self.subagent.is_some() {
+                malformed += 1;
             } else {
                 let raw = self.factory.malformed(
                     "antigravity.history.line",
@@ -234,6 +246,9 @@ impl Reader<'_> {
         }
         let at = parse_timestamp(stamp).unwrap_or_else(|| self.ctx.captured_at.clone());
         let text = |name: &str| step.get(name).and_then(Value::as_str).unwrap_or("");
+        if self.subagent.is_some() && text("type") != "PLANNER_RESPONSE" {
+            return Ok(());
+        }
         match text("type") {
             "USER_INPUT" => {
                 open_turn(&mut self.meta, &index.to_string(), &at);
@@ -243,8 +258,10 @@ impl Reader<'_> {
                 if let Some(model) = step.get("model").and_then(Value::as_str) {
                     self.meta.insert("model".into(), model.into());
                 }
-                self.message("assistant", text("content"), index, &at)?;
-                self.queue_tools(step, &at);
+                if self.subagent.is_none() {
+                    self.message("assistant", text("content"), index, &at)?;
+                    self.queue_tools(step, &at);
+                }
                 self.usage(step, index, &at)
             }
             "GENERIC" => self.tool_result(step, index, &at),
@@ -375,7 +392,11 @@ impl Reader<'_> {
         };
         let read = get("cache_read_tokens");
         let mut usage = Map::new();
-        usage.insert("usage_key".into(), format!("step-{index}").into());
+        // Steps are numbered per conversation, so a subagent's carry its ID.
+        let name = self
+            .subagent
+            .map_or_else(|| index.to_string(), |id| format!("{id}:{index}"));
+        usage.insert("usage_key".into(), format!("step-{name}").into());
         // `agy` reports fresh input apart from cache reads; the store's
         // `input_tokens` is total input with the cache counter as its breakdown.
         usage.insert(
@@ -390,11 +411,16 @@ impl Reader<'_> {
             usage.insert("model".into(), model.into());
         }
         usage.insert("billing_basis".into(), "unknown".into());
-        let mut payload = self.base();
+        let mut payload = if self.subagent.is_some() {
+            // No session facts: the owner's own transcript states those.
+            Map::from_iter([("session_id".to_owned(), self.key.into())])
+        } else {
+            self.base()
+        };
         payload.insert("usage".into(), Value::Object(usage));
         self.push(
             "antigravity.history.usage",
-            &format!("usage:{index}"),
+            &format!("usage:{name}"),
             at,
             index,
             payload,
@@ -438,8 +464,13 @@ impl Reader<'_> {
 pub fn scan(source: &SourceFile, cursor: &ScanCursor, ctx: &ScanContext) -> Result<ScanOutput> {
     let mut chunk = read_chunk(&source.path, cursor, ctx.budget_bytes)?;
     let key = source.native_session_key.as_str();
+    let subagent = source
+        .key
+        .strip_prefix("antigravity:")
+        .filter(|conversation| *conversation != key);
     let mut reader = Reader {
         key,
+        subagent,
         factory: Factory {
             harness: Harness::Antigravity,
             prefix: "antigravity",
@@ -456,6 +487,10 @@ pub fn scan(source: &SourceFile, cursor: &ScanCursor, ctx: &ScanContext) -> Resu
         out: Vec::new(),
         messages: 0,
     };
+    if subagent.is_some() {
+        // Never named: `decide` leaves a source that only carries usage alone.
+        reader.meta.insert("usage_owner".into(), key.into());
+    }
     let lines = std::mem::take(&mut chunk.lines);
     let (malformed, stopped) = reader.consume(&lines)?;
     chunk.lines = lines;
@@ -476,15 +511,19 @@ pub fn scan(source: &SourceFile, cursor: &ScanCursor, ctx: &ScanContext) -> Resu
             .and_then(Value::as_str)
             .map(str::to_owned)
     });
-    reader.session_record(title.as_deref(), finished)?;
+    if subagent.is_none() {
+        reader.session_record(title.as_deref(), finished)?;
+    }
     let mut gaps = vec![
         "Thinking text and thinking tokens are not copied; tool output is capped".to_owned(),
         "Transcripts do not name the agy version that wrote them".to_owned(),
     ];
-    if title.is_some() && indexed.is_none() {
+    if subagent.is_none() && title.is_some() && indexed.is_none() {
         gaps.push("Title derived from the first prompt; the conversation index had none".into());
     }
-    if malformed > 0 || cursor.malformed_lines > 0 {
+    if subagent.is_some() {
+        gaps.push("Only a subagent's token usage is read".into());
+    } else if malformed > 0 || cursor.malformed_lines > 0 {
         gaps.push("Malformed transcript lines are preserved as raw bytes, not projected".into());
     }
     if chunk.truncated_tail {

@@ -33,7 +33,8 @@ transcripts are imported for everything else.
 | Assistant reply, model | `PLANNER_RESPONSE` | Imported only |
 | Token usage | `PLANNER_RESPONSE` `input_tokens` (fresh), `cache_read_tokens`, `output_tokens` | Imported only; stored input is fresh plus cache reads, as for the other harnesses |
 | Title, working folder | Conversation index, else the first prompt and the hook `cwd` | Imported and live |
-| Subagent conversations | Conversation index `parent_conversation_id` | Not listed |
+| Subagent token usage | The subagent's own transcript, and `parent_conversation_id` | Imported only; counts in the conversation that started it, at any depth |
+| Subagent prompt, replies and tool calls | Hooks whose `rootConversationId` is another conversation | Not listed. Live hooks are kept as evidence of the conversation that started it; the transcript's text is not imported |
 
 ## Live capture through hooks
 
@@ -85,3 +86,8 @@ either the installed entry or its absence.
 transcript of one headless run, logged on 2026-12-10. Conversation and tool-call ids,
 paths and the UTC offset are replaced; the manifest lists every replacement. The prompt
 was written for the probe and contains no user data.
+
+`fixtures/harness/antigravity/v1.6.4/observed-sanitized` holds one headless run of
+2026-12-25 whose agent started one subagent: both transcripts, their index rows and the
+hooks. A subagent started by another subagent was not recorded. When the conversation
+that started a subagent is gone from agy's files, the subagent's tokens are not counted.

@@ -653,6 +653,27 @@ fn project_session(event: &Value, observation: &RawObservation) -> Result<Option
     Ok(Some(session))
 }
 
+/// The session that started this one, when an event describes a subagent's session. A
+/// message's `parentID` names a message, so only session events count.
+#[must_use]
+pub fn subagent_parent(payload: &Value) -> Option<&str> {
+    let event = payload.get("event").unwrap_or(payload);
+    if !matches!(
+        native_event_type(event),
+        Some("session.created" | "session.updated")
+    ) {
+        return None;
+    }
+    [
+        "/properties/info/parentID",
+        "/data/info/parentID",
+        "/syncEvent/data/info/parentID",
+    ]
+    .into_iter()
+    .find_map(|pointer| event.pointer(pointer).and_then(Value::as_str))
+    .filter(|parent| SessionId::parse((*parent).to_owned()).is_ok())
+}
+
 fn session_id_from_event(event: &Value) -> Option<&str> {
     event
         .pointer("/properties/part/sessionID")
