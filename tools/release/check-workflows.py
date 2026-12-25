@@ -48,7 +48,7 @@ def validate(ci: dict, release: dict) -> None:
             "Darwin ARM artifacts need an ARM runner")
     builds = [step for step in tauri["steps"] if "tauri build" in step.get("run", "")
               or step.get("uses", "").startswith("tauri-apps/tauri-action@")]
-    require(len(builds) == 3, "three dry-run/Unix-signed/Windows-signed Tauri recipes are required")
+    require(len(builds) == 2, "one dry-run and one signed Tauri recipe are required")
     for build in builds:
         options = build.get("with", {})
         recipe = build.get("run", options.get("args", ""))

@@ -5236,7 +5236,7 @@ fn assert_unsigned_release_policy(manifest: &Value, latest: &Value) {
     );
     assert_eq!(
         manifest["policy"]["trust_boundaries"]["platform_signing"],
-        "separate macOS and Windows tag-release gates; Linux is not platform signed"
+        "separate macOS tag-release gate; Linux and Windows are not platform signed"
     );
     assert_eq!(
         manifest["policy"]["trust_boundaries"]["build_provenance"],
@@ -5622,22 +5622,15 @@ fn prove_release_workflow_boundaries(production_root: &Path) -> TestResult {
     assert!(!workflow.contains("npm publish"));
     assert!(workflow.contains("Release refused: required signing/publication secrets are absent"));
     assert!(workflow.contains("exit 78"));
-    for secret in [
-        "TAURI_SIGNING_PRIVATE_KEY",
-        "APPLE_CERTIFICATE",
-        "APPLE_ID",
-        "WINDOWS_CERTIFICATE",
-    ] {
+    for secret in ["TAURI_SIGNING_PRIVATE_KEY", "APPLE_CERTIFICATE", "APPLE_ID"] {
         assert!(
             workflow.contains(secret),
             "missing release preflight {secret}"
         );
     }
     assert!(workflow.contains("Build unsigned dry-run Tauri package without source rewrites"));
-    assert!(
-        workflow.contains("Build signed macOS or Linux updater package without source rewrites")
-    );
-    assert!(workflow.contains("Build signed Windows updater package without source rewrites"));
+    assert!(workflow.contains("Build signed updater package without source rewrites"));
+    assert!(!workflow.contains("WINDOWS_CERTIFICATE"));
     assert!(!workflow.contains("source-snapshot.py --root \"${{ github.workspace }}\" --capture"));
     assert!(!workflow.contains("source-snapshot.py --root \"${{ github.workspace }}\" --verify"));
     assert!(workflow.contains("CARGO_TARGET_DIR: ${{ github.workspace }}/../cutokyo-tauri-target"));

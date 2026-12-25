@@ -73,11 +73,9 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           missing=()
-          for name in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD TAURI_UPDATER_PUBLIC_KEY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID WINDOWS_CERTIFICATE WINDOWS_CERTIFICATE_PASSWORD; do
+          for name in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD TAURI_UPDATER_PUBLIC_KEY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
             if [[ -z "${!name}" ]]; then missing+=("$name"); fi
           done
           if (( ${#missing[@]} )); then
@@ -247,20 +245,6 @@ jobs:
           security list-keychain -d user -s "$keychain" login.keychain-db
           security set-key-partition-list -S apple-tool:,apple: -s -k "$APPLE_CERTIFICATE_PASSWORD" "$keychain"
           rm -f "$certificate"
-      - name: Import Windows Authenticode certificate for tag builds
-        id: windows-cert
-        if: runner.os == 'Windows' && needs.release-contract.outputs.publish == 'true'
-        shell: pwsh
-        env:
-          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          $path = Join-Path $env:RUNNER_TEMP 'cutokyo-signing.pfx'
-          [IO.File]::WriteAllBytes($path, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
-          $password = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
-          $certificate = Import-PfxCertificate -FilePath $path -CertStoreLocation Cert:\CurrentUser\My -Password $password
-          Remove-Item $path -Force
-          "thumbprint=$($certificate.Thumbprint)" >> $env:GITHUB_OUTPUT
       - name: Configure OpenSSL with the full Perl, not the one in Git for Windows
         if: runner.os == 'Windows'
         shell: bash
@@ -280,13 +264,13 @@ jobs:
           includeRelease: true
           includeUpdaterJson: false
           retryAttempts: 0
-      - name: Prepare macOS or Linux public updater configuration
-        if: runner.os != 'Windows' && needs.release-contract.outputs.publish == 'true'
+      - name: Prepare public updater configuration
+        if: needs.release-contract.outputs.publish == 'true'
         env:
           TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
         run: python tools/release/prepare-signing-config.py --repository "${{ github.repository }}" --output "${{ runner.temp }}/tauri.release.json"
-      - name: Build signed macOS or Linux updater package without source rewrites
-        if: runner.os != 'Windows' && needs.release-contract.outputs.publish == 'true'
+      - name: Build signed updater package without source rewrites
+        if: needs.release-contract.outputs.publish == 'true'
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -295,18 +279,6 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: python tools/scripts/source-snapshot.py --root "${{ github.workspace }}" --manifest "${{ runner.temp }}/tauri-signed-source.json" -- pnpm exec tauri build --ci --target "${{ matrix.target }}" --features desktop-runtime --bundles "${{ matrix.release-bundles }}" --config crates/cutokyo-desktop/tauri.cli.conf.json --config "${{ runner.temp }}/tauri.release.json"
-      - name: Prepare signed Windows updater configuration
-        if: runner.os == 'Windows' && needs.release-contract.outputs.publish == 'true'
-        env:
-          TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
-          CUTOKYO_WINDOWS_CERTIFICATE_THUMBPRINT: ${{ steps.windows-cert.outputs.thumbprint }}
-        run: python tools/release/prepare-signing-config.py --windows --repository "${{ github.repository }}" --output "${{ runner.temp }}/tauri.windows.release.json"
-      - name: Build signed Windows updater package without source rewrites
-        if: runner.os == 'Windows' && needs.release-contract.outputs.publish == 'true'
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: python tools/scripts/source-snapshot.py --root "${{ github.workspace }}" --manifest "${{ runner.temp }}/tauri-signed-source.json" -- pnpm exec tauri build --ci --target "${{ matrix.target }}" --features desktop-runtime --bundles "${{ matrix.release-bundles }}" --config crates/cutokyo-desktop/tauri.cli.conf.json --config "${{ runner.temp }}/tauri.windows.release.json"
       - name: Remove temporary Apple signing material
         if: ${{ always() && runner.os == 'macOS' && needs.release-contract.outputs.publish == 'true' }}
         shell: bash
@@ -314,13 +286,6 @@ jobs:
           rm -f "$RUNNER_TEMP/cutokyo-signing.p12"
           keychain="$RUNNER_TEMP/cutokyo-signing.keychain-db"
           if [[ -e "$keychain" ]]; then security delete-keychain "$keychain"; fi
-      - name: Remove temporary Windows signing material
-        if: ${{ always() && runner.os == 'Windows' && needs.release-contract.outputs.publish == 'true' }}
-        shell: pwsh
-        run: |
-          Remove-Item (Join-Path $env:RUNNER_TEMP 'cutokyo-signing.pfx') -Force -ErrorAction SilentlyContinue
-          $thumbprint = '${{ steps.windows-cert.outputs.thumbprint }}'
-          if ($thumbprint) { Remove-Item "Cert:\CurrentUser\My\$thumbprint" -Force -ErrorAction Stop }
       - name: Collect packages and require updater signatures on tags
         shell: bash
         run: |

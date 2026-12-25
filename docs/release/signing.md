@@ -16,8 +16,8 @@
 
 Four controls solve different problems and are never presented as substitutes:
 
-1. **platform code signing** identifies the desktop publisher to macOS or
-   Windows;
+1. **platform code signing** identifies the desktop publisher to macOS
+   (Windows builds are not signed);
 2. **Apple notarization** records Apple's automated review and allows ticket
    stapling;
 3. **Tauri updater signatures** authenticate update payloads to an already
@@ -59,8 +59,6 @@ Tag builds require:
 | `APPLE_ID`                           | environment secret  | notarization account                     |
 | `APPLE_PASSWORD`                     | environment secret  | app-specific notarization password       |
 | `APPLE_TEAM_ID`                      | environment secret  | notarization team                        |
-| `WINDOWS_CERTIFICATE`                | environment secret  | base64 PKCS#12 Authenticode certificate  |
-| `WINDOWS_CERTIFICATE_PASSWORD`       | environment secret  | import Windows certificate               |
 
 Store credentials only in protected GitHub environments or repository secrets
 with least-privilege release access. The public key is deliberately not a secret,
@@ -99,22 +97,16 @@ material beyond the reviewed certificate name.
 
 ## Windows Authenticode
 
-The Windows job decodes and imports the PKCS#12 certificate into the ephemeral
-runner user's personal store. Its thumbprint enters an untracked, runner-temporary
-Tauri configuration overlay together with SHA-256 and a trusted timestamp URL.
-The checked-in config never contains private key material.
-
-Verify the installed executable and installer on a clean Windows machine with
-PowerShell `Get-AuthenticodeSignature`. Require `Valid`, the expected publisher,
-and a timestamp. Remove the imported certificate and temporary PFX after the
-build. A Tauri updater signature alone is not an acceptable Windows signature.
+Windows builds are not Authenticode signed. Windows shows a SmartScreen warning
+the first time someone runs the installer, and the install guide shows how to
+continue. A Tauri updater signature authenticates later updates only; it is not
+a Windows signature.
 
 ## Tauri updater signatures
 
 The tag jobs run `tools/release/prepare-signing-config.py` to create a temporary
 Tauri overlay. It enables updater artifacts and embeds the reviewed public key in
-`plugins.updater.pubkey`. On Windows it also selects the imported Authenticode
-certificate. It never reads or writes the private signing key. Ordinary builds do
+`plugins.updater.pubkey`. It never reads or writes the private signing key. Ordinary builds do
 not enable updater artifacts.
 
 Tauri 2.11.4 signs `.AppImage` and `.msi` payloads directly. macOS uses `.app.tar.gz`.
