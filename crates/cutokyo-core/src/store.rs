@@ -4671,7 +4671,7 @@ fn ensure_derive_version(connection: &mut Connection) -> Result<bool> {
     Ok(true)
 }
 
-fn rebuild_projections(connection: &mut Connection) -> Result<()> {
+pub(crate) fn rebuild_projections(connection: &mut Connection) -> Result<()> {
     let summary_links = load_summary_links(connection)?;
     let transaction = connection
         .transaction_with_behavior(TransactionBehavior::Immediate)

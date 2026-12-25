@@ -4,7 +4,8 @@
 //! plain tables whose `data` column holds JSON. The event-sourced `session_message`
 //! table is empty in every observed database and is not read; its row count is
 //! reported as a coverage gap instead. Only text and tool parts and `step-finish`
-//! usage are projected. Subordinate task sessions (`parent_id` set) are skipped.
+//! usage are projected. A subagent's session (`parent_id` set) is not a session of its
+//! own: only its usage is read, attributed to the session that started it.
 //! The importer never opens the database writable, so it cannot disturb `OpenCode`.
 
 use std::collections::BTreeMap;
@@ -32,8 +33,8 @@ pub const PART_BATCH: usize = 400;
 pub struct SessionInput {
     /// Native session ID, the exact resume target.
     pub id: String,
-    /// Parent session ID for subordinate task sessions.
-    pub parent_id: Option<String>,
+    /// For a subagent's session, the top-level session its usage belongs to.
+    pub usage_owner: Option<String>,
     /// Working directory.
     pub directory: String,
     /// Title.
@@ -265,14 +266,25 @@ impl Reader<'_> {
         if let Some(model) = message.get("modelID").and_then(Value::as_str) {
             usage.insert("model".into(), model.into());
         }
-        let mut payload = self.base();
-        payload.insert("usage".into(), Value::Object(usage));
-        self.push(
-            "opencode.history.usage",
-            &format!("usage:{}", portable(&part.id)),
-            at,
-            payload,
-        )
+        let event_id = format!("usage:{}", portable(&part.id));
+        let Some(owner) = &self.session.usage_owner else {
+            let mut payload = self.base();
+            payload.insert("usage".into(), Value::Object(usage));
+            return self.push("opencode.history.usage", &event_id, at, payload);
+        };
+        // No session facts: the owner's own rows state those.
+        let observation = self.factory.observation(
+            owner,
+            Draft {
+                kind: "opencode.history.usage",
+                event_id: &event_id,
+                observed_at: at,
+                sequence: None,
+                payload: serde_json::json!({ "session_id": owner, "usage": usage }),
+            },
+        )?;
+        self.out.push(observation);
+        Ok(())
     }
 }
 
@@ -320,6 +332,7 @@ pub fn scan(
             .unwrap_or("")
             .to_owned(),
     );
+    let subagent = session.usage_owner.is_some();
     let mut text_parts = 0_u64;
     for part in batch.parts {
         after = (part.time_updated, part.id.clone());
@@ -327,6 +340,7 @@ pub fn scan(
         let role = message.get("role").and_then(Value::as_str).unwrap_or("");
         let at = millis_timestamp(part.time_updated).unwrap_or_else(|| updated.clone());
         match part.data.get("type").and_then(Value::as_str) {
+            Some("text" | "tool") if subagent => {}
             Some("text") if role == "user" || role == "assistant" => {
                 text_parts += u64::from(reader.text(part, role, message, &at)?);
                 if role == "user" {
@@ -345,7 +359,7 @@ pub fn scan(
     meta.insert("part_id".into(), after.1.into());
     let title = session_title(session, &meta);
     let title_changed = meta.get("title").and_then(Value::as_str) != Some(title.as_str());
-    if !batch.parts.is_empty() || first || title_changed {
+    if !subagent && (!batch.parts.is_empty() || first || title_changed) {
         let mut payload = reader.base();
         if !title.is_empty() {
             payload.insert("title".into(), cap_text(&title, 200).0.into());
@@ -386,7 +400,7 @@ pub fn scan(
         status,
         coverage: coverage.state,
         note: (!full).then(|| "OpenCode version not in the observed family".to_owned()),
-        native_session_key: Some(session.id.clone()),
+        native_session_key: Some(session.usage_owner.as_ref().unwrap_or(&session.id).clone()),
         bytes_read: batch.parts.len() as u64,
     })
 }

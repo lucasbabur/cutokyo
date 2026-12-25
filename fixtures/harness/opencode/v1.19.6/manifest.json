@@ -1,0 +1,40 @@
+{
+  "fixture_manifest_version": 1,
+  "harness": "opencode",
+  "observed_executable_version": "1.19.6",
+  "observed_executable_path_sentinel": "<PRIVATE_EXECUTABLE_PATH_SENTINEL>",
+  "capture_date": "2026-12-25",
+  "entries": [
+    {
+      "path": "observed-sanitized/subagent-database.jsonl",
+      "origin": "locally_observed_sanitized",
+      "source": "session, message and part rows of opencode.db after one headless run whose agent started one subagent; isolated HOME, no account",
+      "source_url": "https://opencode.ai/docs/agents/",
+      "version": "1.19.6",
+      "redactions": [
+        "session, message, part and event IDs -> *_FIXTURE… numbered in their original order",
+        "tool call IDs -> call_000…",
+        "working folder -> /work/orchard, home directory -> /home/user",
+        "reasoning text -> <REMOVED>",
+        "snapshot hashes, permissions, slugs, message summaries and tool metadata omitted",
+        "other tables and columns omitted"
+      ]
+    },
+    {
+      "path": "observed-sanitized/subagent-plugin-events.jsonl",
+      "origin": "locally_observed_sanitized",
+      "source": "events the Cutokyo plugin received during the same run, in delivery order",
+      "source_url": "https://opencode.ai/docs/agents/",
+      "version": "1.19.6",
+      "redactions": [
+        "session, message, part and event IDs -> *_FIXTURE… numbered in their original order",
+        "tool call IDs -> call_000…",
+        "working folder -> /work/orchard, home directory -> /home/user",
+        "reasoning text -> <REMOVED>",
+        "snapshot hashes, permissions, slugs, message summaries and tool metadata omitted",
+        "message deltas, plugin, catalog, status and diff events omitted",
+        "loopback server address omitted"
+      ]
+    }
+  ]
+}

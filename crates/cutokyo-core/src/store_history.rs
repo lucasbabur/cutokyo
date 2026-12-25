@@ -424,6 +424,46 @@ impl WriterStore {
         Ok(outcome)
     }
 
+    /// The top-level session a subagent's `OpenCode` session belongs to, or `None` for a
+    /// session of its own. `parent` is what the event says; it is remembered beside the
+    /// import cursor, because later events do not repeat it.
+    ///
+    /// # Errors
+    ///
+    /// Returns lock or store errors.
+    pub fn opencode_subagent_owner(
+        &self,
+        session: &str,
+        parent: Option<&str>,
+    ) -> Result<Option<String>> {
+        let _guard = self.write_guard()?;
+        let connection = open_write_connection(&self.path)?;
+        let owner_of = |id: &str| {
+            connection
+                .query_row(
+                    "SELECT native_session_key FROM history_import_sources WHERE source_key=?1 AND native_session_key<>?2",
+                    params![format!("opencode:{id}"), id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|error| sqlite_error("read subagent owner", &error))
+        };
+        if let Some(owner) = owner_of(session)? {
+            return Ok(Some(owner));
+        }
+        let Some(parent) = parent.filter(|parent| *parent != session) else {
+            return Ok(None);
+        };
+        let owner = owner_of(parent)?.unwrap_or_else(|| parent.to_owned());
+        connection
+            .execute(
+                "INSERT INTO history_import_sources(source_key, harness, native_session_key, format, status, size_bytes, stamp, byte_offset, coverage_state, updated_at_epoch) VALUES (?1, 'opencode', ?2, 'opencode-sqlite', 'skipped_subagent', 0, 0, 0, 'unavailable', ?3) ON CONFLICT(source_key) DO UPDATE SET native_session_key=excluded.native_session_key",
+                params![format!("opencode:{session}"), owner, unix_now()?],
+            )
+            .map_err(|error| sqlite_error("remember subagent owner", &error))?;
+        Ok(Some(owner))
+    }
+
     /// Forgets all deletion memory so deleted sessions import again. This is the only
     /// path by which a deleted native session returns.
     ///

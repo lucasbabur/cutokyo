@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use cutokyo_domain::{CoverageState, Harness, OpenedIn, RunState};
+use cutokyo_domain::{CoverageState, Harness, OpenedIn, RunState, SessionId};
 use serde_json::{Value, json};
 
 use super::{Application, HistoryImportOptions, HistoryRoots, LocalCore, T3CodeFolders};
@@ -3047,5 +3047,257 @@ fn a_project_folder_is_found_with_a_trailing_separator() -> TestResult {
         assert_eq!(filtered(&world, Some(&spelled), None)?, 1, "{spelled}");
     }
     assert_eq!(filtered(&world, Some("/"), None)?, 0);
+    Ok(())
+}
+
+// --- Recorded subagent sessions --------------------------------------------------------
+//
+// Real sessions in which the agent started one subagent, sanitized: `fixtures/harness`.
+
+const AGY_RECORDED: &str = "00000000-0000-4000-8000-0000000000a1";
+const AGY_RECORDED_SUBAGENT: &str = "00000000-0000-4000-8000-0000000000a2";
+
+/// Input, output and cache-read tokens.
+type Tokens = [Option<u64>; 3];
+
+// 15,474 + 12,341 in, 61 + 29 out, 14,848 + 5,888 read from cache.
+const OPENCODE_RECORDED_USAGE: Tokens = [Some(27_815), Some(90), Some(20_736)];
+// 37,408 + 16,414 in, 455 + 357 out, 20,302 + 6,453 read from cache.
+const AGY_RECORDED_USAGE: Tokens = [Some(53_822), Some(812), Some(26_755)];
+
+macro_rules! recorded {
+    ($path:literal) => {
+        include_str!(concat!("../../../fixtures/harness/", $path))
+    };
+}
+
+fn rows(text: &str) -> Result<Vec<Value>, Box<dyn Error>> {
+    Ok(text
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()?)
+}
+
+fn recorded_opencode(world: &World) -> TestResult {
+    let db = opencode_db(world, "1.19.6", false)?;
+    db.execute("DELETE FROM session", [])?;
+    for row in rows(recorded!(
+        "opencode/v1.19.6/observed-sanitized/subagent-database.jsonl"
+    ))? {
+        let table = row["table"].as_str().ok_or("table")?;
+        let columns: Vec<_> = row
+            .as_object()
+            .ok_or("row")?
+            .iter()
+            .filter(|(name, _)| *name != "table")
+            .collect();
+        let names: Vec<_> = columns.iter().map(|(name, _)| name.as_str()).collect();
+        let values = columns.iter().map(|(_, value)| match value {
+            Value::Null => rusqlite::types::Value::Null,
+            Value::Number(number) => number.as_i64().unwrap_or_default().into(),
+            Value::String(text) => text.clone().into(),
+            data => data.to_string().into(),
+        });
+        db.execute(
+            &format!(
+                "INSERT INTO {table}({}) VALUES ({})",
+                names.join(","),
+                vec!["?"; names.len()].join(",")
+            ),
+            rusqlite::params_from_iter(values),
+        )?;
+    }
+    Ok(())
+}
+
+fn recorded_antigravity(world: &World) -> TestResult {
+    agy_transcript(
+        world,
+        AGY_RECORDED,
+        &rows(recorded!(
+            "antigravity/v1.6.4/observed-sanitized/transcript-session.jsonl"
+        ))?,
+    )?;
+    agy_transcript(
+        world,
+        AGY_RECORDED_SUBAGENT,
+        &rows(recorded!(
+            "antigravity/v1.6.4/observed-sanitized/transcript-subagent.jsonl"
+        ))?,
+    )?;
+    agy_index(world)?;
+    let db = rusqlite::Connection::open(world.roots.antigravity.join("conversation_summaries.db"))?;
+    db.execute("DELETE FROM conversation_summaries", [])?;
+    for row in rows(recorded!(
+        "antigravity/v1.6.4/observed-sanitized/conversation-index.jsonl"
+    ))? {
+        db.execute(
+            "INSERT INTO conversation_summaries (conversation_id, title, workspace_uris, parent_conversation_id) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                row["conversation_id"].as_str(),
+                row["title"].as_str(),
+                row["workspace_uris"].as_str(),
+                row["parent_conversation_id"].as_str()
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+fn recorded_codex(world: &World) -> TestResult {
+    let folder = world.roots.codex.join("sessions/2026/12/25");
+    fs::create_dir_all(&folder)?;
+    for text in [
+        recorded!("codex/v0.180.0/observed-sanitized/rollout-session.jsonl"),
+        recorded!("codex/v0.180.0/observed-sanitized/rollout-subagent.jsonl"),
+    ] {
+        let id = rows(text)?[0]["payload"]["id"]
+            .as_str()
+            .ok_or("thread")?
+            .to_owned();
+        let path = folder.join(format!("rollout-2026-12-25T11-13-30-{id}.jsonl"));
+        fs::write(&path, text)?;
+        settle(&path)?;
+    }
+    Ok(())
+}
+
+/// Delivers recorded events to live capture, in the order the agent sent them.
+fn deliver(world: &World, harness: Harness, version: &str, events: &str) -> TestResult {
+    for (index, event) in rows(events)?.iter().enumerate() {
+        Application::new().capture_native_hook(
+            &runtime_paths(world.dir.path())?,
+            harness,
+            version,
+            &serde_json::to_vec(event)?,
+            cutokyo_domain::Timestamp::parse(format!("2026-12-25T11:15:{index:02}Z"))?,
+        )?;
+    }
+    Ok(())
+}
+
+/// The only session listed, with its tokens.
+fn only_session(world: &World) -> Result<(SessionId, Tokens), Box<dyn Error>> {
+    let sessions = all(world)?;
+    let titles: Vec<_> = sessions.iter().map(|session| &session.title).collect();
+    assert_eq!(sessions.len(), 1, "a subagent is not a session: {titles:?}");
+    let id = sessions[0].session_id.clone();
+    let usage = world.core.usage(&id)?;
+    Ok((
+        id,
+        [
+            usage.input_tokens,
+            usage.output_tokens,
+            usage.cache_read_tokens,
+        ],
+    ))
+}
+
+/// Usage counts once however often it is read, survives a rebuild, and a deleted session
+/// does not come back through its subagent.
+fn imports_once_and_stays_deleted(world: &World, harness: Harness, expected: Tokens) -> TestResult {
+    assert!(run(world, &[harness])?.complete);
+    assert_eq!(only_session(world)?.1, expected);
+    assert_eq!(totals(&run(world, &[harness])?).0, 0, "nothing new to read");
+    let database = world.dir.path().join("data/cutokyo.db");
+    crate::store::rebuild_projections(&mut rusqlite::Connection::open(database)?)?;
+    let (id, usage) = only_session(world)?;
+    assert_eq!(usage, expected);
+    world.core.delete_session(&id)?;
+    run(world, &[harness])?;
+    assert!(all(world)?.is_empty(), "the subagent revived its session");
+    Ok(())
+}
+
+#[test]
+fn recorded_codex_subagent_counts_in_the_session_that_started_it() -> TestResult {
+    let world = world()?;
+    recorded_codex(&world)?;
+    // 33,857 + 25,730 in, 120 + 94 out.
+    imports_once_and_stays_deleted(
+        &world,
+        Harness::Codex,
+        [Some(59_587), Some(214), Some(54_018)],
+    )
+}
+
+#[test]
+fn recorded_opencode_subagent_counts_in_the_session_that_started_it() -> TestResult {
+    let world = world()?;
+    recorded_opencode(&world)?;
+    imports_once_and_stays_deleted(&world, Harness::OpenCode, OPENCODE_RECORDED_USAGE)
+}
+
+#[test]
+fn recorded_opencode_subagent_is_not_a_session_while_it_runs() -> TestResult {
+    let events = recorded!("opencode/v1.19.6/observed-sanitized/subagent-plugin-events.jsonl");
+    let live = world()?;
+    deliver(&live, Harness::OpenCode, "1.19.6", events)?;
+    // One event at a time: what a later pass knows comes from the database.
+    while live.core.drain_batch(1)?.inserted > 0 {}
+    only_session(&live)?;
+    recorded_opencode(&live)?;
+    imports_once_and_stays_deleted(&live, Harness::OpenCode, OPENCODE_RECORDED_USAGE)
+}
+
+#[test]
+fn recorded_antigravity_subagent_counts_in_the_conversation_that_started_it() -> TestResult {
+    let world = world()?;
+    recorded_antigravity(&world)?;
+    imports_once_and_stays_deleted(&world, Harness::Antigravity, AGY_RECORDED_USAGE)
+}
+
+#[test]
+fn recorded_antigravity_subagent_is_not_a_session_while_it_runs() -> TestResult {
+    let events = recorded!("antigravity/v1.6.4/observed-sanitized/subagent-hooks.jsonl");
+    let live = world()?;
+    deliver(&live, Harness::Antigravity, "1.6.4", events)?;
+    live.core.drain()?;
+    only_session(&live)?;
+    recorded_antigravity(&live)?;
+    imports_once_and_stays_deleted(&live, Harness::Antigravity, AGY_RECORDED_USAGE)
+}
+
+#[test]
+fn a_subagent_started_by_a_subagent_counts_in_the_top_session() -> TestResult {
+    let world = world()?;
+    recorded_opencode(&world)?;
+    run(&world, &[Harness::OpenCode])?;
+    let (_, [before, ..]) = only_session(&world)?;
+    let db = rusqlite::Connection::open(world.roots.opencode.join("opencode.db"))?;
+    db.execute_batch(
+        r#"INSERT INTO session SELECT 'ses_NESTED', project_id, id, directory, 'nested', version, time_created, time_updated FROM session WHERE parent_id IS NOT NULL;
+           INSERT INTO session SELECT 'ses_ORPHAN', project_id, 'ses_GONE', directory, 'orphan', version, time_created, time_updated FROM session WHERE id='ses_NESTED';
+           INSERT INTO message SELECT 'msg_' || s.id, s.id, m.time_created, m.time_updated, m.data FROM session s, (SELECT * FROM message WHERE json_extract(data, '$.role')='assistant' LIMIT 1) m WHERE s.id IN ('ses_NESTED', 'ses_ORPHAN');
+           INSERT INTO part SELECT 'prt_' || s.id, 'msg_' || s.id, s.id, 1798196970000, 1798196970000, '{"type":"step-finish","tokens":{"input":1000,"output":1,"reasoning":0,"cache":{"read":0,"write":0}}}' FROM session s WHERE s.id IN ('ses_NESTED', 'ses_ORPHAN');"#,
+    )?;
+    drop(db);
+    let report = run(&world, &[Harness::OpenCode])?;
+    assert_eq!(report.harnesses[0].skipped_subagent, 3);
+    let (_, [after, ..]) = only_session(&world)?;
+    assert_eq!(after, before.map(|tokens| tokens + 1000));
+    Ok(())
+}
+
+#[test]
+fn a_subagent_marked_by_an_earlier_version_is_read_once() -> TestResult {
+    let earlier = world()?;
+    recorded_opencode(&earlier)?;
+    let path = earlier.roots.opencode.join("opencode.db");
+    let db = rusqlite::Connection::open(&path)?;
+    // The marker an earlier version left for the same unchanged subagent session.
+    let (child, updated): (String, i64) = db.query_row(
+        "SELECT id, time_updated FROM session WHERE parent_id IS NOT NULL",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    drop(db);
+    rusqlite::Connection::open(earlier.dir.path().join("data/cutokyo.db"))?.execute(
+        "INSERT INTO history_import_sources(source_key, harness, native_session_key, format, status, size_bytes, stamp, byte_offset, coverage_state, updated_at_epoch) VALUES ('opencode:' || ?1, 'opencode', ?1, 'opencode-sqlite', 'skipped_subagent', 11, ?2, 0, 'unavailable', 1)",
+        rusqlite::params![child, updated],
+    )?;
+    run(&earlier, &[Harness::OpenCode])?;
+    assert_eq!(only_session(&earlier)?.1, OPENCODE_RECORDED_USAGE);
+    assert_eq!(totals(&run(&earlier, &[Harness::OpenCode])?).0, 0);
     Ok(())
 }
